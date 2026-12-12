@@ -1,5 +1,7 @@
 # Punk Records
 
+![Punk Records](docs/punk-records.png)
+
 A shared, embedding-backed knowledge store in Go + PostgreSQL (`pgvector`) — named after Vegapunk's shared cloud brain — so agent sessions can sync discoveries and make them searchable across your organization's matrix hierarchy.
 
 ## Matrix Hierarchy & Search Cascade
