@@ -48,7 +48,19 @@ func New(ctx context.Context, databaseURL string, embeddingDim int) (*Store, err
 		return nil, fmt.Errorf("parse database URL: %w", err)
 	}
 	poolCfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		return pgxvec.RegisterTypes(ctx, conn)
+		if err := pgxvec.RegisterTypes(ctx, conn); err != nil {
+			return err
+		}
+		// Enable pgvector 0.8+ iterative HNSW scanning so per-scope WHERE filters
+		// are not starved by ef_search=40 when broader scopes have many closer vectors.
+		// Ignore SQLSTATE 42704 (undefined_object) for compatibility with pgvector < 0.8.
+		if _, err := conn.Exec(ctx, "SET hnsw.iterative_scan = 'relaxed_order'"); err != nil {
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "42704" {
+				return fmt.Errorf("enable hnsw.iterative_scan: %w", err)
+			}
+		}
+		return nil
 	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
@@ -564,8 +576,7 @@ func (s *Store) FindSimilarInScope(ctx context.Context, params store.SimilarScop
 		pgvector.NewVector(params.QueryEmbedding), // $1
 		params.CompanyID,                        // $2
 		params.EmbeddingModel,                   // $3
-		params.EmbeddingDim,                     // $4
-		string(params.ScopeType),                // $5
+		string(params.ScopeType),                // $4
 	}
 	scopeCond := ""
 	switch params.ScopeType {
@@ -600,8 +611,8 @@ func (s *Store) FindSimilarInScope(ctx context.Context, params store.SimilarScop
 			  AND f.status = 'active'
 			  AND (f.expires_at IS NULL OR f.expires_at > now())
 			  AND f.embedding_model = $3
-			  AND f.embedding_dim = $4
-			  AND f.scope_type = $5
+			  AND f.embedding_dim = %s
+			  AND f.scope_type = $4
 			  %s
 			ORDER BY f.embedding::vector(%s) <=> $1::vector(%s)
 			LIMIT $%d
@@ -625,7 +636,7 @@ func (s *Store) FindSimilarInScope(ctx context.Context, params store.SimilarScop
 		LEFT JOIN functions fn ON fn.id = k.function_id
 		WHERE k.similarity >= $%d
 		ORDER BY k.similarity DESC
-	`, dimLiteral, dimLiteral, scopeCond, dimLiteral, dimLiteral, limitIdx, minSimIdx)
+	`, dimLiteral, dimLiteral, dimLiteral, scopeCond, dimLiteral, dimLiteral, limitIdx, minSimIdx)
 
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -669,8 +680,7 @@ func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQue
 		pgvector.NewVector(params.QueryEmbedding), // $1
 		params.CompanyID,                        // $2
 		params.EmbeddingModel,                   // $3
-		params.EmbeddingDim,                     // $4
-		perScopeLimit,                           // $5
+		perScopeLimit,                           // $4
 	}
 
 	tagsClause := ""
@@ -719,12 +729,12 @@ func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQue
 			  AND f.status = 'active'
 			  AND (f.expires_at IS NULL OR f.expires_at > now())
 			  AND f.embedding_model = $3
-			  AND f.embedding_dim = $4
+			  AND f.embedding_dim = %s
 			  %s
 			  %s
 			ORDER BY f.embedding::vector(%s) <=> $1::vector(%s)
-			LIMIT $5
-		)`, dimLiteral, dimLiteral, scopeFilter, tagsClause, dimLiteral, dimLiteral)
+			LIMIT $4
+		)`, dimLiteral, dimLiteral, dimLiteral, scopeFilter, tagsClause, dimLiteral, dimLiteral)
 		branches = append(branches, branch)
 	}
 

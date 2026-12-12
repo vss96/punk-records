@@ -78,9 +78,9 @@ sequenceDiagram
 
 In [`internal/store/postgres/postgres.go`](../internal/store/postgres/postgres.go), `SearchCascade` executes one `ORDER BY f.embedding::vector(D) <=> $1::vector(D) LIMIT $perScopeLimit` branch per active target scope (`team`, `unit`, `function`, `company`) joined via `UNION ALL`, then filters `similarity >= min_similarity` and ranks by `similarity * scope_weight`.
 
-Running `LIMIT` inside each branch guarantees two properties:
-1. A large `company` or `function` corpus cannot push relevant `team` facts out of the candidate pool before weights are applied.
-2. Each branch matches the partial HNSW expression index cleanly inside PostgreSQL.
+Running `LIMIT` inside each branch — combined with `SET hnsw.iterative_scan = 'relaxed_order'` on pooled connections and an inlined literal `f.embedding_dim = <dim>` predicate (see [ADR-0007](adr/0007-pgvector-hnsw-iterative-scan-and-literal-dim-predicate.md)) — guarantees two properties:
+1. A large `company` or `function` corpus cannot push relevant `team` facts out of the candidate pool (neither at the SQL `LIMIT` layer nor inside `pgvector`'s `hnsw.ef_search` post-filter) before weights are applied.
+2. Each branch matches the partial HNSW expression index cleanly inside PostgreSQL across both custom and generic cached query plans.
 
 ## Security, Configuration & Operations
 
