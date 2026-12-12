@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -82,7 +83,7 @@ func TestFactJSONRoundTrip(t *testing.T) {
 		if err := json.Unmarshal(data, &back); err != nil {
 			t.Fatalf("unmarshal %s: %v", data, err)
 		}
-		if back.Scope != f.Scope || back.ID != f.ID || back.Content != f.Content || !back.CreatedAt.Equal(f.CreatedAt) {
+		if !reflect.DeepEqual(back, f) {
 			t.Fatalf("round trip changed the fact:\n got %+v\nwant %+v", back, f)
 		}
 		again, err := json.Marshal(back)

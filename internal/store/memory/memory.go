@@ -3,8 +3,8 @@ package memory
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
-	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -271,6 +271,10 @@ func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uu
 	if !(nf.Confidence > 0 && nf.Confidence <= 1) {
 		return nil, fmt.Errorf("confidence must be in (0, 1]: %w", domain.ErrInvalidInput)
 	}
+	meta, err := normalizeMetadata(nf.Metadata)
+	if err != nil {
+		return nil, err
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -287,7 +291,7 @@ func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uu
 		Content:         nf.Content,
 		Summary:         nf.Summary,
 		Tags:            nf.Tags,
-		Metadata:        nf.Metadata,
+		Metadata:        meta,
 		SourceSessionID: nf.SourceSessionID,
 		SourceAgent:     nf.SourceAgent,
 		CreatedBy:       nf.CreatedBy,
@@ -343,6 +347,9 @@ func (s *Store) ArchiveFact(_ context.Context, id uuid.UUID) error {
 }
 
 func (s *Store) ListFacts(_ context.Context, filter store.ListFilter) ([]domain.Fact, error) {
+	if filter.Scope != nil && filter.Scope.IsZero() {
+		return nil, fmt.Errorf("query needs a scope: %w", domain.ErrInvalidInput)
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	now := time.Now().UTC()
@@ -386,6 +393,9 @@ func (s *Store) FindSimilarInScope(_ context.Context, params store.SimilarScopeQ
 	if params.Query.IsZero() {
 		return nil, fmt.Errorf("query embedding is required: %w", domain.ErrInvalidInput)
 	}
+	if params.Scope.IsZero() {
+		return nil, fmt.Errorf("query needs a scope: %w", domain.ErrInvalidInput)
+	}
 	limit := params.Limit
 	if limit <= 0 {
 		limit = 5
@@ -402,6 +412,11 @@ func (s *Store) SearchCascade(_ context.Context, params store.CascadeSearchQuery
 	}
 	if params.Query.IsZero() {
 		return nil, fmt.Errorf("query embedding is required: %w", domain.ErrInvalidInput)
+	}
+	for _, scope := range params.Scopes {
+		if scope.IsZero() {
+			return nil, fmt.Errorf("query needs a scope: %w", domain.ErrInvalidInput)
+		}
 	}
 	limit, perScopeLimit := params.Limits()
 
@@ -552,13 +567,37 @@ func hasAllTags(factTags, required []string) bool {
 	return true
 }
 
+// normalizeMetadata round-trips metadata through JSON so the memory store
+// matches PostgreSQL's JSONB representation and isolates nested caller values.
+func normalizeMetadata(in map[string]any) (map[string]any, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return nil, fmt.Errorf("marshal metadata: %w", err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("unmarshal metadata: %w", err)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
 func cloneFact(f domain.Fact) domain.Fact {
 	out := f
-	if f.Tags != nil {
+	if len(f.Tags) > 0 {
 		out.Tags = append([]string(nil), f.Tags...)
+	} else {
+		out.Tags = nil
 	}
-	if f.Metadata != nil {
-		out.Metadata = maps.Clone(f.Metadata)
+	if len(f.Metadata) > 0 {
+		out.Metadata = cloneMap(f.Metadata)
+	} else {
+		out.Metadata = nil
 	}
 	if f.ExpiresAt != nil {
 		exp := *f.ExpiresAt
@@ -569,4 +608,27 @@ func cloneFact(f domain.Fact) domain.Fact {
 		out.SupersededBy = &id
 	}
 	return out
+}
+
+func cloneMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneValue(v)
+	}
+	return out
+}
+
+func cloneValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return cloneMap(val)
+	case []any:
+		out := make([]any, len(val))
+		for i, el := range val {
+			out[i] = cloneValue(el)
+		}
+		return out
+	default:
+		return val
+	}
 }

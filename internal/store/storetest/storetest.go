@@ -216,15 +216,21 @@ func testInsertAndGet(t *testing.T, st store.Store) {
 		nf := newFact(o, s.scope, "fact in "+s.scope.String(), embedding(t, mainModel, 1, 1, 0, 0))
 		nf.Summary = "summary"
 		nf.Tags = []string{"x", "y"}
-		nf.Metadata = map[string]any{"source": "test"}
+		nested := map[string]any{"attempt": 2}
+		nf.Metadata = map[string]any{"source": "test", "nested": nested}
 		nf.SourceSessionID, nf.SourceAgent, nf.CreatedBy = "sess", "agent", "alice"
 		nf.Confidence = 0.5
 		nf.ExpiresAt = &exp
 
 		inserted := insert(t, st, nf, nil)
+		nested["attempt"] = 99
+		inserted.Metadata["nested"].(map[string]any)["attempt"] = 77
 		got, err := st.GetFact(ctx, inserted.ID)
 		if err != nil {
 			t.Fatalf("GetFact: %v", err)
+		}
+		if got.Metadata["nested"].(map[string]any)["attempt"] != float64(2) {
+			t.Errorf("nested metadata mutated or not JSON-normalized: got %+v", got.Metadata)
 		}
 		for _, f := range []domain.Fact{inserted, *got} {
 			switch {
@@ -375,11 +381,21 @@ func testQueryEdgeCases(t *testing.T, st store.Store) {
 	insert(t, st, newFact(o, domain.CompanyScope(), "only fact", emb), nil)
 	company := []domain.Scope{domain.CompanyScope()}
 
+	var zeroScope domain.Scope
+	if _, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: &zeroScope}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("ListFacts with zero scope: want ErrInvalidInput, got %v", err)
+	}
 	if _, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: o.company.ID, Scope: domain.CompanyScope()}); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("FindSimilarInScope without a query: want ErrInvalidInput, got %v", err)
 	}
+	if _, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: o.company.ID, Scope: zeroScope, Query: emb}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("FindSimilarInScope with zero scope: want ErrInvalidInput, got %v", err)
+	}
 	if _, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Scopes: company, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("SearchCascade without a query: want ErrInvalidInput, got %v", err)
+	}
+	if _, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Scopes: []domain.Scope{zeroScope}, Query: emb, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("SearchCascade with zero scope: want ErrInvalidInput, got %v", err)
 	}
 	if res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Query: emb}); err != nil || len(res) != 0 {
 		t.Fatalf("SearchCascade with no scopes: got %v, %v; want no results", scoredIDs(res), err)

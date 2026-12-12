@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vss96/punk-records/internal/domain"
 	"github.com/vss96/punk-records/internal/embedder"
@@ -102,6 +103,12 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 				}
 				r1, err1 := direct.StoreFact(ctx, in)
 				r2, err2 := viaHTTP.StoreFact(ctx, in)
+				if err1 == nil && err2 == nil && (!r1.Deduplicated || !r2.Deduplicated) {
+					// Advance past CreatedAt so later inserts never tie on coarse clocks and fall back to UUID ordering.
+					for !time.Now().UTC().After(r1.Fact.CreatedAt) || !time.Now().UTC().After(r2.Fact.CreatedAt) {
+						time.Sleep(10 * time.Microsecond)
+					}
+				}
 				a, b = describeStore(r1, err1), describeStore(r2, err2)
 			case "search":
 				in := domain.SearchFactsInput{
