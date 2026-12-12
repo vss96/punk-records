@@ -57,10 +57,10 @@ func (p *Gemini) Model() string   { return p.model }
 func (p *Gemini) Dimensions() int { return p.dimensions }
 
 type geminiEmbedRequest struct {
-	Model                string `json:"model"`
+	Model                string        `json:"model"`
 	Content              geminiContent `json:"content"`
-	TaskType             string `json:"taskType,omitempty"`
-	OutputDimensionality int    `json:"outputDimensionality,omitempty"`
+	TaskType             string        `json:"taskType,omitempty"`
+	OutputDimensionality int           `json:"outputDimensionality,omitempty"`
 }
 
 type geminiContent struct {
@@ -134,9 +134,6 @@ func (p *Gemini) Embed(ctx context.Context, text string, taskType TaskType) ([]f
 	}
 	if parsed.Embedding == nil {
 		return nil, fmt.Errorf("gemini API returned empty embedding")
-	}
-	if err := ValidateVector(parsed.Embedding.Values, p.dimensions); err != nil {
-		return nil, err
 	}
 	return parsed.Embedding.Values, nil
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/vss96/punk-records/internal/store/memory"
 )
 
-func setupTestService(t *testing.T) *Service {
+func setupTestService(t failer) *Service {
 	t.Helper()
 	ctx := context.Background()
 	svc := New(memory.New(), embedder.NewLocalHash(256))
@@ -124,8 +124,8 @@ func TestMatrixHierarchyAndTeamIsolation(t *testing.T) {
 		t.Fatalf("expected 2 results (function + company), got %d: %+v", len(onboardingRes), onboardingRes)
 	}
 	for _, r := range onboardingRes {
-		if r.Fact.ScopeType == domain.ScopeTeam || r.Fact.ScopeType == domain.ScopeUnit {
-			t.Fatalf("unexpected leakage of %s fact (%s) into onboarding search", r.Fact.ScopeType, r.Fact.Content)
+		if r.Fact.Scope.Type() == domain.ScopeTeam || r.Fact.Scope.Type() == domain.ScopeUnit {
+			t.Fatalf("unexpected leakage of %s fact (%s) into onboarding search", r.Fact.Scope.Type(), r.Fact.Content)
 		}
 	}
 
@@ -157,7 +157,7 @@ func TestMatrixHierarchyAndTeamIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search team_only: %v", err)
 	}
-	if len(teamOnlyRes) != 1 || teamOnlyRes[0].Fact.ScopeType != domain.ScopeTeam || teamOnlyRes[0].Fact.ScopeSlug != "checkout" {
+	if len(teamOnlyRes) != 1 || teamOnlyRes[0].Fact.Scope.Type() != domain.ScopeTeam || teamOnlyRes[0].Fact.ScopeSlug != "checkout" {
 		t.Fatalf("expected only checkout team fact, got %+v", teamOnlyRes)
 	}
 }
@@ -199,8 +199,8 @@ func TestWeightedCascadeOrderingAndHighRelevanceOverride(t *testing.T) {
 	}
 	wantOrder := []domain.ScopeType{domain.ScopeTeam, domain.ScopeUnit, domain.ScopeFunction, domain.ScopeCompany}
 	for i, want := range wantOrder {
-		if res[i].Fact.ScopeType != want {
-			t.Fatalf("rank %d: got %s, want %s (scores: %+v)", i, res[i].Fact.ScopeType, want, res)
+		if res[i].Fact.Scope.Type() != want {
+			t.Fatalf("rank %d: got %s, want %s (scores: %+v)", i, res[i].Fact.Scope.Type(), want, res)
 		}
 	}
 
@@ -228,7 +228,7 @@ func TestWeightedCascadeOrderingAndHighRelevanceOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SearchFacts 2: %v", err)
 	}
-	if len(res2) == 0 || res2[0].Fact.ScopeType != domain.ScopeCompany {
+	if len(res2) == 0 || res2[0].Fact.Scope.Type() != domain.ScopeCompany {
 		t.Fatalf("expected company fact to rank first for exact match, got %+v", res2)
 	}
 }

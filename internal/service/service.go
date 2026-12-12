@@ -18,6 +18,8 @@ const (
 	defaultMinSimilarity   = 0.20
 	defaultSearchLimit     = 10
 	maxSearchLimit         = 100
+	defaultListLimit       = 50
+	maxListLimit           = 200
 )
 
 // Service orchestrates org hierarchy resolution, embedding generation, deduplication, and weighted cascade search.
@@ -34,7 +36,8 @@ func New(st store.Store, emb embedder.Provider) *Service {
 	}
 }
 
-// ResolveContext resolves caller org slugs into validated IDs, deriving parent Unit from Team when TeamSlug is provided.
+// ResolveContext resolves caller org slugs into a ResolvedContext, deriving the
+// parent unit from the team when TeamSlug is provided.
 func (s *Service) ResolveContext(ctx context.Context, caller domain.CallerContext) (domain.ResolvedContext, error) {
 	companySlug := strings.TrimSpace(caller.CompanySlug)
 	if companySlug == "" {
@@ -44,11 +47,7 @@ func (s *Service) ResolveContext(ctx context.Context, caller domain.CallerContex
 	if err != nil {
 		return domain.ResolvedContext{}, err
 	}
-
-	res := domain.ResolvedContext{
-		CompanyID:   co.ID,
-		CompanySlug: co.Slug,
-	}
+	res := domain.ResolvedContext{CompanyID: co.ID, CompanySlug: co.Slug}
 
 	teamSlug := strings.TrimSpace(caller.TeamSlug)
 	unitSlug := strings.TrimSpace(caller.UnitSlug)
@@ -62,20 +61,14 @@ func (s *Service) ResolveContext(ctx context.Context, caller domain.CallerContex
 		if unitSlug != "" && team.UnitSlug != unitSlug {
 			return domain.ResolvedContext{}, fmt.Errorf("team %q belongs to unit %q, not %q: %w", team.Slug, team.UnitSlug, unitSlug, domain.ErrInvalidInput)
 		}
-		teamID := team.ID
-		unitID := team.UnitID
-		res.TeamID = &teamID
-		res.TeamSlug = team.Slug
-		res.UnitID = &unitID
-		res.UnitSlug = team.UnitSlug
+		res.Team = &domain.OrgRef{ID: team.ID, Slug: team.Slug}
+		res.Unit = &domain.OrgRef{ID: team.UnitID, Slug: team.UnitSlug}
 	} else if unitSlug != "" {
 		unit, err := s.store.GetUnitBySlug(ctx, co.ID, unitSlug)
 		if err != nil {
 			return domain.ResolvedContext{}, err
 		}
-		unitID := unit.ID
-		res.UnitID = &unitID
-		res.UnitSlug = unit.Slug
+		res.Unit = &domain.OrgRef{ID: unit.ID, Slug: unit.Slug}
 	}
 
 	if funcSlug != "" {
@@ -83,11 +76,8 @@ func (s *Service) ResolveContext(ctx context.Context, caller domain.CallerContex
 		if err != nil {
 			return domain.ResolvedContext{}, err
 		}
-		fnID := fn.ID
-		res.FunctionID = &fnID
-		res.FunctionSlug = fn.Slug
+		res.Function = &domain.OrgRef{ID: fn.ID, Slug: fn.Slug}
 	}
-
 	return res, nil
 }
 
@@ -190,98 +180,37 @@ func (s *Service) GetOrgHierarchy(ctx context.Context, companySlug string) (*dom
 
 // StoreFact embeds and stores a fact in the caller's chosen org scope, handling near-duplicate detection and superseding.
 func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*domain.StoreFactResult, error) {
-	content := strings.TrimSpace(input.Content)
-	if content == "" {
-		return nil, fmt.Errorf("fact content is required: %w", domain.ErrInvalidInput)
+	req, err := parseStoreFact(input, time.Now().UTC())
+	if err != nil {
+		return nil, err
 	}
-	summary := strings.TrimSpace(input.Summary)
-
 	resolved, err := s.ResolveContext(ctx, input.Context)
 	if err != nil {
 		return nil, err
 	}
-
-	scope := input.ScopeType
-	if scope == "" {
-		if resolved.TeamID != nil {
-			scope = domain.ScopeTeam
-		} else {
+	scopeType := req.scopeType
+	if scopeType == "" {
+		if resolved.Team == nil {
 			return nil, fmt.Errorf("scope_type is required when no team is in context: %w", domain.ErrInvalidInput)
 		}
+		scopeType = domain.ScopeTeam
 	}
-	if !scope.Valid() {
-		return nil, fmt.Errorf("invalid scope_type %q: %w", scope, domain.ErrInvalidInput)
-	}
-
-	dedupMode := input.DedupMode
-	if dedupMode == "" {
-		dedupMode = domain.DedupAllow
-	}
-	if !dedupMode.Valid() {
-		return nil, fmt.Errorf("invalid dedup_mode %q: %w", dedupMode, domain.ErrInvalidInput)
-	}
-
-	confidence := input.Confidence
-	if confidence == 0 {
-		confidence = 1.0
-	}
-	if confidence <= 0 || confidence > 1.0 {
-		return nil, fmt.Errorf("confidence must be in (0, 1]: %w", domain.ErrInvalidInput)
-	}
-
-	var teamID, unitID, funcID *uuid.UUID
-	switch scope {
-	case domain.ScopeTeam:
-		if resolved.TeamID == nil {
-			return nil, fmt.Errorf("team is required in context to store a team fact: %w", domain.ErrInvalidInput)
-		}
-		teamID = resolved.TeamID
-	case domain.ScopeUnit:
-		if resolved.UnitID == nil {
-			return nil, fmt.Errorf("unit (or team belonging to a unit) is required in context to store a unit fact: %w", domain.ErrInvalidInput)
-		}
-		unitID = resolved.UnitID
-	case domain.ScopeFunction:
-		if resolved.FunctionID == nil {
-			return nil, fmt.Errorf("function is required in context to store a function fact: %w", domain.ErrInvalidInput)
-		}
-		funcID = resolved.FunctionID
-	case domain.ScopeCompany:
-		// No sub-entity ID required.
-	}
-
-	var expiresAt *time.Time
-	if input.TTLHours != nil {
-		if *input.TTLHours <= 0 {
-			return nil, fmt.Errorf("ttl_hours must be positive: %w", domain.ErrInvalidInput)
-		}
-		exp := time.Now().UTC().Add(time.Duration(*input.TTLHours) * time.Hour)
-		expiresAt = &exp
-	}
-
-	textToEmbed := content
-	if summary != "" {
-		textToEmbed = summary + "\n" + content
-	}
-	vec, err := s.embedder.Embed(ctx, textToEmbed, embedder.TaskDocument)
+	scope, err := resolved.Scope(scopeType)
 	if err != nil {
-		return nil, fmt.Errorf("generate embedding: %w", err)
+		return nil, err
 	}
-	if err := embedder.ValidateVector(vec, s.embedder.Dimensions()); err != nil {
-		return nil, fmt.Errorf("validate embedding: %w", err)
+
+	emb, err := embedder.Embed(ctx, s.embedder, req.textToEmbed(), embedder.TaskDocument)
+	if err != nil {
+		return nil, err
 	}
 
 	similar, err := s.store.FindSimilarInScope(ctx, store.SimilarScopeQuery{
-		CompanyID:      resolved.CompanyID,
-		ScopeType:      scope,
-		TeamID:         teamID,
-		UnitID:         unitID,
-		FunctionID:     funcID,
-		QueryEmbedding: vec,
-		EmbeddingModel: s.embedder.Model(),
-		EmbeddingDim:   len(vec),
-		MinSimilarity:  similarReportThreshold,
-		Limit:          5,
+		CompanyID:     resolved.CompanyID,
+		Scope:         scope,
+		Query:         emb,
+		MinSimilarity: similarReportThreshold,
+		Limit:         5,
 	})
 	if err != nil {
 		return nil, err
@@ -289,7 +218,7 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 
 	supersedeID := input.SupersedesFactID
 	if supersedeID == nil && len(similar) > 0 && similar[0].Similarity >= dedupThreshold {
-		switch dedupMode {
+		switch req.dedupMode {
 		case domain.DedupSkip:
 			return &domain.StoreFactResult{
 				Fact:            similar[0].Fact,
@@ -302,34 +231,25 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 		}
 	}
 
-	fact := &domain.Fact{
+	inserted, err := s.store.InsertFact(ctx, domain.NewFact{
 		CompanyID:       resolved.CompanyID,
-		ScopeType:       scope,
-		TeamID:          teamID,
-		UnitID:          unitID,
-		FunctionID:      funcID,
-		Content:         content,
-		Summary:         summary,
-		Tags:            normalizeTags(input.Tags),
+		Scope:           scope,
+		Content:         req.content,
+		Summary:         req.summary,
+		Tags:            req.tags,
 		Metadata:        input.Metadata,
 		SourceSessionID: strings.TrimSpace(input.Context.SessionID),
 		SourceAgent:     strings.TrimSpace(input.Context.Agent),
 		CreatedBy:       strings.TrimSpace(input.Context.User),
-		Confidence:      confidence,
-		Status:          domain.StatusActive,
-		ExpiresAt:       expiresAt,
-		Embedding:       vec,
-		EmbeddingModel:  s.embedder.Model(),
-		EmbeddingDim:    len(vec),
-	}
-
-	inserted, err := s.store.InsertFact(ctx, fact, supersedeID)
+		Confidence:      req.confidence,
+		ExpiresAt:       req.expiresAt,
+		Embedding:       emb,
+	}, supersedeID)
 	if err != nil {
 		return nil, err
 	}
 	return &domain.StoreFactResult{
 		Fact:            *inserted,
-		Deduplicated:    false,
 		SupersededID:    supersedeID,
 		SimilarExisting: similar,
 	}, nil
@@ -337,58 +257,32 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 
 // SearchFacts executes a weighted upward cascade semantic search across the caller's matrix org path.
 func (s *Service) SearchFacts(ctx context.Context, input domain.SearchFactsInput) ([]domain.ScoredFact, error) {
-	query := strings.TrimSpace(input.Query)
-	if query == "" {
-		return nil, fmt.Errorf("search query is required: %w", domain.ErrInvalidInput)
+	req, err := parseSearch(input)
+	if err != nil {
+		return nil, err
 	}
-
 	resolved, err := s.ResolveContext(ctx, input.Context)
 	if err != nil {
 		return nil, err
 	}
-
-	targets, err := buildCascadeTargets(resolved, input.TeamOnly, input.Scopes)
+	scopes, err := cascadeScopes(resolved, input.TeamOnly, req.scopeTypes)
 	if err != nil {
 		return nil, err
 	}
 
-	limit := input.Limit
-	if limit <= 0 {
-		limit = defaultSearchLimit
-	}
-	if limit > maxSearchLimit {
-		limit = maxSearchLimit
-	}
-
-	minSim := defaultMinSimilarity
-	if input.MinSimilarity != nil {
-		minSim = *input.MinSimilarity
-	}
-
-	weights := domain.DefaultScopeWeights()
-	if input.Weights != nil {
-		weights = *input.Weights
-	}
-
-	qVec, err := s.embedder.Embed(ctx, query, embedder.TaskQuery)
+	q, err := embedder.Embed(ctx, s.embedder, req.query, embedder.TaskQuery)
 	if err != nil {
-		return nil, fmt.Errorf("generate query embedding: %w", err)
+		return nil, err
 	}
-	if err := embedder.ValidateVector(qVec, s.embedder.Dimensions()); err != nil {
-		return nil, fmt.Errorf("validate query embedding: %w", err)
-	}
-
 	return s.store.SearchCascade(ctx, store.CascadeSearchQuery{
-		CompanyID:      resolved.CompanyID,
-		Targets:        targets,
-		QueryEmbedding: qVec,
-		EmbeddingModel: s.embedder.Model(),
-		EmbeddingDim:   len(qVec),
-		Tags:           normalizeTags(input.Tags),
-		MinSimilarity:  minSim,
-		PerScopeLimit:  limit * 2,
-		Limit:          limit,
-		Weights:        weights,
+		CompanyID:     resolved.CompanyID,
+		Scopes:        scopes,
+		Query:         q,
+		Tags:          req.tags,
+		MinSimilarity: req.minSimilarity,
+		PerScopeLimit: req.limit * 2,
+		Limit:         req.limit,
+		Weights:       req.weights,
 	})
 }
 
@@ -404,121 +298,55 @@ func (s *Service) ArchiveFact(ctx context.Context, id uuid.UUID) error {
 
 // ListFacts lists active facts for a resolved caller context and optional scope filter.
 func (s *Service) ListFacts(ctx context.Context, input domain.ListFactsInput) ([]domain.Fact, error) {
+	var scopeType domain.ScopeType
+	if strings.TrimSpace(string(input.ScopeType)) != "" {
+		t, err := domain.ParseScopeType(string(input.ScopeType))
+		if err != nil {
+			return nil, err
+		}
+		scopeType = t
+	}
 	resolved, err := s.ResolveContext(ctx, input.Context)
 	if err != nil {
 		return nil, err
 	}
-
-	scope := input.ScopeType
-	if scope != "" && !scope.Valid() {
-		return nil, fmt.Errorf("invalid scope_type %q: %w", scope, domain.ErrInvalidInput)
+	filter := store.ListFilter{
+		CompanyID: resolved.CompanyID,
+		Tag:       strings.TrimSpace(input.Tag),
+		Status:    domain.StatusActive,
+		Limit:     clamp(input.Limit, defaultListLimit, maxListLimit),
+		Offset:    max(input.Offset, 0),
 	}
-	if scope == domain.ScopeTeam && resolved.TeamID == nil {
-		return nil, fmt.Errorf("team is required in context to list team facts: %w", domain.ErrInvalidInput)
+	if scopeType != "" {
+		scope, err := resolved.Scope(scopeType)
+		if err != nil {
+			return nil, err
+		}
+		filter.Scope = &scope
 	}
-	if scope == domain.ScopeUnit && resolved.UnitID == nil {
-		return nil, fmt.Errorf("unit is required in context to list unit facts: %w", domain.ErrInvalidInput)
-	}
-	if scope == domain.ScopeFunction && resolved.FunctionID == nil {
-		return nil, fmt.Errorf("function is required in context to list function facts: %w", domain.ErrInvalidInput)
-	}
-
-	limit := input.Limit
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 200 {
-		limit = 200
-	}
-
-	return s.store.ListFacts(ctx, store.ListFilter{
-		CompanyID:  resolved.CompanyID,
-		ScopeType:  scope,
-		TeamID:     resolved.TeamID,
-		UnitID:     resolved.UnitID,
-		FunctionID: resolved.FunctionID,
-		Tag:        strings.TrimSpace(input.Tag),
-		Status:     domain.StatusActive,
-		Limit:      limit,
-		Offset:     input.Offset,
-	})
+	return s.store.ListFacts(ctx, filter)
 }
 
-func buildCascadeTargets(resolved domain.ResolvedContext, teamOnly bool, explicit []domain.ScopeType) ([]store.ScopeTarget, error) {
+// cascadeScopes picks the scopes a search covers: the caller's team alone when
+// teamOnly, the explicitly requested scope types, or else the caller's whole path.
+func cascadeScopes(resolved domain.ResolvedContext, teamOnly bool, explicit []domain.ScopeType) ([]domain.Scope, error) {
 	if teamOnly {
-		if resolved.TeamID == nil {
-			return nil, fmt.Errorf("team is required in context when team_only=true: %w", domain.ErrInvalidInput)
+		team, err := resolved.Scope(domain.ScopeTeam)
+		if err != nil {
+			return nil, err
 		}
-		return []store.ScopeTarget{{ScopeType: domain.ScopeTeam, TeamID: resolved.TeamID}}, nil
+		return []domain.Scope{team}, nil
 	}
-
-	var scopes []domain.ScopeType
-	if len(explicit) > 0 {
-		seen := make(map[domain.ScopeType]bool, len(explicit))
-		for _, sc := range explicit {
-			if !sc.Valid() {
-				return nil, fmt.Errorf("invalid scope %q: %w", sc, domain.ErrInvalidInput)
-			}
-			if seen[sc] {
-				continue
-			}
-			seen[sc] = true
-			scopes = append(scopes, sc)
-		}
-	} else {
-		if resolved.TeamID != nil {
-			scopes = append(scopes, domain.ScopeTeam)
-		}
-		if resolved.UnitID != nil {
-			scopes = append(scopes, domain.ScopeUnit)
-		}
-		if resolved.FunctionID != nil {
-			scopes = append(scopes, domain.ScopeFunction)
-		}
-		scopes = append(scopes, domain.ScopeCompany)
+	if len(explicit) == 0 {
+		return resolved.Path(), nil
 	}
-
-	targets := make([]store.ScopeTarget, 0, len(scopes))
-	for _, sc := range scopes {
-		switch sc {
-		case domain.ScopeTeam:
-			if resolved.TeamID == nil {
-				return nil, fmt.Errorf("team scope requested, but no team in context: %w", domain.ErrInvalidInput)
-			}
-			targets = append(targets, store.ScopeTarget{ScopeType: domain.ScopeTeam, TeamID: resolved.TeamID})
-		case domain.ScopeUnit:
-			if resolved.UnitID == nil {
-				return nil, fmt.Errorf("unit scope requested, but no unit in context: %w", domain.ErrInvalidInput)
-			}
-			targets = append(targets, store.ScopeTarget{ScopeType: domain.ScopeUnit, UnitID: resolved.UnitID})
-		case domain.ScopeFunction:
-			if resolved.FunctionID == nil {
-				return nil, fmt.Errorf("function scope requested, but no function in context: %w", domain.ErrInvalidInput)
-			}
-			targets = append(targets, store.ScopeTarget{ScopeType: domain.ScopeFunction, FunctionID: resolved.FunctionID})
-		case domain.ScopeCompany:
-			targets = append(targets, store.ScopeTarget{ScopeType: domain.ScopeCompany})
+	scopes := make([]domain.Scope, 0, len(explicit))
+	for _, t := range explicit {
+		scope, err := resolved.Scope(t)
+		if err != nil {
+			return nil, err
 		}
+		scopes = append(scopes, scope)
 	}
-	return targets, nil
-}
-
-func normalizeTags(tags []string) []string {
-	if len(tags) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(tags))
-	out := make([]string, 0, len(tags))
-	for _, t := range tags {
-		trimmed := strings.TrimSpace(t)
-		if trimmed == "" {
-			continue
-		}
-		if _, ok := seen[trimmed]; ok {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		out = append(out, trimmed)
-	}
-	return out
+	return scopes, nil
 }

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -89,14 +90,62 @@ func (c CallerContext) Merge(override CallerContext) CallerContext {
 	return out
 }
 
-// ResolvedContext holds validated UUIDs and slugs for a caller's organizational path.
+// OrgRef names one resolved org entity (team, unit, or function) by ID and slug.
+type OrgRef struct {
+	ID   uuid.UUID
+	Slug string
+}
+
+// ResolvedContext is a CallerContext checked against the store: each level the
+// caller named exists, and a team's unit is filled in from the team.
+// A nil Team, Unit, or Function means the caller's context does not include it.
 type ResolvedContext struct {
-	CompanyID    uuid.UUID  `json:"company_id"`
-	CompanySlug  string     `json:"company_slug"`
-	TeamID       *uuid.UUID `json:"team_id,omitempty"`
-	TeamSlug     string     `json:"team_slug,omitempty"`
-	UnitID       *uuid.UUID `json:"unit_id,omitempty"`
-	UnitSlug     string     `json:"unit_slug,omitempty"`
-	FunctionID   *uuid.UUID `json:"function_id,omitempty"`
-	FunctionSlug string     `json:"function_slug,omitempty"`
+	CompanyID   uuid.UUID
+	CompanySlug string
+	Team        *OrgRef
+	Unit        *OrgRef
+	Function    *OrgRef
+}
+
+// Scope returns the caller's scope at level t. It returns ErrInvalidInput when
+// the caller's context does not include that level (for example a team scope
+// for a caller who named no team).
+func (r ResolvedContext) Scope(t ScopeType) (Scope, error) {
+	missing := func(level string) error {
+		return fmt.Errorf("%s scope needs a %s in the caller context: %w", t, level, ErrInvalidInput)
+	}
+	switch t {
+	case ScopeTeam:
+		if r.Team == nil {
+			return Scope{}, missing("team")
+		}
+		return TeamScope(r.Team.ID), nil
+	case ScopeUnit:
+		if r.Unit == nil {
+			return Scope{}, missing("unit (or a team in that unit)")
+		}
+		return UnitScope(r.Unit.ID), nil
+	case ScopeFunction:
+		if r.Function == nil {
+			return Scope{}, missing("function")
+		}
+		return FunctionScope(r.Function.ID), nil
+	case ScopeCompany:
+		return CompanyScope(), nil
+	default:
+		return Scope{}, fmt.Errorf("invalid scope_type %q: %w", t, ErrInvalidInput)
+	}
+}
+
+// Path returns every scope on the caller's path, nearest first: team, unit,
+// and function when the context includes them, then always company. This is
+// the default set of scopes a weighted upward cascade searches.
+func (r ResolvedContext) Path() []Scope {
+	path := make([]Scope, 0, 4)
+	for _, t := range []ScopeType{ScopeTeam, ScopeUnit, ScopeFunction} {
+		if s, err := r.Scope(t); err == nil {
+			path = append(path, s)
+		}
+	}
+	return append(path, CompanyScope())
 }

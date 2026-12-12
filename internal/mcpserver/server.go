@@ -95,13 +95,14 @@ type orgHierarchyDTO struct {
 }
 
 func toFactDTO(f domain.Fact) factDTO {
+	teamID, unitID, functionID := f.Scope.Columns()
 	return factDTO{
 		ID:              f.ID.String(),
 		CompanyID:       f.CompanyID.String(),
-		ScopeType:       string(f.ScopeType),
-		TeamID:          uuidPtrString(f.TeamID),
-		UnitID:          uuidPtrString(f.UnitID),
-		FunctionID:      uuidPtrString(f.FunctionID),
+		ScopeType:       string(f.Scope.Type()),
+		TeamID:          uuidPtrString(teamID),
+		UnitID:          uuidPtrString(unitID),
+		FunctionID:      uuidPtrString(functionID),
 		ScopeSlug:       f.ScopeSlug,
 		Content:         f.Content,
 		Summary:         f.Summary,
@@ -110,7 +111,7 @@ func toFactDTO(f domain.Fact) factDTO {
 		SourceSessionID: f.SourceSessionID,
 		SourceAgent:     f.SourceAgent,
 		CreatedBy:       f.CreatedBy,
-		Confidence:      f.Confidence,
+		Confidence:      float32(f.Confidence),
 		Status:          string(f.Status),
 		SupersededBy:    uuidPtrString(f.SupersededBy),
 		ExpiresAt:       f.ExpiresAt,
@@ -221,7 +222,7 @@ func registerSearchFacts(server *mcp.Server, backend Backend, defaults domain.Ca
 			fmt.Fprintf(&sb, "Found %d matching fact(s):\n", len(results))
 			for i, r := range results {
 				fmt.Fprintf(&sb, "%d. [%s:%s | score=%.3f sim=%.3f] (id=%s) %s",
-					i+1, r.Fact.ScopeType, r.Fact.ScopeSlug, r.FinalScore, r.Similarity, r.Fact.ID, r.Fact.Content)
+					i+1, r.Fact.Scope.Type(), r.Fact.ScopeSlug, r.FinalScore, r.Similarity, r.Fact.ID, r.Fact.Content)
 				if len(r.Fact.Tags) > 0 {
 					fmt.Fprintf(&sb, " [tags: %s]", strings.Join(r.Fact.Tags, ", "))
 				}
@@ -295,9 +296,9 @@ func registerStoreFact(server *mcp.Server, backend Backend, defaults domain.Call
 			return nil, storeFactOut{}, err
 		}
 
-		msg := fmt.Sprintf("Stored fact %s in [%s:%s]: %s", res.Fact.ID, res.Fact.ScopeType, res.Fact.ScopeSlug, res.Fact.Content)
+		msg := fmt.Sprintf("Stored fact %s in [%s:%s]: %s", res.Fact.ID, res.Fact.Scope.Type(), res.Fact.ScopeSlug, res.Fact.Content)
 		if res.Deduplicated {
-			msg = fmt.Sprintf("Deduplicated against existing fact %s in [%s:%s]: %s", res.Fact.ID, res.Fact.ScopeType, res.Fact.ScopeSlug, res.Fact.Content)
+			msg = fmt.Sprintf("Deduplicated against existing fact %s in [%s:%s]: %s", res.Fact.ID, res.Fact.Scope.Type(), res.Fact.ScopeSlug, res.Fact.Content)
 		} else if res.SupersededID != nil {
 			msg += fmt.Sprintf(" (superseded %s)", *res.SupersededID)
 		}
@@ -364,7 +365,7 @@ func registerListFacts(server *mcp.Server, backend Backend, defaults domain.Call
 		} else {
 			fmt.Fprintf(&sb, "Listed %d fact(s):\n", len(facts))
 			for i, f := range facts {
-				fmt.Fprintf(&sb, "%d. [%s:%s] (id=%s) %s\n", i+1, f.ScopeType, f.ScopeSlug, f.ID, f.Content)
+				fmt.Fprintf(&sb, "%d. [%s:%s] (id=%s) %s\n", i+1, f.Scope.Type(), f.ScopeSlug, f.ID, f.Content)
 				dtos = append(dtos, toFactDTO(f))
 			}
 		}

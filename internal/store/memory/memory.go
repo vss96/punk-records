@@ -1,9 +1,10 @@
 package memory
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"math"
+	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -20,7 +21,7 @@ type Store struct {
 	units     map[uuid.UUID]domain.Unit
 	teams     map[uuid.UUID]domain.Team
 	functions map[uuid.UUID]domain.Function
-	facts     map[uuid.UUID]domain.Fact
+	facts     map[uuid.UUID]factRecord
 }
 
 // New constructs an empty in-memory Store.
@@ -30,7 +31,7 @@ func New() *Store {
 		units:     make(map[uuid.UUID]domain.Unit),
 		teams:     make(map[uuid.UUID]domain.Team),
 		functions: make(map[uuid.UUID]domain.Function),
-		facts:     make(map[uuid.UUID]domain.Fact),
+		facts:     make(map[uuid.UUID]factRecord),
 	}
 }
 
@@ -262,68 +263,82 @@ func (s *Store) GetOrgHierarchy(ctx context.Context, companyID uuid.UUID) (*doma
 	}, nil
 }
 
-func (s *Store) InsertFact(_ context.Context, fact *domain.Fact, supersedeID *uuid.UUID) (*domain.Fact, error) {
+func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error) {
+	if nf.Scope.IsZero() || nf.Embedding.IsZero() {
+		return nil, fmt.Errorf("fact needs a scope and an embedding: %w", domain.ErrInvalidInput)
+	}
+	// Mirrors the facts.confidence CHECK constraint in PostgreSQL.
+	if !(nf.Confidence > 0 && nf.Confidence <= 1) {
+		return nil, fmt.Errorf("confidence must be in (0, 1]: %w", domain.ErrInvalidInput)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := s.validateFactRefsLocked(fact); err != nil {
+	if err := s.checkScopeRefLocked(nf.CompanyID, nf.Scope); err != nil {
 		return nil, err
 	}
 
 	now := time.Now().UTC()
-	stored := cloneFact(*fact)
-	if stored.ID == uuid.Nil {
-		stored.ID = uuid.New()
+	f := domain.Fact{
+		ID:              uuid.New(),
+		CompanyID:       nf.CompanyID,
+		Scope:           nf.Scope,
+		Content:         nf.Content,
+		Summary:         nf.Summary,
+		Tags:            nf.Tags,
+		Metadata:        nf.Metadata,
+		SourceSessionID: nf.SourceSessionID,
+		SourceAgent:     nf.SourceAgent,
+		CreatedBy:       nf.CreatedBy,
+		Confidence:      nf.Confidence,
+		Status:          domain.StatusActive,
+		ExpiresAt:       nf.ExpiresAt,
+		EmbeddingModel:  nf.Embedding.Model(),
+		EmbeddingDim:    nf.Embedding.Dim(),
+		CreatedAt:       now,
+		UpdatedAt:       now,
 	}
-	if stored.Status == "" {
-		stored.Status = domain.StatusActive
-	}
-	if stored.Confidence == 0 {
-		stored.Confidence = 1.0
-	}
-	stored.CreatedAt = now
-	stored.UpdatedAt = now
-	stored.ScopeSlug = s.scopeSlugLocked(stored)
+	f = cloneFact(f)
 
 	if supersedeID != nil {
-		oldFact, ok := s.facts[*supersedeID]
-		if !ok || oldFact.CompanyID != stored.CompanyID {
+		old, ok := s.facts[*supersedeID]
+		if !ok || old.fact.CompanyID != f.CompanyID {
 			return nil, fmt.Errorf("supersedes_fact_id %s: %w", *supersedeID, domain.ErrNotFound)
 		}
-		oldFact.Status = domain.StatusSuperseded
-		newID := stored.ID
-		oldFact.SupersededBy = &newID
-		oldFact.UpdatedAt = now
-		s.facts[oldFact.ID] = oldFact
+		newID := f.ID
+		old.fact.Status = domain.StatusSuperseded
+		old.fact.SupersededBy = &newID
+		old.fact.UpdatedAt = now
+		s.facts[old.fact.ID] = old
 	}
 
-	s.facts[stored.ID] = stored
-	out := cloneFact(stored)
+	s.facts[f.ID] = factRecord{fact: f, emb: nf.Embedding}
+	out := s.readLocked(f)
 	return &out, nil
 }
 
 func (s *Store) GetFact(_ context.Context, id uuid.UUID) (*domain.Fact, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	f, ok := s.facts[id]
+	rec, ok := s.facts[id]
 	if !ok {
 		return nil, fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
 	}
-	out := cloneFact(f)
-	out.ScopeSlug = s.scopeSlugLocked(out)
+	out := s.readLocked(rec.fact)
 	return &out, nil
 }
 
 func (s *Store) ArchiveFact(_ context.Context, id uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, ok := s.facts[id]
+	rec, ok := s.facts[id]
 	if !ok {
 		return fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
 	}
-	f.Status = domain.StatusArchived
-	f.UpdatedAt = time.Now().UTC()
-	s.facts[id] = f
+	rec.fact.Status = domain.StatusArchived
+	rec.fact.UpdatedAt = time.Now().UTC()
+	s.facts[id] = rec
 	return nil
 }
 
@@ -335,238 +350,188 @@ func (s *Store) ListFacts(_ context.Context, filter store.ListFilter) ([]domain.
 	if status == "" {
 		status = domain.StatusActive
 	}
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 50
+	}
 
 	var matched []domain.Fact
-	for _, f := range s.facts {
-		if f.CompanyID != filter.CompanyID || f.Status != status {
+	for _, rec := range s.facts {
+		f := rec.fact
+		if f.CompanyID != filter.CompanyID || f.Status != status || expired(f, now) {
 			continue
 		}
-		if f.ExpiresAt != nil && !f.ExpiresAt.After(now) {
-			continue
-		}
-		if filter.ScopeType != "" && f.ScopeType != filter.ScopeType {
-			continue
-		}
-		if !matchesScopeIDs(f, filter.ScopeType, filter.TeamID, filter.UnitID, filter.FunctionID) {
+		if filter.Scope != nil && f.Scope != *filter.Scope {
 			continue
 		}
 		if filter.Tag != "" && !hasAllTags(f.Tags, []string{filter.Tag}) {
 			continue
 		}
-		cf := cloneFact(f)
-		cf.ScopeSlug = s.scopeSlugLocked(cf)
-		matched = append(matched, cf)
+		matched = append(matched, s.readLocked(f))
 	}
+	sort.Slice(matched, func(i, j int) bool { return newerFirst(matched[i], matched[j]) })
 
-	sort.Slice(matched, func(i, j int) bool {
-		return matched[i].CreatedAt.After(matched[j].CreatedAt)
-	})
-
-	offset := filter.Offset
-	if offset < 0 {
-		offset = 0
-	}
+	offset := max(filter.Offset, 0)
 	if offset >= len(matched) {
 		return []domain.Fact{}, nil
 	}
 	matched = matched[offset:]
-	limit := filter.Limit
-	if limit > 0 && len(matched) > limit {
+	if len(matched) > limit {
 		matched = matched[:limit]
 	}
 	return matched, nil
 }
 
 func (s *Store) FindSimilarInScope(_ context.Context, params store.SimilarScopeQuery) ([]domain.ScoredFact, error) {
+	limit := params.Limit
+	if limit <= 0 {
+		limit = 5
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	now := time.Now().UTC()
-
-	var results []domain.ScoredFact
-	for _, f := range s.facts {
-		if f.CompanyID != params.CompanyID || f.Status != domain.StatusActive {
-			continue
-		}
-		if f.ExpiresAt != nil && !f.ExpiresAt.After(now) {
-			continue
-		}
-		if f.EmbeddingModel != params.EmbeddingModel || f.EmbeddingDim != params.EmbeddingDim {
-			continue
-		}
-		if f.ScopeType != params.ScopeType || !matchesScopeIDs(f, params.ScopeType, params.TeamID, params.UnitID, params.FunctionID) {
-			continue
-		}
-		sim := cosineSimilarity(f.Embedding, params.QueryEmbedding)
-		if sim >= params.MinSimilarity {
-			cf := cloneFact(f)
-			cf.ScopeSlug = s.scopeSlugLocked(cf)
-			results = append(results, domain.ScoredFact{
-				Fact:        cf,
-				Similarity:  sim,
-				ScopeWeight: 1.0,
-				FinalScore:  sim,
-			})
-		}
-	}
-
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].Similarity > results[j].Similarity
-	})
-	if params.Limit > 0 && len(results) > params.Limit {
-		results = results[:params.Limit]
-	}
+	results := s.nearestInScopeLocked(params.CompanyID, params.Scope, params.Query, nil, params.MinSimilarity, limit, 1.0)
 	return results, nil
 }
 
 func (s *Store) SearchCascade(_ context.Context, params store.CascadeSearchQuery) ([]domain.ScoredFact, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	now := time.Now().UTC()
-
+	limit := params.Limit
+	if limit <= 0 {
+		limit = 10
+	}
 	perScopeLimit := params.PerScopeLimit
 	if perScopeLimit <= 0 {
-		perScopeLimit = params.Limit * 2
-	}
-	if perScopeLimit <= 0 {
-		perScopeLimit = 20
+		perScopeLimit = limit * 2
 	}
 
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	var combined []domain.ScoredFact
-	for _, target := range params.Targets {
-		var branch []domain.ScoredFact
-		weight := params.Weights.WeightFor(target.ScopeType)
-		for _, f := range s.facts {
-			if f.CompanyID != params.CompanyID || f.Status != domain.StatusActive {
-				continue
-			}
-			if f.ExpiresAt != nil && !f.ExpiresAt.After(now) {
-				continue
-			}
-			if f.EmbeddingModel != params.EmbeddingModel || f.EmbeddingDim != params.EmbeddingDim {
-				continue
-			}
-			if f.ScopeType != target.ScopeType || !matchesScopeIDs(f, target.ScopeType, target.TeamID, target.UnitID, target.FunctionID) {
-				continue
-			}
-			if len(params.Tags) > 0 && !hasAllTags(f.Tags, params.Tags) {
-				continue
-			}
-			sim := cosineSimilarity(f.Embedding, params.QueryEmbedding)
-			if sim < params.MinSimilarity {
-				continue
-			}
-			cf := cloneFact(f)
-			cf.ScopeSlug = s.scopeSlugLocked(cf)
-			branch = append(branch, domain.ScoredFact{
-				Fact:        cf,
-				Similarity:  sim,
-				ScopeWeight: weight,
-				FinalScore:  sim * weight,
-			})
-		}
-		sort.Slice(branch, func(i, j int) bool {
-			return branch[i].Similarity > branch[j].Similarity
-		})
-		if len(branch) > perScopeLimit {
-			branch = branch[:perScopeLimit]
-		}
-		combined = append(combined, branch...)
+	for _, scope := range params.Scopes {
+		weight := params.Weights.WeightFor(scope.Type())
+		combined = append(combined, s.nearestInScopeLocked(params.CompanyID, scope, params.Query, params.Tags, params.MinSimilarity, perScopeLimit, weight)...)
 	}
-
-	sort.Slice(combined, func(i, j int) bool {
-		if combined[i].FinalScore != combined[j].FinalScore {
-			return combined[i].FinalScore > combined[j].FinalScore
-		}
-		return combined[i].Fact.CreatedAt.After(combined[j].Fact.CreatedAt)
-	})
-	if params.Limit > 0 && len(combined) > params.Limit {
-		combined = combined[:params.Limit]
+	sort.Slice(combined, func(i, j int) bool { return rankedFirst(combined[i], combined[j]) })
+	if len(combined) > limit {
+		combined = combined[:limit]
 	}
 	return combined, nil
 }
 
-func (s *Store) validateFactRefsLocked(f *domain.Fact) error {
-	if _, ok := s.companies[f.CompanyID]; !ok {
-		return fmt.Errorf("company %s: %w", f.CompanyID, domain.ErrNotFound)
+// nearestInScopeLocked returns up to limit visible facts in exactly scope whose
+// similarity to query is at least minSim and which carry every tag in tags,
+// most similar first, scored with the given scope weight.
+func (s *Store) nearestInScopeLocked(companyID uuid.UUID, scope domain.Scope, query domain.Embedding, tags []string, minSim float64, limit int, weight float64) []domain.ScoredFact {
+	now := time.Now().UTC()
+	var out []domain.ScoredFact
+	for _, rec := range s.facts {
+		f := rec.fact
+		if f.CompanyID != companyID || f.Status != domain.StatusActive || expired(f, now) {
+			continue
+		}
+		if f.Scope != scope || !rec.emb.Comparable(query) || !hasAllTags(f.Tags, tags) {
+			continue
+		}
+		sim := rec.emb.CosineSimilarity(query)
+		if sim < minSim {
+			continue
+		}
+		out = append(out, domain.ScoredFact{
+			Fact:        s.readLocked(f),
+			Similarity:  sim,
+			ScopeWeight: weight,
+			FinalScore:  sim * weight,
+		})
 	}
-	switch f.ScopeType {
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Similarity != out[j].Similarity {
+			return out[i].Similarity > out[j].Similarity
+		}
+		return newerFirst(out[i].Fact, out[j].Fact)
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// factRecord is a stored fact plus the embedding it was indexed with.
+type factRecord struct {
+	fact domain.Fact
+	emb  domain.Embedding
+}
+
+// checkScopeRefLocked mirrors PostgreSQL's composite foreign keys: the company
+// must exist and a team, unit, or function scope must name an entity of that company.
+func (s *Store) checkScopeRefLocked(companyID uuid.UUID, scope domain.Scope) error {
+	if _, ok := s.companies[companyID]; !ok {
+		return fmt.Errorf("company %s: %w", companyID, domain.ErrNotFound)
+	}
+	id, ok := scope.EntityID()
+	if !ok {
+		return nil
+	}
+	var owner uuid.UUID
+	var found bool
+	switch scope.Type() {
 	case domain.ScopeTeam:
-		if f.TeamID == nil || f.UnitID != nil || f.FunctionID != nil {
-			return fmt.Errorf("team scope requires only team_id: %w", domain.ErrInvalidInput)
-		}
-		t, ok := s.teams[*f.TeamID]
-		if !ok || t.CompanyID != f.CompanyID {
-			return fmt.Errorf("team %s: %w", *f.TeamID, domain.ErrNotFound)
-		}
+		var t domain.Team
+		t, found = s.teams[id]
+		owner = t.CompanyID
 	case domain.ScopeUnit:
-		if f.UnitID == nil || f.TeamID != nil || f.FunctionID != nil {
-			return fmt.Errorf("unit scope requires only unit_id: %w", domain.ErrInvalidInput)
-		}
-		u, ok := s.units[*f.UnitID]
-		if !ok || u.CompanyID != f.CompanyID {
-			return fmt.Errorf("unit %s: %w", *f.UnitID, domain.ErrNotFound)
-		}
+		var u domain.Unit
+		u, found = s.units[id]
+		owner = u.CompanyID
 	case domain.ScopeFunction:
-		if f.FunctionID == nil || f.TeamID != nil || f.UnitID != nil {
-			return fmt.Errorf("function scope requires only function_id: %w", domain.ErrInvalidInput)
-		}
-		fn, ok := s.functions[*f.FunctionID]
-		if !ok || fn.CompanyID != f.CompanyID {
-			return fmt.Errorf("function %s: %w", *f.FunctionID, domain.ErrNotFound)
-		}
-	case domain.ScopeCompany:
-		if f.TeamID != nil || f.UnitID != nil || f.FunctionID != nil {
-			return fmt.Errorf("company scope must not set team_id, unit_id, or function_id: %w", domain.ErrInvalidInput)
-		}
-	default:
-		return fmt.Errorf("unknown scope_type %q: %w", f.ScopeType, domain.ErrInvalidInput)
+		var fn domain.Function
+		fn, found = s.functions[id]
+		owner = fn.CompanyID
+	}
+	if !found || owner != companyID {
+		return fmt.Errorf("%s: %w", scope, domain.ErrNotFound)
 	}
 	return nil
 }
 
-func (s *Store) scopeSlugLocked(f domain.Fact) string {
-	switch f.ScopeType {
+// readLocked returns a caller-owned copy of f with its scope slug filled in.
+func (s *Store) readLocked(f domain.Fact) domain.Fact {
+	out := cloneFact(f)
+	out.ScopeSlug = s.scopeSlugLocked(f.CompanyID, f.Scope)
+	return out
+}
+
+func (s *Store) scopeSlugLocked(companyID uuid.UUID, scope domain.Scope) string {
+	id, _ := scope.EntityID()
+	switch scope.Type() {
 	case domain.ScopeTeam:
-		if f.TeamID != nil {
-			if t, ok := s.teams[*f.TeamID]; ok {
-				return t.Slug
-			}
-		}
+		return s.teams[id].Slug
 	case domain.ScopeUnit:
-		if f.UnitID != nil {
-			if u, ok := s.units[*f.UnitID]; ok {
-				return u.Slug
-			}
-		}
+		return s.units[id].Slug
 	case domain.ScopeFunction:
-		if f.FunctionID != nil {
-			if fn, ok := s.functions[*f.FunctionID]; ok {
-				return fn.Slug
-			}
-		}
+		return s.functions[id].Slug
 	case domain.ScopeCompany:
-		if c, ok := s.companies[f.CompanyID]; ok {
-			return c.Slug
-		}
+		return s.companies[companyID].Slug
 	}
 	return ""
 }
 
-func matchesScopeIDs(f domain.Fact, scope domain.ScopeType, teamID, unitID, funcID *uuid.UUID) bool {
-	switch scope {
-	case domain.ScopeTeam:
-		return teamID != nil && f.TeamID != nil && *f.TeamID == *teamID
-	case domain.ScopeUnit:
-		return unitID != nil && f.UnitID != nil && *f.UnitID == *unitID
-	case domain.ScopeFunction:
-		return funcID != nil && f.FunctionID != nil && *f.FunctionID == *funcID
-	case domain.ScopeCompany:
-		return true
-	case "":
-		return true
-	default:
-		return false
+func expired(f domain.Fact, now time.Time) bool {
+	return f.ExpiresAt != nil && !f.ExpiresAt.After(now)
+}
+
+// newerFirst orders facts newest first, breaking ties by ID like PostgreSQL's ORDER BY created_at DESC, id.
+func newerFirst(a, b domain.Fact) bool {
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.After(b.CreatedAt)
 	}
+	return bytes.Compare(a.ID[:], b.ID[:]) < 0
+}
+
+// rankedFirst orders cascade results by final score, then newest first.
+func rankedFirst(a, b domain.ScoredFact) bool {
+	if a.FinalScore != b.FinalScore {
+		return a.FinalScore > b.FinalScore
+	}
+	return newerFirst(a.Fact, b.Fact)
 }
 
 func hasAllTags(factTags, required []string) bool {
@@ -585,39 +550,21 @@ func hasAllTags(factTags, required []string) bool {
 	return true
 }
 
-func cosineSimilarity(a, b []float32) float64 {
-	if len(a) == 0 || len(a) != len(b) {
-		return 0
-	}
-	var dot, normA, normB float64
-	for i := range a {
-		fa := float64(a[i])
-		fb := float64(b[i])
-		dot += fa * fb
-		normA += fa * fa
-		normB += fb * fb
-	}
-	denom := math.Sqrt(normA) * math.Sqrt(normB)
-	if denom == 0 {
-		return 0
-	}
-	return dot / denom
-}
-
 func cloneFact(f domain.Fact) domain.Fact {
 	out := f
 	if f.Tags != nil {
 		out.Tags = append([]string(nil), f.Tags...)
 	}
-	if f.Embedding != nil {
-		out.Embedding = append([]float32(nil), f.Embedding...)
-	}
 	if f.Metadata != nil {
-		m := make(map[string]any, len(f.Metadata))
-		for k, v := range f.Metadata {
-			m[k] = v
-		}
-		out.Metadata = m
+		out.Metadata = maps.Clone(f.Metadata)
+	}
+	if f.ExpiresAt != nil {
+		exp := *f.ExpiresAt
+		out.ExpiresAt = &exp
+	}
+	if f.SupersededBy != nil {
+		id := *f.SupersededBy
+		out.SupersededBy = &id
 	}
 	return out
 }

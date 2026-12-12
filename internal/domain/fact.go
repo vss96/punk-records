@@ -1,30 +1,14 @@
 package domain
 
 import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 )
-
-// ScopeType identifies the level of the matrix hierarchy a fact belongs to.
-type ScopeType string
-
-const (
-	ScopeTeam     ScopeType = "team"
-	ScopeUnit     ScopeType = "unit"
-	ScopeFunction ScopeType = "function"
-	ScopeCompany  ScopeType = "company"
-)
-
-// Valid reports whether s is a recognized ScopeType.
-func (s ScopeType) Valid() bool {
-	switch s {
-	case ScopeTeam, ScopeUnit, ScopeFunction, ScopeCompany:
-		return true
-	default:
-		return false
-	}
-}
 
 // FactStatus represents the lifecycle state of a stored fact.
 type FactStatus string
@@ -64,6 +48,36 @@ func (d DedupMode) Valid() bool {
 	}
 }
 
+// ParseDedupMode trims raw and returns it as a DedupMode. An empty value means DedupAllow.
+func ParseDedupMode(raw string) (DedupMode, error) {
+	d := DedupMode(strings.TrimSpace(raw))
+	if d == "" {
+		return DedupAllow, nil
+	}
+	if !d.Valid() {
+		return "", fmt.Errorf("invalid dedup_mode %q: %w", raw, ErrInvalidInput)
+	}
+	return d, nil
+}
+
+// Confidence is how sure the author of a fact is, in (0, 1]. Build one with ParseConfidence.
+type Confidence float32
+
+// DefaultConfidence is used when a caller gives no confidence.
+const DefaultConfidence Confidence = 1.0
+
+// ParseConfidence checks raw is in (0, 1]. Zero means "not given" and becomes DefaultConfidence.
+func ParseConfidence(raw float32) (Confidence, error) {
+	if raw == 0 {
+		return DefaultConfidence, nil
+	}
+	// Written as a positive range check so NaN is rejected too.
+	if !(raw > 0 && raw <= 1) {
+		return 0, fmt.Errorf("confidence must be in (0, 1], got %v: %w", raw, ErrInvalidInput)
+	}
+	return Confidence(raw), nil
+}
+
 // ScopeWeights configures multiplicative ranking weights per scope in weighted cascade search.
 type ScopeWeights struct {
 	Team     float64 `json:"team"`
@@ -82,6 +96,16 @@ func DefaultScopeWeights() ScopeWeights {
 	}
 }
 
+// Validate reports ErrInvalidInput unless every weight is finite and non-negative.
+func (w ScopeWeights) Validate() error {
+	for _, v := range []float64{w.Team, w.Unit, w.Function, w.Company} {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return fmt.Errorf("scope weights must be finite and non-negative, got %+v: %w", w, ErrInvalidInput)
+		}
+	}
+	return nil
+}
+
 // WeightFor returns the configured weight for the given scope.
 func (w ScopeWeights) WeightFor(scope ScopeType) float64 {
 	switch scope {
@@ -98,8 +122,36 @@ func (w ScopeWeights) WeightFor(scope ScopeType) float64 {
 	}
 }
 
-// Fact represents a piece of knowledge stored with its vector embedding and org provenance.
+// Fact is a stored piece of knowledge as read back from a store, with its org
+// provenance. It does not carry the embedding vector itself: only the model and
+// dimensions it was embedded with. NewFact is the write-side counterpart.
+//
+// Fact's JSON form keeps the flat scope_type/team_id/unit_id/function_id fields,
+// and decoding it rejects any combination that breaks the single-scope rule.
 type Fact struct {
+	ID              uuid.UUID
+	CompanyID       uuid.UUID
+	Scope           Scope
+	ScopeSlug       string
+	Content         string
+	Summary         string
+	Tags            []string
+	Metadata        map[string]any
+	SourceSessionID string
+	SourceAgent     string
+	CreatedBy       string
+	Confidence      Confidence
+	Status          FactStatus
+	SupersededBy    *uuid.UUID
+	ExpiresAt       *time.Time
+	EmbeddingModel  string
+	EmbeddingDim    int
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// factJSON is Fact's wire form.
+type factJSON struct {
 	ID              uuid.UUID      `json:"id"`
 	CompanyID       uuid.UUID      `json:"company_id"`
 	ScopeType       ScopeType      `json:"scope_type"`
@@ -114,15 +166,95 @@ type Fact struct {
 	SourceSessionID string         `json:"source_session_id,omitempty"`
 	SourceAgent     string         `json:"source_agent,omitempty"`
 	CreatedBy       string         `json:"created_by,omitempty"`
-	Confidence      float32        `json:"confidence"`
+	Confidence      Confidence     `json:"confidence"`
 	Status          FactStatus     `json:"status"`
 	SupersededBy    *uuid.UUID     `json:"superseded_by,omitempty"`
 	ExpiresAt       *time.Time     `json:"expires_at,omitempty"`
-	Embedding       []float32      `json:"-"`
 	EmbeddingModel  string         `json:"embedding_model"`
 	EmbeddingDim    int            `json:"embedding_dim"`
 	CreatedAt       time.Time      `json:"created_at"`
 	UpdatedAt       time.Time      `json:"updated_at"`
+}
+
+// MarshalJSON encodes f in its flat wire form.
+func (f Fact) MarshalJSON() ([]byte, error) {
+	teamID, unitID, functionID := f.Scope.Columns()
+	return json.Marshal(factJSON{
+		ID:              f.ID,
+		CompanyID:       f.CompanyID,
+		ScopeType:       f.Scope.Type(),
+		TeamID:          teamID,
+		UnitID:          unitID,
+		FunctionID:      functionID,
+		ScopeSlug:       f.ScopeSlug,
+		Content:         f.Content,
+		Summary:         f.Summary,
+		Tags:            f.Tags,
+		Metadata:        f.Metadata,
+		SourceSessionID: f.SourceSessionID,
+		SourceAgent:     f.SourceAgent,
+		CreatedBy:       f.CreatedBy,
+		Confidence:      f.Confidence,
+		Status:          f.Status,
+		SupersededBy:    f.SupersededBy,
+		ExpiresAt:       f.ExpiresAt,
+		EmbeddingModel:  f.EmbeddingModel,
+		EmbeddingDim:    f.EmbeddingDim,
+		CreatedAt:       f.CreatedAt,
+		UpdatedAt:       f.UpdatedAt,
+	})
+}
+
+// UnmarshalJSON decodes f from its flat wire form, rejecting an invalid scope.
+func (f *Fact) UnmarshalJSON(data []byte) error {
+	var w factJSON
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	scope, err := ScopeFromColumns(w.ScopeType, w.TeamID, w.UnitID, w.FunctionID)
+	if err != nil {
+		return fmt.Errorf("decode fact %s: %w", w.ID, err)
+	}
+	*f = Fact{
+		ID:              w.ID,
+		CompanyID:       w.CompanyID,
+		Scope:           scope,
+		ScopeSlug:       w.ScopeSlug,
+		Content:         w.Content,
+		Summary:         w.Summary,
+		Tags:            w.Tags,
+		Metadata:        w.Metadata,
+		SourceSessionID: w.SourceSessionID,
+		SourceAgent:     w.SourceAgent,
+		CreatedBy:       w.CreatedBy,
+		Confidence:      w.Confidence,
+		Status:          w.Status,
+		SupersededBy:    w.SupersededBy,
+		ExpiresAt:       w.ExpiresAt,
+		EmbeddingModel:  w.EmbeddingModel,
+		EmbeddingDim:    w.EmbeddingDim,
+		CreatedAt:       w.CreatedAt,
+		UpdatedAt:       w.UpdatedAt,
+	}
+	return nil
+}
+
+// NewFact is a fact ready to be written to a store. Every field is already
+// validated: the service builds NewFacts only from parsed input. A store
+// assigns the ID, sets the status to active, and stamps the timestamps.
+type NewFact struct {
+	CompanyID       uuid.UUID
+	Scope           Scope
+	Content         string
+	Summary         string
+	Tags            []string
+	Metadata        map[string]any
+	SourceSessionID string
+	SourceAgent     string
+	CreatedBy       string
+	Confidence      Confidence
+	ExpiresAt       *time.Time
+	Embedding       Embedding
 }
 
 // ScoredFact pairs a Fact with its semantic similarity and weighted cascade rank score.
@@ -133,7 +265,7 @@ type ScoredFact struct {
 	FinalScore  float64 `json:"final_score"`
 }
 
-// StoreFactInput captures parameters to persist a new fact.
+// StoreFactInput is the raw request to persist a new fact, as it arrives over HTTP or MCP.
 type StoreFactInput struct {
 	Context          CallerContext  `json:"context"`
 	ScopeType        ScopeType      `json:"scope_type,omitempty"`
@@ -155,7 +287,7 @@ type StoreFactResult struct {
 	SimilarExisting []ScoredFact `json:"similar_existing,omitempty"`
 }
 
-// SearchFactsInput captures parameters for weighted cascade semantic fact search.
+// SearchFactsInput is the raw request for a weighted cascade semantic fact search.
 type SearchFactsInput struct {
 	Context       CallerContext `json:"context"`
 	Query         string        `json:"query"`
@@ -167,7 +299,7 @@ type SearchFactsInput struct {
 	Weights       *ScopeWeights `json:"weights,omitempty"`
 }
 
-// ListFactsInput captures parameters for listing active facts in a scope.
+// ListFactsInput is the raw request for listing active facts in a scope.
 type ListFactsInput struct {
 	Context   CallerContext `json:"context"`
 	ScopeType ScopeType     `json:"scope_type,omitempty"`

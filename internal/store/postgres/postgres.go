@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -337,27 +336,46 @@ func (s *Store) GetOrgHierarchy(ctx context.Context, companyID uuid.UUID) (*doma
 	}, nil
 }
 
-func (s *Store) InsertFact(ctx context.Context, fact *domain.Fact, supersedeID *uuid.UUID) (*domain.Fact, error) {
+// factColumns selects a domain.Fact (without its embedding vector) from facts f
+// joined with factJoins. scanFact reads the columns in this order.
+const factColumns = `f.id, f.company_id, f.scope_type, f.team_id, f.unit_id, f.function_id,
+		CASE f.scope_type
+			WHEN 'team'     THEN COALESCE(t.slug, '')
+			WHEN 'unit'     THEN COALESCE(u.slug, '')
+			WHEN 'function' THEN COALESCE(fn.slug, '')
+			ELSE COALESCE(co.slug, '')
+		END AS scope_slug,
+		f.content, f.summary, f.tags, f.metadata,
+		f.source_session_id, f.source_agent, f.created_by,
+		f.confidence, f.status, f.superseded_by, f.expires_at,
+		f.embedding_model, f.embedding_dim, f.created_at, f.updated_at`
+
+// factJoins resolves the scope slug for factColumns.
+const factJoins = `JOIN companies co ON co.id = f.company_id
+		LEFT JOIN teams t ON t.id = f.team_id
+		LEFT JOIN units u ON u.id = f.unit_id
+		LEFT JOIN functions fn ON fn.id = f.function_id`
+
+// maxQueryDim bounds the embedding dimension inlined into SQL as a literal.
+const maxQueryDim = 16000
+
+func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error) {
+	if nf.Scope.IsZero() || nf.Embedding.IsZero() {
+		return nil, fmt.Errorf("fact needs a scope and an embedding: %w", domain.ErrInvalidInput)
+	}
 	metaBytes := []byte("{}")
-	if fact.Metadata != nil {
-		b, err := json.Marshal(fact.Metadata)
+	if nf.Metadata != nil {
+		b, err := json.Marshal(nf.Metadata)
 		if err != nil {
 			return nil, fmt.Errorf("marshal metadata: %w", err)
 		}
 		metaBytes = b
 	}
-	tags := fact.Tags
+	tags := nf.Tags
 	if tags == nil {
 		tags = []string{}
 	}
-	status := fact.Status
-	if status == "" {
-		status = domain.StatusActive
-	}
-	confidence := fact.Confidence
-	if confidence == 0 {
-		confidence = 1.0
-	}
+	teamID, unitID, functionID := nf.Scope.Columns()
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -365,10 +383,7 @@ func (s *Store) InsertFact(ctx context.Context, fact *domain.Fact, supersedeID *
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var inserted domain.Fact
-	var rawMeta []byte
-	var vec pgvector.Vector
-
+	var id uuid.UUID
 	err = tx.QueryRow(ctx, `
 		INSERT INTO facts (
 			company_id, scope_type, team_id, unit_id, function_id,
@@ -380,33 +395,19 @@ func (s *Store) InsertFact(ctx context.Context, fact *domain.Fact, supersedeID *
 			$1, $2, $3, $4, $5,
 			$6, $7, $8, $9,
 			$10, $11, $12,
-			$13, $14, $15,
-			$16, $17, $18
+			$13, 'active', $14,
+			$15, $16, $17
 		)
-		RETURNING id, company_id, scope_type, team_id, unit_id, function_id,
-		          content, summary, tags, metadata,
-		          source_session_id, source_agent, created_by,
-		          confidence, status, superseded_by, expires_at,
-		          embedding, embedding_model, embedding_dim, created_at, updated_at
+		RETURNING id
 	`,
-		fact.CompanyID, string(fact.ScopeType), fact.TeamID, fact.UnitID, fact.FunctionID,
-		fact.Content, fact.Summary, tags, metaBytes,
-		fact.SourceSessionID, fact.SourceAgent, fact.CreatedBy,
-		confidence, string(status), fact.ExpiresAt,
-		pgvector.NewVector(fact.Embedding), fact.EmbeddingModel, fact.EmbeddingDim,
-	).Scan(
-		&inserted.ID, &inserted.CompanyID, &inserted.ScopeType, &inserted.TeamID, &inserted.UnitID, &inserted.FunctionID,
-		&inserted.Content, &inserted.Summary, &inserted.Tags, &rawMeta,
-		&inserted.SourceSessionID, &inserted.SourceAgent, &inserted.CreatedBy,
-		&inserted.Confidence, &inserted.Status, &inserted.SupersededBy, &inserted.ExpiresAt,
-		&vec, &inserted.EmbeddingModel, &inserted.EmbeddingDim, &inserted.CreatedAt, &inserted.UpdatedAt,
-	)
+		nf.CompanyID, string(nf.Scope.Type()), teamID, unitID, functionID,
+		nf.Content, nf.Summary, tags, metaBytes,
+		nf.SourceSessionID, nf.SourceAgent, nf.CreatedBy,
+		float32(nf.Confidence), nf.ExpiresAt,
+		pgvector.NewVector(nf.Embedding.Vector()), nf.Embedding.Model(), nf.Embedding.Dim(),
+	).Scan(&id)
 	if err != nil {
 		return nil, mapPGError(err)
-	}
-	inserted.Embedding = vec.Slice()
-	if len(rawMeta) > 0 {
-		_ = json.Unmarshal(rawMeta, &inserted.Metadata)
 	}
 
 	if supersedeID != nil {
@@ -414,7 +415,7 @@ func (s *Store) InsertFact(ctx context.Context, fact *domain.Fact, supersedeID *
 			UPDATE facts
 			SET status = 'superseded', superseded_by = $1, updated_at = now()
 			WHERE id = $2 AND company_id = $3
-		`, inserted.ID, *supersedeID, inserted.CompanyID)
+		`, id, *supersedeID, nf.CompanyID)
 		if err != nil {
 			return nil, mapPGError(err)
 		}
@@ -426,30 +427,11 @@ func (s *Store) InsertFact(ctx context.Context, fact *domain.Fact, supersedeID *
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.GetFact(ctx, inserted.ID)
+	return s.GetFact(ctx, id)
 }
 
 func (s *Store) GetFact(ctx context.Context, id uuid.UUID) (*domain.Fact, error) {
-	row := s.pool.QueryRow(ctx, `
-		SELECT f.id, f.company_id, f.scope_type, f.team_id, f.unit_id, f.function_id,
-		       CASE f.scope_type
-		           WHEN 'team'     THEN COALESCE(t.slug, '')
-		           WHEN 'unit'     THEN COALESCE(u.slug, '')
-		           WHEN 'function' THEN COALESCE(fn.slug, '')
-		           ELSE COALESCE(co.slug, '')
-		       END AS scope_slug,
-		       f.content, f.summary, f.tags, f.metadata,
-		       f.source_session_id, f.source_agent, f.created_by,
-		       f.confidence, f.status, f.superseded_by, f.expires_at,
-		       f.embedding, f.embedding_model, f.embedding_dim, f.created_at, f.updated_at
-		FROM facts f
-		JOIN companies co ON co.id = f.company_id
-		LEFT JOIN teams t ON t.id = f.team_id
-		LEFT JOIN units u ON u.id = f.unit_id
-		LEFT JOIN functions fn ON fn.id = f.function_id
-		WHERE f.id = $1
-	`, id)
-
+	row := s.pool.QueryRow(ctx, `SELECT `+factColumns+` FROM facts f `+factJoins+` WHERE f.id = $1`, id)
 	f, err := scanFact(row)
 	if err != nil {
 		return nil, mapPGError(err)
@@ -481,77 +463,35 @@ func (s *Store) ListFacts(ctx context.Context, filter store.ListFilter) ([]domai
 	if limit <= 0 {
 		limit = 50
 	}
-	offset := filter.Offset
-	if offset < 0 {
-		offset = 0
-	}
+	offset := max(filter.Offset, 0)
 
 	args := []any{filter.CompanyID, string(status)}
-	var conds []string
-	conds = append(conds, "f.company_id = $1", "f.status = $2", "(f.expires_at IS NULL OR f.expires_at > now())")
-
-	if filter.ScopeType != "" {
-		args = append(args, string(filter.ScopeType))
-		conds = append(conds, fmt.Sprintf("f.scope_type = $%d", len(args)))
-		switch filter.ScopeType {
-		case domain.ScopeTeam:
-			if filter.TeamID == nil {
-				return nil, fmt.Errorf("team_id required for team scope list: %w", domain.ErrInvalidInput)
-			}
-			args = append(args, *filter.TeamID)
-			conds = append(conds, fmt.Sprintf("f.team_id = $%d", len(args)))
-		case domain.ScopeUnit:
-			if filter.UnitID == nil {
-				return nil, fmt.Errorf("unit_id required for unit scope list: %w", domain.ErrInvalidInput)
-			}
-			args = append(args, *filter.UnitID)
-			conds = append(conds, fmt.Sprintf("f.unit_id = $%d", len(args)))
-		case domain.ScopeFunction:
-			if filter.FunctionID == nil {
-				return nil, fmt.Errorf("function_id required for function scope list: %w", domain.ErrInvalidInput)
-			}
-			args = append(args, *filter.FunctionID)
-			conds = append(conds, fmt.Sprintf("f.function_id = $%d", len(args)))
+	conds := []string{"f.company_id = $1", "f.status = $2", "(f.expires_at IS NULL OR f.expires_at > now())"}
+	if filter.Scope != nil {
+		cond, err := scopeCondition(*filter.Scope, &args)
+		if err != nil {
+			return nil, err
 		}
+		conds = append(conds, cond)
 	}
 	if filter.Tag != "" {
 		args = append(args, []string{filter.Tag})
 		conds = append(conds, fmt.Sprintf("f.tags @> $%d", len(args)))
 	}
-
 	args = append(args, limit, offset)
-	limitIdx := len(args) - 1
-	offsetIdx := len(args)
 
-	query := fmt.Sprintf(`
-		SELECT f.id, f.company_id, f.scope_type, f.team_id, f.unit_id, f.function_id,
-		       CASE f.scope_type
-		           WHEN 'team'     THEN COALESCE(t.slug, '')
-		           WHEN 'unit'     THEN COALESCE(u.slug, '')
-		           WHEN 'function' THEN COALESCE(fn.slug, '')
-		           ELSE COALESCE(co.slug, '')
-		       END AS scope_slug,
-		       f.content, f.summary, f.tags, f.metadata,
-		       f.source_session_id, f.source_agent, f.created_by,
-		       f.confidence, f.status, f.superseded_by, f.expires_at,
-		       f.embedding, f.embedding_model, f.embedding_dim, f.created_at, f.updated_at
-		FROM facts f
-		JOIN companies co ON co.id = f.company_id
-		LEFT JOIN teams t ON t.id = f.team_id
-		LEFT JOIN units u ON u.id = f.unit_id
-		LEFT JOIN functions fn ON fn.id = f.function_id
+	query := fmt.Sprintf(`SELECT %s FROM facts f %s
 		WHERE %s
-		ORDER BY f.created_at DESC
-		LIMIT $%d OFFSET $%d
-	`, strings.Join(conds, " AND "), limitIdx, offsetIdx)
-
+		ORDER BY f.created_at DESC, f.id
+		LIMIT $%d OFFSET $%d`,
+		factColumns, factJoins, strings.Join(conds, " AND "), len(args)-1, len(args))
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, mapPGError(err)
 	}
 	defer rows.Close()
 
-	var out []domain.Fact
+	out := []domain.Fact{}
 	for rows.Next() {
 		f, err := scanFact(rows)
 		if err != nil {
@@ -563,80 +503,30 @@ func (s *Store) ListFacts(ctx context.Context, filter store.ListFilter) ([]domai
 }
 
 func (s *Store) FindSimilarInScope(ctx context.Context, params store.SimilarScopeQuery) ([]domain.ScoredFact, error) {
-	if params.EmbeddingDim <= 0 || params.EmbeddingDim > 16000 {
-		return nil, fmt.Errorf("invalid embedding_dim %d: %w", params.EmbeddingDim, domain.ErrInvalidInput)
+	dim, err := queryDim(params.Query)
+	if err != nil {
+		return nil, err
 	}
 	limit := params.Limit
 	if limit <= 0 {
 		limit = 5
 	}
-	dimLiteral := strconv.Itoa(params.EmbeddingDim)
 
-	args := []any{
-		pgvector.NewVector(params.QueryEmbedding), // $1
-		params.CompanyID,                        // $2
-		params.EmbeddingModel,                   // $3
-		string(params.ScopeType),                // $4
+	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model()}
+	branch, err := nearestInScopeSQL(params.Scope, dim, "", &args)
+	if err != nil {
+		return nil, err
 	}
-	scopeCond := ""
-	switch params.ScopeType {
-	case domain.ScopeTeam:
-		args = append(args, *params.TeamID)
-		scopeCond = fmt.Sprintf("AND f.team_id = $%d", len(args))
-	case domain.ScopeUnit:
-		args = append(args, *params.UnitID)
-		scopeCond = fmt.Sprintf("AND f.unit_id = $%d", len(args))
-	case domain.ScopeFunction:
-		args = append(args, *params.FunctionID)
-		scopeCond = fmt.Sprintf("AND f.function_id = $%d", len(args))
-	case domain.ScopeCompany:
-		scopeCond = ""
-	default:
-		return nil, fmt.Errorf("unsupported scope_type %q: %w", params.ScopeType, domain.ErrInvalidInput)
-	}
-	args = append(args, params.MinSimilarity, limit)
-	minSimIdx := len(args) - 1
-	limitIdx := len(args)
-
+	args = append(args, limit, params.MinSimilarity)
 	query := fmt.Sprintf(`
-		WITH top_k AS (
-			SELECT f.id, f.company_id, f.scope_type, f.team_id, f.unit_id, f.function_id,
-			       f.content, f.summary, f.tags, f.metadata,
-			       f.source_session_id, f.source_agent, f.created_by,
-			       f.confidence, f.status, f.superseded_by, f.expires_at,
-			       f.embedding, f.embedding_model, f.embedding_dim, f.created_at, f.updated_at,
-			       1.0 - (f.embedding::vector(%s) <=> $1::vector(%s)) AS similarity
-			FROM facts f
-			WHERE f.company_id = $2
-			  AND f.status = 'active'
-			  AND (f.expires_at IS NULL OR f.expires_at > now())
-			  AND f.embedding_model = $3
-			  AND f.embedding_dim = %s
-			  AND f.scope_type = $4
-			  %s
-			ORDER BY f.embedding::vector(%s) <=> $1::vector(%s)
-			LIMIT $%d
-		)
-		SELECT k.id, k.company_id, k.scope_type, k.team_id, k.unit_id, k.function_id,
-		       CASE k.scope_type
-		           WHEN 'team'     THEN COALESCE(t.slug, '')
-		           WHEN 'unit'     THEN COALESCE(u.slug, '')
-		           WHEN 'function' THEN COALESCE(fn.slug, '')
-		           ELSE COALESCE(co.slug, '')
-		       END AS scope_slug,
-		       k.content, k.summary, k.tags, k.metadata,
-		       k.source_session_id, k.source_agent, k.created_by,
-		       k.confidence, k.status, k.superseded_by, k.expires_at,
-		       k.embedding, k.embedding_model, k.embedding_dim, k.created_at, k.updated_at,
-		       k.similarity
+		WITH top_k AS (%s LIMIT $%d)
+		SELECT %s, k.similarity
 		FROM top_k k
-		JOIN companies co ON co.id = k.company_id
-		LEFT JOIN teams t ON t.id = k.team_id
-		LEFT JOIN units u ON u.id = k.unit_id
-		LEFT JOIN functions fn ON fn.id = k.function_id
+		JOIN facts f ON f.id = k.id
+		%s
 		WHERE k.similarity >= $%d
-		ORDER BY k.similarity DESC
-	`, dimLiteral, dimLiteral, dimLiteral, scopeCond, dimLiteral, dimLiteral, limitIdx, minSimIdx)
+		ORDER BY k.similarity DESC, f.created_at DESC, f.id
+	`, branch, len(args)-1, factColumns, factJoins, len(args))
 
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -646,119 +536,59 @@ func (s *Store) FindSimilarInScope(ctx context.Context, params store.SimilarScop
 
 	var out []domain.ScoredFact
 	for rows.Next() {
-		sf, err := scanScoredFactOnlySim(rows)
-		if err != nil {
+		var sf domain.ScoredFact
+		if err := scanFactInto(rows, &sf.Fact, &sf.Similarity); err != nil {
 			return nil, err
 		}
+		sf.ScopeWeight = 1.0
+		sf.FinalScore = sf.Similarity
 		out = append(out, sf)
 	}
 	return out, rows.Err()
 }
 
 func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQuery) ([]domain.ScoredFact, error) {
-	if len(params.Targets) == 0 {
+	if len(params.Scopes) == 0 {
 		return []domain.ScoredFact{}, nil
 	}
-	if params.EmbeddingDim <= 0 || params.EmbeddingDim > 16000 {
-		return nil, fmt.Errorf("invalid embedding_dim %d: %w", params.EmbeddingDim, domain.ErrInvalidInput)
-	}
-	dimLiteral := strconv.Itoa(params.EmbeddingDim)
-
-	perScopeLimit := params.PerScopeLimit
-	if perScopeLimit <= 0 {
-		perScopeLimit = params.Limit * 2
-	}
-	if perScopeLimit <= 0 {
-		perScopeLimit = 20
+	dim, err := queryDim(params.Query)
+	if err != nil {
+		return nil, err
 	}
 	limit := params.Limit
 	if limit <= 0 {
 		limit = 10
 	}
-
-	args := []any{
-		pgvector.NewVector(params.QueryEmbedding), // $1
-		params.CompanyID,                        // $2
-		params.EmbeddingModel,                   // $3
-		perScopeLimit,                           // $4
+	perScopeLimit := params.PerScopeLimit
+	if perScopeLimit <= 0 {
+		perScopeLimit = limit * 2
 	}
 
-	tagsClause := ""
+	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model(), perScopeLimit}
+	tagsCond := ""
 	if len(params.Tags) > 0 {
 		args = append(args, params.Tags)
-		tagsClause = fmt.Sprintf("AND f.tags @> $%d", len(args))
+		tagsCond = fmt.Sprintf("AND f.tags @> $%d", len(args))
 	}
 
-	branches := make([]string, 0, len(params.Targets))
-	for _, target := range params.Targets {
-		scopeFilter := ""
-		switch target.ScopeType {
-		case domain.ScopeTeam:
-			if target.TeamID == nil {
-				return nil, fmt.Errorf("team_id required in cascade target: %w", domain.ErrInvalidInput)
-			}
-			args = append(args, *target.TeamID)
-			scopeFilter = fmt.Sprintf("AND f.scope_type = 'team' AND f.team_id = $%d", len(args))
-		case domain.ScopeUnit:
-			if target.UnitID == nil {
-				return nil, fmt.Errorf("unit_id required in cascade target: %w", domain.ErrInvalidInput)
-			}
-			args = append(args, *target.UnitID)
-			scopeFilter = fmt.Sprintf("AND f.scope_type = 'unit' AND f.unit_id = $%d", len(args))
-		case domain.ScopeFunction:
-			if target.FunctionID == nil {
-				return nil, fmt.Errorf("function_id required in cascade target: %w", domain.ErrInvalidInput)
-			}
-			args = append(args, *target.FunctionID)
-			scopeFilter = fmt.Sprintf("AND f.scope_type = 'function' AND f.function_id = $%d", len(args))
-		case domain.ScopeCompany:
-			scopeFilter = "AND f.scope_type = 'company'"
-		default:
-			return nil, fmt.Errorf("unknown scope_type %q: %w", target.ScopeType, domain.ErrInvalidInput)
+	branches := make([]string, 0, len(params.Scopes))
+	for _, scope := range params.Scopes {
+		branch, err := nearestInScopeSQL(scope, dim, tagsCond, &args)
+		if err != nil {
+			return nil, err
 		}
-
-		branch := fmt.Sprintf(`(
-			SELECT f.id, f.company_id, f.scope_type, f.team_id, f.unit_id, f.function_id,
-			       f.content, f.summary, f.tags, f.metadata,
-			       f.source_session_id, f.source_agent, f.created_by,
-			       f.confidence, f.status, f.superseded_by, f.expires_at,
-			       f.embedding, f.embedding_model, f.embedding_dim, f.created_at, f.updated_at,
-			       1.0 - (f.embedding::vector(%s) <=> $1::vector(%s)) AS similarity
-			FROM facts f
-			WHERE f.company_id = $2
-			  AND f.status = 'active'
-			  AND (f.expires_at IS NULL OR f.expires_at > now())
-			  AND f.embedding_model = $3
-			  AND f.embedding_dim = %s
-			  %s
-			  %s
-			ORDER BY f.embedding::vector(%s) <=> $1::vector(%s)
-			LIMIT $4
-		)`, dimLiteral, dimLiteral, dimLiteral, scopeFilter, tagsClause, dimLiteral, dimLiteral)
-		branches = append(branches, branch)
+		branches = append(branches, "("+branch+" LIMIT $4)")
 	}
 
-	args = append(args,
-		params.Weights.Team,
-		params.Weights.Unit,
-		params.Weights.Function,
-		params.Weights.Company,
-		params.MinSimilarity,
-		limit,
-	)
-	wTeamIdx := len(args) - 5
-	wUnitIdx := len(args) - 4
-	wFuncIdx := len(args) - 3
-	wCompanyIdx := len(args) - 2
-	minSimIdx := len(args) - 1
-	limitIdx := len(args)
-
+	w := params.Weights
+	args = append(args, w.Team, w.Unit, w.Function, w.Company, params.MinSimilarity, limit)
+	n := len(args)
 	query := fmt.Sprintf(`
 		WITH candidates AS (
 			%s
 		),
 		weighted AS (
-			SELECT c.*,
+			SELECT c.id, c.similarity,
 			       CASE c.scope_type
 			           WHEN 'team'     THEN $%d::double precision
 			           WHEN 'unit'     THEN $%d::double precision
@@ -768,28 +598,13 @@ func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQue
 			FROM candidates c
 			WHERE c.similarity >= $%d
 		)
-		SELECT w.id, w.company_id, w.scope_type, w.team_id, w.unit_id, w.function_id,
-		       CASE w.scope_type
-		           WHEN 'team'     THEN COALESCE(t.slug, '')
-		           WHEN 'unit'     THEN COALESCE(u.slug, '')
-		           WHEN 'function' THEN COALESCE(fn.slug, '')
-		           ELSE COALESCE(co.slug, '')
-		       END AS scope_slug,
-		       w.content, w.summary, w.tags, w.metadata,
-		       w.source_session_id, w.source_agent, w.created_by,
-		       w.confidence, w.status, w.superseded_by, w.expires_at,
-		       w.embedding, w.embedding_model, w.embedding_dim, w.created_at, w.updated_at,
-		       w.similarity,
-		       w.scope_weight,
-		       (w.similarity * w.scope_weight) AS final_score
+		SELECT %s, w.similarity, w.scope_weight, (w.similarity * w.scope_weight) AS final_score
 		FROM weighted w
-		JOIN companies co ON co.id = w.company_id
-		LEFT JOIN teams t ON t.id = w.team_id
-		LEFT JOIN units u ON u.id = w.unit_id
-		LEFT JOIN functions fn ON fn.id = w.function_id
-		ORDER BY final_score DESC, w.created_at DESC
+		JOIN facts f ON f.id = w.id
+		%s
+		ORDER BY final_score DESC, f.created_at DESC, f.id
 		LIMIT $%d
-	`, strings.Join(branches, "\n\t\t\tUNION ALL\n"), wTeamIdx, wUnitIdx, wFuncIdx, wCompanyIdx, minSimIdx, limitIdx)
+	`, strings.Join(branches, "\n\t\t\tUNION ALL\n\t\t\t"), n-5, n-4, n-3, n-2, n-1, factColumns, factJoins, n)
 
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -799,13 +614,71 @@ func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQue
 
 	var out []domain.ScoredFact
 	for rows.Next() {
-		sf, err := scanScoredFact(rows)
-		if err != nil {
+		var sf domain.ScoredFact
+		if err := scanFactInto(rows, &sf.Fact, &sf.Similarity, &sf.ScopeWeight, &sf.FinalScore); err != nil {
 			return nil, err
 		}
 		out = append(out, sf)
 	}
 	return out, rows.Err()
+}
+
+// nearestInScopeSQL returns a SELECT of (id, scope_type, similarity) for the
+// visible facts in exactly scope, nearest to the query vector ($1) first. The
+// caller appends the LIMIT. It expects $1 = query vector, $2 = company ID,
+// $3 = embedding model, and appends the scope's argument to args.
+//
+// The dimension is inlined as a literal (never a parameter) so the planner can
+// match the partial HNSW index's embedding_dim predicate even under generic
+// cached plans; see ADR-0007.
+func nearestInScopeSQL(scope domain.Scope, dim int, extraCond string, args *[]any) (string, error) {
+	scopeCond, err := scopeCondition(scope, args)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`SELECT f.id, f.scope_type, 1.0 - (f.embedding::vector(%[1]d) <=> $1::vector(%[1]d)) AS similarity
+			FROM facts f
+			WHERE f.company_id = $2
+			  AND f.status = 'active'
+			  AND (f.expires_at IS NULL OR f.expires_at > now())
+			  AND f.embedding_model = $3
+			  AND f.embedding_dim = %[1]d
+			  AND %[2]s
+			  %[3]s
+			ORDER BY f.embedding::vector(%[1]d) <=> $1::vector(%[1]d)`, dim, scopeCond, extraCond), nil
+}
+
+// scopeCondition returns the SQL condition selecting facts in exactly scope,
+// appending the scope's entity ID (if any) to args. It is the only place a
+// domain.Scope is translated into facts columns.
+func scopeCondition(scope domain.Scope, args *[]any) (string, error) {
+	id, hasID := scope.EntityID()
+	var column string
+	switch scope.Type() {
+	case domain.ScopeTeam:
+		column = "team_id"
+	case domain.ScopeUnit:
+		column = "unit_id"
+	case domain.ScopeFunction:
+		column = "function_id"
+	case domain.ScopeCompany:
+		return "f.scope_type = 'company'", nil
+	default:
+		return "", fmt.Errorf("query needs a scope: %w", domain.ErrInvalidInput)
+	}
+	if !hasID {
+		return "", fmt.Errorf("%s has no entity ID: %w", scope, domain.ErrInvalidInput)
+	}
+	*args = append(*args, id)
+	return fmt.Sprintf("f.scope_type = '%s' AND f.%s = $%d", scope.Type(), column, len(*args)), nil
+}
+
+// queryDim validates a query embedding and returns its dimension for inlining into SQL.
+func queryDim(q domain.Embedding) (int, error) {
+	if q.IsZero() || q.Dim() > maxQueryDim {
+		return 0, fmt.Errorf("query embedding with %d dimensions: %w", q.Dim(), domain.ErrInvalidInput)
+	}
+	return q.Dim(), nil
 }
 
 type rowScanner interface {
@@ -814,76 +687,47 @@ type rowScanner interface {
 
 func scanFact(row rowScanner) (domain.Fact, error) {
 	var f domain.Fact
-	var rawMeta []byte
-	var vec pgvector.Vector
-	err := row.Scan(
-		&f.ID, &f.CompanyID, &f.ScopeType, &f.TeamID, &f.UnitID, &f.FunctionID,
+	err := scanFactInto(row, &f)
+	return f, err
+}
+
+// scanFactInto scans factColumns into f, followed by any extra destinations.
+func scanFactInto(row rowScanner, f *domain.Fact, extra ...any) error {
+	var (
+		scopeType                  domain.ScopeType
+		teamID, unitID, functionID *uuid.UUID
+		rawMeta                    []byte
+		confidence                 float32
+	)
+	dest := []any{
+		&f.ID, &f.CompanyID, &scopeType, &teamID, &unitID, &functionID,
 		&f.ScopeSlug,
 		&f.Content, &f.Summary, &f.Tags, &rawMeta,
 		&f.SourceSessionID, &f.SourceAgent, &f.CreatedBy,
-		&f.Confidence, &f.Status, &f.SupersededBy, &f.ExpiresAt,
-		&vec, &f.EmbeddingModel, &f.EmbeddingDim, &f.CreatedAt, &f.UpdatedAt,
-	)
+		&confidence, &f.Status, &f.SupersededBy, &f.ExpiresAt,
+		&f.EmbeddingModel, &f.EmbeddingDim, &f.CreatedAt, &f.UpdatedAt,
+	}
+	if err := row.Scan(append(dest, extra...)...); err != nil {
+		return err
+	}
+	scope, err := domain.ScopeFromColumns(scopeType, teamID, unitID, functionID)
 	if err != nil {
-		return domain.Fact{}, err
+		return fmt.Errorf("fact %s: %w", f.ID, err)
 	}
-	f.Embedding = vec.Slice()
+	f.Scope = scope
+	f.Confidence = domain.Confidence(confidence)
 	if len(rawMeta) > 0 {
-		_ = json.Unmarshal(rawMeta, &f.Metadata)
+		if err := json.Unmarshal(rawMeta, &f.Metadata); err != nil {
+			return fmt.Errorf("fact %s metadata: %w", f.ID, err)
+		}
+		if len(f.Metadata) == 0 {
+			f.Metadata = nil
+		}
 	}
-	return f, nil
-}
-
-func scanScoredFactOnlySim(row rowScanner) (domain.ScoredFact, error) {
-	var f domain.Fact
-	var rawMeta []byte
-	var vec pgvector.Vector
-	var sim float64
-	err := row.Scan(
-		&f.ID, &f.CompanyID, &f.ScopeType, &f.TeamID, &f.UnitID, &f.FunctionID,
-		&f.ScopeSlug,
-		&f.Content, &f.Summary, &f.Tags, &rawMeta,
-		&f.SourceSessionID, &f.SourceAgent, &f.CreatedBy,
-		&f.Confidence, &f.Status, &f.SupersededBy, &f.ExpiresAt,
-		&vec, &f.EmbeddingModel, &f.EmbeddingDim, &f.CreatedAt, &f.UpdatedAt,
-		&sim,
-	)
-	if err != nil {
-		return domain.ScoredFact{}, err
+	if len(f.Tags) == 0 {
+		f.Tags = nil
 	}
-	f.Embedding = vec.Slice()
-	if len(rawMeta) > 0 {
-		_ = json.Unmarshal(rawMeta, &f.Metadata)
-	}
-	return domain.ScoredFact{
-		Fact:        f,
-		Similarity:  sim,
-		ScopeWeight: 1.0,
-		FinalScore:  sim,
-	}, nil
-}
-
-func scanScoredFact(row rowScanner) (domain.ScoredFact, error) {
-	var sf domain.ScoredFact
-	var rawMeta []byte
-	var vec pgvector.Vector
-	err := row.Scan(
-		&sf.Fact.ID, &sf.Fact.CompanyID, &sf.Fact.ScopeType, &sf.Fact.TeamID, &sf.Fact.UnitID, &sf.Fact.FunctionID,
-		&sf.Fact.ScopeSlug,
-		&sf.Fact.Content, &sf.Fact.Summary, &sf.Fact.Tags, &rawMeta,
-		&sf.Fact.SourceSessionID, &sf.Fact.SourceAgent, &sf.Fact.CreatedBy,
-		&sf.Fact.Confidence, &sf.Fact.Status, &sf.Fact.SupersededBy, &sf.Fact.ExpiresAt,
-		&vec, &sf.Fact.EmbeddingModel, &sf.Fact.EmbeddingDim, &sf.Fact.CreatedAt, &sf.Fact.UpdatedAt,
-		&sf.Similarity, &sf.ScopeWeight, &sf.FinalScore,
-	)
-	if err != nil {
-		return domain.ScoredFact{}, err
-	}
-	sf.Fact.Embedding = vec.Slice()
-	if len(rawMeta) > 0 {
-		_ = json.Unmarshal(rawMeta, &sf.Fact.Metadata)
-	}
-	return sf, nil
+	return nil
 }
 
 func mapPGError(err error) error {

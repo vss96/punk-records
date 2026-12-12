@@ -158,8 +158,30 @@ func TestOllamaProvider(t *testing.T) {
 	}
 }
 
-func TestValidateVectorRejectsZero(t *testing.T) {
-	if err := ValidateVector([]float32{0, 0, 0}, 3); err == nil {
-		t.Fatal("expected error for zero vector")
+type fixedProvider struct{ vec []float32 }
+
+func (fixedProvider) Name() string    { return "fixed" }
+func (fixedProvider) Model() string   { return "fixed-v1" }
+func (fixedProvider) Dimensions() int { return 3 }
+func (p fixedProvider) Embed(context.Context, string, TaskType) ([]float32, error) {
+	return p.vec, nil
+}
+
+func TestEmbedRejectsInvalidProviderOutput(t *testing.T) {
+	for name, vec := range map[string][]float32{
+		"zero":      {0, 0, 0},
+		"empty":     {},
+		"wrong dim": {1, 0},
+	} {
+		if _, err := Embed(context.Background(), fixedProvider{vec}, "x", TaskQuery); err == nil {
+			t.Errorf("%s vector: expected error", name)
+		}
+	}
+	emb, err := Embed(context.Background(), fixedProvider{[]float32{1, 2, 3}}, "x", TaskQuery)
+	if err != nil {
+		t.Fatalf("valid vector: %v", err)
+	}
+	if emb.Model() != "fixed-v1" || emb.Dim() != 3 {
+		t.Fatalf("got model %q dim %d", emb.Model(), emb.Dim())
 	}
 }

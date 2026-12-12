@@ -3,12 +3,12 @@ package embedder
 import (
 	"context"
 	"fmt"
-	"math"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/vss96/punk-records/internal/config"
+	"github.com/vss96/punk-records/internal/domain"
 )
 
 // TaskType distinguishes storage indexing vs retrieval query embeddings for asymmetric models.
@@ -27,26 +27,20 @@ type Provider interface {
 	Embed(ctx context.Context, text string, taskType TaskType) ([]float32, error)
 }
 
-// ValidateVector verifies a vector is non-empty, matches expectedDim (if > 0), contains only finite floats,
-// and has a non-zero L2 norm (pgvector cosine distance produces NaN on zero vectors).
-func ValidateVector(vec []float32, expectedDim int) error {
-	if len(vec) == 0 {
-		return fmt.Errorf("embedding vector is empty")
+// Embed asks p to embed text and returns the result as a validated
+// domain.Embedding of p's model and dimensions. It is the one place provider
+// output is checked, so no caller ever sees an empty, non-finite, zero-length,
+// or wrongly sized vector.
+func Embed(ctx context.Context, p Provider, text string, task TaskType) (domain.Embedding, error) {
+	vec, err := p.Embed(ctx, text, task)
+	if err != nil {
+		return domain.Embedding{}, fmt.Errorf("%s embedding: %w", p.Name(), err)
 	}
-	if expectedDim > 0 && len(vec) != expectedDim {
-		return fmt.Errorf("embedding dimension mismatch: got %d, want %d", len(vec), expectedDim)
+	emb, err := domain.NewEmbedding(p.Model(), vec, p.Dimensions())
+	if err != nil {
+		return domain.Embedding{}, fmt.Errorf("%s embedding: %w", p.Name(), err)
 	}
-	var sumSq float64
-	for i, v := range vec {
-		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
-			return fmt.Errorf("embedding contains non-finite value at index %d", i)
-		}
-		sumSq += float64(v) * float64(v)
-	}
-	if sumSq == 0 {
-		return fmt.Errorf("embedding vector has zero L2 norm")
-	}
-	return nil
+	return emb, nil
 }
 
 // NewFromConfig builds the configured embedding Provider.
