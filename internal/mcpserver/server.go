@@ -1,0 +1,434 @@
+package mcpserver
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/vss96/punk-records/internal/domain"
+)
+
+// Backend defines the operations required by the MCP server.
+// Both *service.Service and *api.Client implement this interface.
+type Backend interface {
+	StoreFact(ctx context.Context, input domain.StoreFactInput) (*domain.StoreFactResult, error)
+	SearchFacts(ctx context.Context, input domain.SearchFactsInput) ([]domain.ScoredFact, error)
+	ListFacts(ctx context.Context, input domain.ListFactsInput) ([]domain.Fact, error)
+	ArchiveFact(ctx context.Context, id uuid.UUID) error
+	GetOrgHierarchy(ctx context.Context, companySlug string) (*domain.OrgHierarchy, error)
+}
+
+// NewServer constructs an MCP server exposing the 5 fact store tools with session default context.
+func NewServer(backend Backend, defaults domain.CallerContext) *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{
+		Name:    "punk-records",
+		Version: "1.0.0",
+	}, nil)
+
+	registerSearchFacts(server, backend, defaults)
+	registerStoreFact(server, backend, defaults)
+	registerListFacts(server, backend, defaults)
+	registerArchiveFact(server, backend)
+	registerGetOrgHierarchy(server, backend, defaults)
+
+	return server
+}
+
+// MCP output DTOs use string UUIDs so jsonschema-go infers "string" rather than "[16]byte" array.
+
+type factDTO struct {
+	ID              string         `json:"id"`
+	CompanyID       string         `json:"company_id"`
+	ScopeType       string         `json:"scope_type"`
+	TeamID          string         `json:"team_id,omitempty"`
+	UnitID          string         `json:"unit_id,omitempty"`
+	FunctionID      string         `json:"function_id,omitempty"`
+	ScopeSlug       string         `json:"scope_slug,omitempty"`
+	Content         string         `json:"content"`
+	Summary         string         `json:"summary,omitempty"`
+	Tags            []string       `json:"tags,omitempty"`
+	Metadata        map[string]any `json:"metadata,omitempty"`
+	SourceSessionID string         `json:"source_session_id,omitempty"`
+	SourceAgent     string         `json:"source_agent,omitempty"`
+	CreatedBy       string         `json:"created_by,omitempty"`
+	Confidence      float32        `json:"confidence"`
+	Status          string         `json:"status"`
+	SupersededBy    string         `json:"superseded_by,omitempty"`
+	ExpiresAt       *time.Time     `json:"expires_at,omitempty"`
+	EmbeddingModel  string         `json:"embedding_model"`
+	EmbeddingDim    int            `json:"embedding_dim"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+}
+
+type scoredFactDTO struct {
+	Fact        factDTO `json:"fact"`
+	Similarity  float64 `json:"similarity"`
+	ScopeWeight float64 `json:"scope_weight"`
+	FinalScore  float64 `json:"final_score"`
+}
+
+type storeFactOut struct {
+	Fact            factDTO         `json:"fact"`
+	Deduplicated    bool            `json:"deduplicated"`
+	SupersededID    string          `json:"superseded_id,omitempty"`
+	SimilarExisting []scoredFactDTO `json:"similar_existing,omitempty"`
+}
+
+type orgEntityDTO struct {
+	ID        string    `json:"id"`
+	Slug      string    `json:"slug"`
+	Name      string    `json:"name"`
+	UnitID    string    `json:"unit_id,omitempty"`
+	UnitSlug  string    `json:"unit_slug,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type orgHierarchyDTO struct {
+	Company   orgEntityDTO   `json:"company"`
+	Units     []orgEntityDTO `json:"units"`
+	Teams     []orgEntityDTO `json:"teams"`
+	Functions []orgEntityDTO `json:"functions"`
+}
+
+func toFactDTO(f domain.Fact) factDTO {
+	return factDTO{
+		ID:              f.ID.String(),
+		CompanyID:       f.CompanyID.String(),
+		ScopeType:       string(f.ScopeType),
+		TeamID:          uuidPtrString(f.TeamID),
+		UnitID:          uuidPtrString(f.UnitID),
+		FunctionID:      uuidPtrString(f.FunctionID),
+		ScopeSlug:       f.ScopeSlug,
+		Content:         f.Content,
+		Summary:         f.Summary,
+		Tags:            f.Tags,
+		Metadata:        f.Metadata,
+		SourceSessionID: f.SourceSessionID,
+		SourceAgent:     f.SourceAgent,
+		CreatedBy:       f.CreatedBy,
+		Confidence:      f.Confidence,
+		Status:          string(f.Status),
+		SupersededBy:    uuidPtrString(f.SupersededBy),
+		ExpiresAt:       f.ExpiresAt,
+		EmbeddingModel:  f.EmbeddingModel,
+		EmbeddingDim:    f.EmbeddingDim,
+		CreatedAt:       f.CreatedAt,
+		UpdatedAt:       f.UpdatedAt,
+	}
+}
+
+func toScoredFactDTOs(items []domain.ScoredFact) []scoredFactDTO {
+	out := make([]scoredFactDTO, 0, len(items))
+	for _, it := range items {
+		out = append(out, scoredFactDTO{
+			Fact:        toFactDTO(it.Fact),
+			Similarity:  it.Similarity,
+			ScopeWeight: it.ScopeWeight,
+			FinalScore:  it.FinalScore,
+		})
+	}
+	return out
+}
+
+func toOrgHierarchyDTO(h *domain.OrgHierarchy) orgHierarchyDTO {
+	units := make([]orgEntityDTO, 0, len(h.Units))
+	for _, u := range h.Units {
+		units = append(units, orgEntityDTO{ID: u.ID.String(), Slug: u.Slug, Name: u.Name, CreatedAt: u.CreatedAt})
+	}
+	teams := make([]orgEntityDTO, 0, len(h.Teams))
+	for _, t := range h.Teams {
+		teams = append(teams, orgEntityDTO{ID: t.ID.String(), Slug: t.Slug, Name: t.Name, UnitID: t.UnitID.String(), UnitSlug: t.UnitSlug, CreatedAt: t.CreatedAt})
+	}
+	funcs := make([]orgEntityDTO, 0, len(h.Functions))
+	for _, fn := range h.Functions {
+		funcs = append(funcs, orgEntityDTO{ID: fn.ID.String(), Slug: fn.Slug, Name: fn.Name, CreatedAt: fn.CreatedAt})
+	}
+	return orgHierarchyDTO{
+		Company: orgEntityDTO{
+			ID:        h.Company.ID.String(),
+			Slug:      h.Company.Slug,
+			Name:      h.Company.Name,
+			CreatedAt: h.Company.CreatedAt,
+		},
+		Units:     units,
+		Teams:     teams,
+		Functions: funcs,
+	}
+}
+
+func uuidPtrString(id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	return id.String()
+}
+
+type searchFactsArgs struct {
+	Query         string   `json:"query" jsonschema:"Natural-language search query"`
+	TeamOnly      bool     `json:"team_only,omitempty" jsonschema:"If true, restrict search strictly to the caller's team scope"`
+	Scopes        []string `json:"scopes,omitempty" jsonschema:"Optional explicit scopes to search (team, unit, function, company)"`
+	Tags          []string `json:"tags,omitempty" jsonschema:"Optional tags that all returned facts must have"`
+	Limit         int      `json:"limit,omitempty" jsonschema:"Maximum number of results to return (default 10)"`
+	MinSimilarity *float64 `json:"min_similarity,omitempty" jsonschema:"Minimum cosine similarity threshold (default 0.20)"`
+	Company       string   `json:"company,omitempty" jsonschema:"Company slug override"`
+	Team          string   `json:"team,omitempty" jsonschema:"Team slug override"`
+	Unit          string   `json:"unit,omitempty" jsonschema:"Unit slug override"`
+	Function      string   `json:"function,omitempty" jsonschema:"Function slug override"`
+}
+
+type searchFactsOut struct {
+	Results []scoredFactDTO `json:"results"`
+	Count   int             `json:"count"`
+}
+
+func registerSearchFacts(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "search_facts",
+		Description: "Search organizational facts using weighted upward cascade (team > unit > function > company by default). Use team_only=true to restrict strictly to the caller's team.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args searchFactsArgs) (*mcp.CallToolResult, searchFactsOut, error) {
+		caller := defaults.Merge(domain.CallerContext{
+			CompanySlug:  args.Company,
+			TeamSlug:     args.Team,
+			UnitSlug:     args.Unit,
+			FunctionSlug: args.Function,
+		})
+		scopes := make([]domain.ScopeType, 0, len(args.Scopes))
+		for _, s := range args.Scopes {
+			scopes = append(scopes, domain.ScopeType(strings.TrimSpace(s)))
+		}
+
+		results, err := backend.SearchFacts(ctx, domain.SearchFactsInput{
+			Context:       caller,
+			Query:         args.Query,
+			Scopes:        scopes,
+			TeamOnly:      args.TeamOnly,
+			Tags:          args.Tags,
+			Limit:         args.Limit,
+			MinSimilarity: args.MinSimilarity,
+		})
+		if err != nil {
+			return nil, searchFactsOut{}, err
+		}
+
+		var sb strings.Builder
+		if len(results) == 0 {
+			sb.WriteString("No matching facts found.")
+		} else {
+			fmt.Fprintf(&sb, "Found %d matching fact(s):\n", len(results))
+			for i, r := range results {
+				fmt.Fprintf(&sb, "%d. [%s:%s | score=%.3f sim=%.3f] (id=%s) %s",
+					i+1, r.Fact.ScopeType, r.Fact.ScopeSlug, r.FinalScore, r.Similarity, r.Fact.ID, r.Fact.Content)
+				if len(r.Fact.Tags) > 0 {
+					fmt.Fprintf(&sb, " [tags: %s]", strings.Join(r.Fact.Tags, ", "))
+				}
+				sb.WriteByte('\n')
+			}
+		}
+
+		dtos := toScoredFactDTOs(results)
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: sb.String()}},
+		}, searchFactsOut{Results: dtos, Count: len(dtos)}, nil
+	})
+}
+
+type storeFactArgs struct {
+	Content          string         `json:"content" jsonschema:"The fact content to store and index"`
+	ScopeType        string         `json:"scope_type,omitempty" jsonschema:"Target scope: team (default), unit, function, or company"`
+	Summary          string         `json:"summary,omitempty" jsonschema:"Optional short summary of the fact"`
+	Tags             []string       `json:"tags,omitempty" jsonschema:"Optional categorical tags"`
+	Metadata         map[string]any `json:"metadata,omitempty" jsonschema:"Optional structured metadata"`
+	Confidence       float32        `json:"confidence,omitempty" jsonschema:"Confidence score in (0, 1] (default 1.0)"`
+	TTLHours         *int           `json:"ttl_hours,omitempty" jsonschema:"Optional expiration time in hours"`
+	SupersedesFactID string         `json:"supersedes_fact_id,omitempty" jsonschema:"Optional UUID of an older fact superseded by this one"`
+	DedupMode        string         `json:"dedup_mode,omitempty" jsonschema:"Near-duplicate handling: allow (default), skip, or supersede"`
+	Company          string         `json:"company,omitempty" jsonschema:"Company slug override"`
+	Team             string         `json:"team,omitempty" jsonschema:"Team slug override"`
+	Unit             string         `json:"unit,omitempty" jsonschema:"Unit slug override"`
+	Function         string         `json:"function,omitempty" jsonschema:"Function slug override"`
+	SessionID        string         `json:"session_id,omitempty" jsonschema:"Agent session ID override"`
+	User             string         `json:"user,omitempty" jsonschema:"Creator user override"`
+	Agent            string         `json:"agent,omitempty" jsonschema:"Agent name override"`
+}
+
+func registerStoreFact(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "store_fact",
+		Description: "Store a new organizational fact with vector embeddings so future agent sessions can discover it. Defaults to team scope.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args storeFactArgs) (*mcp.CallToolResult, storeFactOut, error) {
+		caller := defaults.Merge(domain.CallerContext{
+			CompanySlug:  args.Company,
+			TeamSlug:     args.Team,
+			UnitSlug:     args.Unit,
+			FunctionSlug: args.Function,
+			SessionID:    args.SessionID,
+			User:         args.User,
+			Agent:        args.Agent,
+		})
+
+		var supersedesID *uuid.UUID
+		if strings.TrimSpace(args.SupersedesFactID) != "" {
+			parsed, err := uuid.Parse(strings.TrimSpace(args.SupersedesFactID))
+			if err != nil {
+				return nil, storeFactOut{}, fmt.Errorf("invalid supersedes_fact_id: %w", err)
+			}
+			supersedesID = &parsed
+		}
+
+		res, err := backend.StoreFact(ctx, domain.StoreFactInput{
+			Context:          caller,
+			ScopeType:        domain.ScopeType(strings.TrimSpace(args.ScopeType)),
+			Content:          args.Content,
+			Summary:          args.Summary,
+			Tags:             args.Tags,
+			Metadata:         args.Metadata,
+			Confidence:       args.Confidence,
+			TTLHours:         args.TTLHours,
+			SupersedesFactID: supersedesID,
+			DedupMode:        domain.DedupMode(strings.TrimSpace(args.DedupMode)),
+		})
+		if err != nil {
+			return nil, storeFactOut{}, err
+		}
+
+		msg := fmt.Sprintf("Stored fact %s in [%s:%s]: %s", res.Fact.ID, res.Fact.ScopeType, res.Fact.ScopeSlug, res.Fact.Content)
+		if res.Deduplicated {
+			msg = fmt.Sprintf("Deduplicated against existing fact %s in [%s:%s]: %s", res.Fact.ID, res.Fact.ScopeType, res.Fact.ScopeSlug, res.Fact.Content)
+		} else if res.SupersededID != nil {
+			msg += fmt.Sprintf(" (superseded %s)", *res.SupersededID)
+		}
+
+		out := storeFactOut{
+			Fact:            toFactDTO(res.Fact),
+			Deduplicated:    res.Deduplicated,
+			SupersededID:    uuidPtrString(res.SupersededID),
+			SimilarExisting: toScoredFactDTOs(res.SimilarExisting),
+		}
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: msg}},
+		}, out, nil
+	})
+}
+
+type listFactsArgs struct {
+	ScopeType string `json:"scope_type,omitempty" jsonschema:"Scope to list: team (default), unit, function, or company"`
+	Tag       string `json:"tag,omitempty" jsonschema:"Optional tag filter"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"Maximum number of facts to return"`
+	Offset    int    `json:"offset,omitempty" jsonschema:"Pagination offset"`
+	Company   string `json:"company,omitempty" jsonschema:"Company slug override"`
+	Team      string `json:"team,omitempty" jsonschema:"Team slug override"`
+	Unit      string `json:"unit,omitempty" jsonschema:"Unit slug override"`
+	Function  string `json:"function,omitempty" jsonschema:"Function slug override"`
+}
+
+type listFactsOut struct {
+	Facts []factDTO `json:"facts"`
+	Count int       `json:"count"`
+}
+
+func registerListFacts(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "list_facts",
+		Description: "List active facts in an organizational scope (defaults to team).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args listFactsArgs) (*mcp.CallToolResult, listFactsOut, error) {
+		caller := defaults.Merge(domain.CallerContext{
+			CompanySlug:  args.Company,
+			TeamSlug:     args.Team,
+			UnitSlug:     args.Unit,
+			FunctionSlug: args.Function,
+		})
+		scope := domain.ScopeType(strings.TrimSpace(args.ScopeType))
+		if scope == "" && caller.TeamSlug != "" {
+			scope = domain.ScopeTeam
+		}
+
+		facts, err := backend.ListFacts(ctx, domain.ListFactsInput{
+			Context:   caller,
+			ScopeType: scope,
+			Tag:       args.Tag,
+			Limit:     args.Limit,
+			Offset:    args.Offset,
+		})
+		if err != nil {
+			return nil, listFactsOut{}, err
+		}
+
+		var sb strings.Builder
+		dtos := make([]factDTO, 0, len(facts))
+		if len(facts) == 0 {
+			sb.WriteString("No active facts found.")
+		} else {
+			fmt.Fprintf(&sb, "Listed %d fact(s):\n", len(facts))
+			for i, f := range facts {
+				fmt.Fprintf(&sb, "%d. [%s:%s] (id=%s) %s\n", i+1, f.ScopeType, f.ScopeSlug, f.ID, f.Content)
+				dtos = append(dtos, toFactDTO(f))
+			}
+		}
+
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: sb.String()}},
+		}, listFactsOut{Facts: dtos, Count: len(dtos)}, nil
+	})
+}
+
+type archiveFactArgs struct {
+	ID string `json:"id" jsonschema:"UUID of the fact to archive"`
+}
+
+type archiveFactOut struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+}
+
+func registerArchiveFact(server *mcp.Server, backend Backend) {
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "archive_fact",
+		Description: "Archive an outdated or incorrect fact by its UUID so it no longer appears in search results.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args archiveFactArgs) (*mcp.CallToolResult, archiveFactOut, error) {
+		id, err := uuid.Parse(strings.TrimSpace(args.ID))
+		if err != nil {
+			return nil, archiveFactOut{}, fmt.Errorf("invalid fact id: %w", err)
+		}
+		if err := backend.ArchiveFact(ctx, id); err != nil {
+			return nil, archiveFactOut{}, err
+		}
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Archived fact %s", id)}},
+		}, archiveFactOut{ID: id.String(), Status: "archived"}, nil
+	})
+}
+
+type getOrgHierarchyArgs struct {
+	Company string `json:"company,omitempty" jsonschema:"Company slug override"`
+}
+
+type getOrgHierarchyOut struct {
+	Hierarchy      orgHierarchyDTO      `json:"hierarchy"`
+	DefaultContext domain.CallerContext `json:"default_context"`
+}
+
+func registerGetOrgHierarchy(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_org_hierarchy",
+		Description: "Return the company's units, teams, functions, and this session's default org context.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args getOrgHierarchyArgs) (*mcp.CallToolResult, getOrgHierarchyOut, error) {
+		company := strings.TrimSpace(args.Company)
+		if company == "" {
+			company = defaults.CompanySlug
+		}
+		org, err := backend.GetOrgHierarchy(ctx, company)
+		if err != nil {
+			return nil, getOrgHierarchyOut{}, err
+		}
+		text := fmt.Sprintf("Company %s (%s): %d unit(s), %d team(s), %d function(s). Active defaults: company=%q team=%q unit=%q function=%q",
+			org.Company.Name, org.Company.Slug, len(org.Units), len(org.Teams), len(org.Functions),
+			defaults.CompanySlug, defaults.TeamSlug, defaults.UnitSlug, defaults.FunctionSlug)
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: text}},
+		}, getOrgHierarchyOut{Hierarchy: toOrgHierarchyDTO(org), DefaultContext: defaults}, nil
+	})
+}

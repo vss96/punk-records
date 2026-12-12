@@ -1,0 +1,150 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/vss96/punk-records/internal/domain"
+	"github.com/vss96/punk-records/internal/embedder"
+	"github.com/vss96/punk-records/internal/service"
+	"github.com/vss96/punk-records/internal/store/memory"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func newHandlerHTTPClient(h http.Handler) *http.Client {
+	return &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			return rec.Result(), nil
+		}),
+	}
+}
+
+func TestHTTPAPILifecycleAndAuth(t *testing.T) {
+	ctx := context.Background()
+	svc := service.New(memory.New(), embedder.NewLocalHash(256))
+	srv := NewServer(svc, "secret-token", nil)
+	httpCli := newHandlerHTTPClient(srv.Handler())
+
+	// Unauthenticated client fails on /api/v1/*, succeeds on /healthz.
+	unauthClient := NewClient("http://punkd.local", "", httpCli)
+	if _, err := unauthClient.UpsertCompany(ctx, "acme", "Acme"); !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized, got %v", err)
+	}
+	resp, err := httpCli.Get("http://punkd.local/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /healthz status=%d, want 200", resp.StatusCode)
+	}
+
+	client := NewClient("http://punkd.local", "secret-token", httpCli)
+
+	if _, err := client.UpsertCompany(ctx, "acme", "Acme Corp"); err != nil {
+		t.Fatalf("UpsertCompany: %v", err)
+	}
+	if _, err := client.UpsertUnit(ctx, "acme", "payments", "Payments"); err != nil {
+		t.Fatalf("UpsertUnit: %v", err)
+	}
+	if _, err := client.UpsertTeam(ctx, "acme", "payments", "checkout", "Checkout"); err != nil {
+		t.Fatalf("UpsertTeam: %v", err)
+	}
+	if _, err := client.UpsertFunction(ctx, "acme", "engineering", "Engineering"); err != nil {
+		t.Fatalf("UpsertFunction: %v", err)
+	}
+
+	org, err := client.GetOrgHierarchy(ctx, "acme")
+	if err != nil {
+		t.Fatalf("GetOrgHierarchy: %v", err)
+	}
+	if len(org.Teams) != 1 || len(org.Units) != 1 || len(org.Functions) != 1 {
+		t.Fatalf("unexpected org hierarchy: %+v", org)
+	}
+
+	caller := domain.CallerContext{
+		CompanySlug:  "acme",
+		TeamSlug:     "checkout",
+		FunctionSlug: "engineering",
+		SessionID:    "sess-1",
+		User:         "bob",
+	}
+
+	storedTeam, err := client.StoreFact(ctx, domain.StoreFactInput{
+		Context: caller,
+		Content: "Checkout service retries Stripe timeouts 3 times",
+		Tags:    []string{"stripe"},
+	})
+	if err != nil {
+		t.Fatalf("StoreFact team: %v", err)
+	}
+	if _, err := client.StoreFact(ctx, domain.StoreFactInput{
+		Context:   caller,
+		ScopeType: domain.ScopeCompany,
+		Content:   "Acme retries external payment APIs with exponential backoff",
+		Tags:      []string{"stripe"},
+	}); err != nil {
+		t.Fatalf("StoreFact company: %v", err)
+	}
+
+	minSim := 0.05
+	cascade, err := client.SearchFacts(ctx, domain.SearchFactsInput{
+		Context:       caller,
+		Query:         "Stripe payment retry policy",
+		MinSimilarity: &minSim,
+	})
+	if err != nil {
+		t.Fatalf("SearchFacts cascade: %v", err)
+	}
+	if len(cascade) != 2 {
+		t.Fatalf("expected 2 results in cascade, got %d", len(cascade))
+	}
+
+	teamOnly, err := client.SearchFacts(ctx, domain.SearchFactsInput{
+		Context:       caller,
+		Query:         "Stripe",
+		TeamOnly:      true,
+		MinSimilarity: &minSim,
+	})
+	if err != nil {
+		t.Fatalf("SearchFacts teamOnly: %v", err)
+	}
+	if len(teamOnly) != 1 || teamOnly[0].Fact.ID != storedTeam.Fact.ID {
+		t.Fatalf("expected only team fact %s, got %+v", storedTeam.Fact.ID, teamOnly)
+	}
+
+	listed, err := client.ListFacts(ctx, domain.ListFactsInput{
+		Context:   caller,
+		ScopeType: domain.ScopeTeam,
+	})
+	if err != nil {
+		t.Fatalf("ListFacts: %v", err)
+	}
+	if len(listed) != 1 {
+		t.Fatalf("expected 1 listed team fact, got %d", len(listed))
+	}
+
+	if err := client.ArchiveFact(ctx, storedTeam.Fact.ID); err != nil {
+		t.Fatalf("ArchiveFact: %v", err)
+	}
+	afterArchive, err := client.ListFacts(ctx, domain.ListFactsInput{
+		Context:   caller,
+		ScopeType: domain.ScopeTeam,
+	})
+	if err != nil {
+		t.Fatalf("ListFacts after archive: %v", err)
+	}
+	if len(afterArchive) != 0 {
+		t.Fatalf("expected 0 active team facts after archive, got %d", len(afterArchive))
+	}
+}
