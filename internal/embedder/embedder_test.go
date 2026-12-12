@@ -3,9 +3,11 @@ package embedder
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -107,8 +109,11 @@ func TestGeminiProvider(t *testing.T) {
 	var gotDim int
 
 	httpClient := newHandlerClient(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("key") != "gm-key" {
-			t.Fatalf("missing key query param")
+		if r.Header.Get("x-goog-api-key") != "gm-key" {
+			t.Fatalf("missing x-goog-api-key header")
+		}
+		if strings.Contains(r.URL.String(), "gm-key") {
+			t.Fatalf("API key leaked into request URL %s", r.URL)
 		}
 		var body geminiEmbedRequest
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -132,6 +137,21 @@ func TestGeminiProvider(t *testing.T) {
 	}
 	if gotTaskType != "RETRIEVAL_QUERY" || gotDim != 4 {
 		t.Fatalf("unexpected request: taskType=%q dim=%d", gotTaskType, gotDim)
+	}
+}
+
+// A failed request's error reaches API clients in 500 responses, so it must never carry the key.
+func TestGeminiErrorsDoNotLeakAPIKey(t *testing.T) {
+	failing := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	})}
+	p, err := NewGemini("gm-secret-key", "http://gemini.mock", "gemini-embedding-001", 4, failing)
+	if err != nil {
+		t.Fatalf("NewGemini: %v", err)
+	}
+	_, err = p.Embed(context.Background(), "find deploy steps", TaskQuery)
+	if err == nil || strings.Contains(err.Error(), "gm-secret-key") {
+		t.Fatalf("Embed error %q leaks the API key", err)
 	}
 }
 

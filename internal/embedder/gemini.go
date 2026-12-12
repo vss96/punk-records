@@ -104,12 +104,15 @@ func (p *Gemini) Embed(ctx context.Context, text string, taskType TaskType) ([]f
 		return nil, err
 	}
 
-	endpoint := fmt.Sprintf("%s/v1beta/models/%s:embedContent?key=%s", p.baseURL, url.PathEscape(p.model), url.QueryEscape(p.apiKey))
+	// The key goes in a header, never the URL: transport errors quote the URL,
+	// and those errors can reach API clients.
+	endpoint := fmt.Sprintf("%s/v1beta/models/%s:embedContent", p.baseURL, url.PathEscape(p.model))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-goog-api-key", p.apiKey)
 
 	resp, err := p.client.Do(req)
 	if err != nil {
