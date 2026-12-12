@@ -1,0 +1,16 @@
+# Architecture Decision Records (ADRs)
+
+This directory documents the key architectural decisions made when designing **Punk Records**.
+
+| ID | Title | Status | Date | Summary |
+| --- | --- | --- | --- | --- |
+| [0001](0001-matrix-org-hierarchy-and-scope-isolation.md) | Matrix Org Hierarchy and Scope Isolation | Accepted | 2026-12-12 | Model orgs as a `company → unit → team` tree plus a cross-cutting `function` axis with composite FK tenant isolation. |
+| [0002](0002-weighted-upward-cascade-per-scope-retrieval.md) | Weighted Upward Cascade with Per-Scope Top-K Retrieval | Accepted | 2026-12-12 | Retrieve top-K candidates per active scope via `UNION ALL` and rank by `similarity * scope_weight`. |
+| [0003](0003-pgvector-unconstrained-column-and-partial-hnsw-index.md) | Unconstrained `pgvector` Column and Partial Expression HNSW Index | Accepted | 2026-12-12 | Store `embedding vector` without fixed dimension and create partial HNSW expression indexes per active `embedding_dim`. |
+| [0004](0004-pluggable-embedding-providers.md) | Pluggable Stdlib HTTP Embedding Providers | Accepted | 2026-12-12 | Define a minimal `embedder.Provider` interface with `TaskType` hints and zero-norm validation across OpenAI, Gemini, Ollama, and `localhash`. |
+| [0005](0005-dual-mcp-transport-and-shared-http-backend.md) | Dual MCP Transport and Shared Backend Interface | Accepted | 2026-12-12 | Share `mcpserver.Backend` across `punkd` (`/mcp`) and `punk-mcp` (stdio), using string-ID DTOs and stderr-only logging. |
+| [0006](0006-fact-lifecycle-dedup-supersede-and-ttl.md) | Fact Lifecycle, Near-Duplicate Handling, and TTL | Accepted | 2026-12-12 | Support `active`/`superseded`/`archived` states, transactional supersede chains, configurable dedup modes, and soft TTL expiration. |
+
+## Convention
+
+Each ADR is immutable once accepted (future changes supersede rather than silently rewrite history) and follows a consistent structure: **Status**, **Date**, **Context**, **Decision**, **Rationale & Trade-offs**, **Alternatives Considered**, and **References**.

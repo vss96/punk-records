@@ -97,7 +97,7 @@ make build
 {
   "mcpServers": {
     "punk-records": {
-      "command": "/Users/vss/fact-store/bin/punk-mcp",
+      "command": "/path/to/punk-records/bin/punk-mcp",
       "env": {
         "PUNK_URL": "http://localhost:8080",
         "PUNK_COMPANY": "acme",
@@ -130,3 +130,10 @@ make test
 # With a running pgvector instance:
 make test-integration
 ```
+
+## Documentation & ADRs
+
+- [Domain Context & Invariants](CONTEXT.md)
+- [Architecture Overview](docs/architecture.md)
+- [HTTP & MCP API Reference](docs/api.md)
+- [Architecture Decision Records (ADRs)](docs/adr/README.md)
