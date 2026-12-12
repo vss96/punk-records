@@ -14,10 +14,10 @@ Reviewing those two ADRs together exposed two PostgreSQL + `pgvector` behaviors 
 
 ## Decision
 
-1. **Enable `hnsw.iterative_scan = 'relaxed_order'` on pooled connections**: In `postgres.New` (`poolCfg.AfterConnect`), execute `SET hnsw.iterative_scan = 'relaxed_order'` on every connection after `pgxvec.RegisterTypes`. If PostgreSQL returns SQLSTATE `42704` (`undefined_object`, i.e., `pgvector < 0.8`), ignore the error so older `pgvector` installations still connect cleanly.
+1. **Check `pgvector` version and enable `hnsw.iterative_scan = 'relaxed_order'` on `0.8+`**: In `postgres.New`, query `pg_extension.extversion` for `vector` on the bootstrap connection (`supportsIterativeScan`). When `pgvector` is `0.8` or newer, execute `SET hnsw.iterative_scan = 'relaxed_order'` in `poolCfg.AfterConnect` after `pgxvec.RegisterTypes`. When `pgvector` is older than `0.8`, log a startup warning noting the reduced crowding guarantee and skip the `SET` (PostgreSQL can accept an unknown `hnsw.*` setting as an inert custom GUC placeholder without raising an error, so version detection cannot rely on `SET` failing).
 2. **Rely on outer exact re-sort**: `relaxed_order` permits minor distance-order relaxation across iterative HNSW expansion batches; both `FindSimilarInScope` and `SearchCascade` already compute exact cosine similarity (`1.0 - (f.embedding::vector(<dim>) <=> $1::vector(<dim>))`) and re-sort in the outer query (`ORDER BY k.similarity DESC` / `ORDER BY final_score DESC`), restoring strict ranking order among retrieved candidates.
 3. **Inline validated literal `embedding_dim`**: Replace `AND f.embedding_dim = $4` with the validated integer literal `AND f.embedding_dim = <dim>` (matching the already-inlined `::vector(<dim>)` cast) in `FindSimilarInScope` and `SearchCascade` so both custom and generic cached plans always prove partial-index applicability.
-4. **Regression coverage**: Guard both behaviors in `TestPostgresHNSWCrowdingAndGenericPlan` by seeding 120 closer `company` vectors (3× default `ef_search`) alongside 2 slightly further `team` vectors and running 10 consecutive iterations (>5 generic-plan threshold).
+4. **Regression coverage**: Guard iterative-scan non-crowding in the shared store contract (`BroadScopesDoNotCrowdOutNarrowOnes` in `internal/store/storetest`) by seeding 120 closer `company` vectors (3× default `ef_search`) alongside 2 slightly further `team` vectors and running 10 consecutive iterations (>5 generic-plan threshold), and guard partial-index eligibility under generic plans in `TestSearchesCanUseHNSWIndexUnderGenericPlans` (`EXPLAIN (GENERIC_PLAN)` on `FindSimilarInScope` and `SearchCascade`).
 
 ## Rationale & Trade-offs
 
@@ -35,7 +35,8 @@ Reviewing those two ADRs together exposed two PostgreSQL + `pgvector` behaviors 
 
 ## References
 
-- [`internal/store/postgres/postgres.go`](../../internal/store/postgres/postgres.go) (`New`, `FindSimilarInScope`, `SearchCascade`)
-- [`internal/store/postgres/postgres_integration_test.go`](../../internal/store/postgres/postgres_integration_test.go) (`TestPostgresHNSWCrowdingAndGenericPlan`)
+- [`internal/store/postgres/postgres.go`](../../internal/store/postgres/postgres.go) (`New`, `supportsIterativeScan`, `FindSimilarInScope`, `SearchCascade`)
+- [`internal/store/storetest/storetest.go`](../../internal/store/storetest/storetest.go) (`BroadScopesDoNotCrowdOutNarrowOnes`)
+- [`internal/store/postgres/postgres_integration_test.go`](../../internal/store/postgres/postgres_integration_test.go) (`TestSearchesCanUseHNSWIndexUnderGenericPlans`)
 - [ADR-0002](0002-weighted-upward-cascade-per-scope-retrieval.md)
 - [ADR-0003](0003-pgvector-unconstrained-column-and-partial-hnsw-index.md)

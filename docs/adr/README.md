@@ -11,6 +11,8 @@ This directory documents the key architectural decisions made when designing **P
 | [0005](0005-dual-mcp-transport-and-shared-http-backend.md) | Dual MCP Transport and Shared Backend Interface | Accepted | 2026-12-12 | Share `mcpserver.Backend` across `punkd` (`/mcp`) and `punk-mcp` (stdio), using string-ID DTOs and stderr-only logging. |
 | [0006](0006-fact-lifecycle-dedup-supersede-and-ttl.md) | Fact Lifecycle, Near-Duplicate Handling, and TTL | Accepted | 2026-12-12 | Support `active`/`superseded`/`archived` states, transactional supersede chains, configurable dedup modes, and soft TTL expiration. |
 | [0007](0007-pgvector-hnsw-iterative-scan-and-literal-dim-predicate.md) | `pgvector` HNSW Iterative Scan and Literal Dimension Predicate | Accepted (amends 0002, 0003) | 2026-12-12 | Enable `hnsw.iterative_scan = 'relaxed_order'` on pooled connections and inline literal `embedding_dim` so filtered per-scope queries aren't starved or dropped by generic cached plans. |
+| [0008](0008-typed-domain-values.md) | Typed Domain Values: Parse at the Edge, Trust Inside | Accepted (amends 0004) | 2026-12-12 | `Scope` and `Embedding` values that can't be built invalid, separate `NewFact`/`Fact` write and read models, and request parsing once in the service. |
+| [0009](0009-layered-testing-with-property-based-tests.md) | Layered Testing with Property-Based Tests | Accepted | 2026-12-12 | Five test layers, `rapid` property tests, one store contract with a model-based test run by every adapter, and end-to-end tests over the real binaries. |
 
 ## Convention
 

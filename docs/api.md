@@ -12,17 +12,35 @@
   - `X-Punk-Session-ID`
   - `X-Punk-Agent`
 
-Precedence order: `Request Body / Tool Args` > `X-Punk-* Headers` > `Server Env Defaults (PUNK_*)`.
+Each field of the caller context comes from the first place that sets it:
+
+- **REST**: request body (or query parameters for `GET /api/v1/facts`), then `X-Punk-*` headers.
+- **MCP over `/mcp`**: tool arguments, then the session's `X-Punk-*` headers, then `punkd`'s `PUNK_*` environment defaults.
+- **MCP over stdio**: tool arguments, then `punk-mcp`'s `PUNK_*` environment defaults.
+
+`punkd`'s `PUNK_*` defaults never apply to REST calls.
 
 ## Error Mapping
 
 | Domain Error | HTTP Status | Description |
 | --- | --- | --- |
-| `domain.ErrInvalidInput` | `400 Bad Request` | Missing required fields, invalid UUID/scope/confidence/TTL, or team/unit mismatch. |
+| `domain.ErrInvalidInput` | `400 Bad Request` | Missing required fields, an invalid UUID or `scope_type`, a scope the caller context can't fill, a team/unit mismatch, or a value out of range (see below). |
 | `domain.ErrUnauthorized` | `401 Unauthorized` | Missing or invalid Bearer token when `PUNK_API_KEY` is configured. |
 | `domain.ErrNotFound` | `404 Not Found` | Company, unit, team, function, fact, or `supersedes_fact_id` does not exist. |
 | `domain.ErrConflict` | `409 Conflict` | Database uniqueness constraint violation. |
 | Unexpected errors | `500 Internal Server Error` | Unhandled storage or embedding failure. |
+
+Value ranges checked on every request:
+
+| Field | Accepted |
+| --- | --- |
+| `content` (store), `query` (search) | non-blank |
+| `confidence` | `0` (meaning the default, `1`) or a number in `(0, 1]` |
+| `ttl_hours` | omitted, or `1` to `876000` (100 years) |
+| `dedup_mode` | `allow` (or omitted), `skip`, `supersede` |
+| `min_similarity` | `0` to `1` |
+| `weights` | every weight finite and `>= 0` |
+| `scopes`, `scope_type` | `team`, `unit`, `function`, `company`; each must be on the caller's path |
 
 ---
 

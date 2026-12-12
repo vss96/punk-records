@@ -2,58 +2,61 @@ package store
 
 import (
 	"context"
+	"math"
 
 	"github.com/google/uuid"
 	"github.com/vss96/punk-records/internal/domain"
 )
 
-// ListFilter specifies filters for listing facts in a store.
+// ListFilter selects facts in one company for ListFacts.
 type ListFilter struct {
-	CompanyID  uuid.UUID
-	ScopeType  domain.ScopeType
-	TeamID     *uuid.UUID
-	UnitID     *uuid.UUID
-	FunctionID *uuid.UUID
-	Tag        string
-	Status     domain.FactStatus
-	Limit      int
-	Offset     int
+	CompanyID uuid.UUID
+	// Scope restricts the listing to facts in exactly that scope. Nil lists every scope in the company.
+	Scope  *domain.Scope
+	Tag    string
+	Status domain.FactStatus
+	Limit  int
+	Offset int
 }
 
-// SimilarScopeQuery queries near-duplicate active facts inside a single exact org scope.
+// SimilarScopeQuery finds near-duplicate active facts inside one exact scope.
 type SimilarScopeQuery struct {
-	CompanyID      uuid.UUID
-	ScopeType      domain.ScopeType
-	TeamID         *uuid.UUID
-	UnitID         *uuid.UUID
-	FunctionID     *uuid.UUID
-	QueryEmbedding []float32
-	EmbeddingModel string
-	EmbeddingDim   int
-	MinSimilarity  float64
-	Limit          int
+	CompanyID     uuid.UUID
+	Scope         domain.Scope
+	Query         domain.Embedding
+	MinSimilarity float64
+	Limit         int
 }
 
-// ScopeTarget identifies one active scope branch in a cascade search.
-type ScopeTarget struct {
-	ScopeType  domain.ScopeType
-	TeamID     *uuid.UUID
-	UnitID     *uuid.UUID
-	FunctionID *uuid.UUID
-}
-
-// CascadeSearchQuery executes a per-scope top-K vector search and combines results using scope weights.
+// CascadeSearchQuery runs a per-scope top-K vector search over each of Scopes
+// and merges the results ranked by similarity * scope weight.
 type CascadeSearchQuery struct {
-	CompanyID      uuid.UUID
-	Targets        []ScopeTarget
-	QueryEmbedding []float32
-	EmbeddingModel string
-	EmbeddingDim   int
-	Tags           []string
-	MinSimilarity  float64
-	PerScopeLimit  int
-	Limit          int
-	Weights        domain.ScopeWeights
+	CompanyID     uuid.UUID
+	Scopes        []domain.Scope
+	Query         domain.Embedding
+	Tags          []string
+	MinSimilarity float64
+	PerScopeLimit int
+	Limit         int
+	Weights       domain.ScopeWeights
+}
+
+// Limits returns the result limit and the per-scope candidate limit with
+// defaults applied: 10 results, and twice the result limit per scope. The
+// doubling saturates rather than overflowing.
+func (q CascadeSearchQuery) Limits() (limit, perScope int) {
+	limit = q.Limit
+	if limit <= 0 {
+		limit = 10
+	}
+	perScope = q.PerScopeLimit
+	if perScope <= 0 {
+		perScope = limit
+		if limit <= math.MaxInt/2 {
+			perScope = 2 * limit
+		}
+	}
+	return limit, perScope
 }
 
 // Store abstracts persistence for organizational hierarchies and vector-indexed facts.
@@ -78,7 +81,9 @@ type Store interface {
 	GetOrgHierarchy(ctx context.Context, companyID uuid.UUID) (*domain.OrgHierarchy, error)
 
 	// Facts
-	InsertFact(ctx context.Context, fact *domain.Fact, supersedeID *uuid.UUID) (*domain.Fact, error)
+	// InsertFact stores fact as active and, when supersedeID is set, marks that
+	// fact of the same company superseded by the new one in the same transaction.
+	InsertFact(ctx context.Context, fact domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error)
 	GetFact(ctx context.Context, id uuid.UUID) (*domain.Fact, error)
 	ArchiveFact(ctx context.Context, id uuid.UUID) error
 	ListFacts(ctx context.Context, filter ListFilter) ([]domain.Fact, error)

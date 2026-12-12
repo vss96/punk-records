@@ -103,9 +103,5 @@ func (p *Ollama) Embed(ctx context.Context, text string, _ TaskType) ([]float32,
 	if len(parsed.Embeddings) == 0 {
 		return nil, fmt.Errorf("ollama API returned empty embeddings")
 	}
-	vec := parsed.Embeddings[0]
-	if err := ValidateVector(vec, p.dimensions); err != nil {
-		return nil, err
-	}
-	return vec, nil
+	return parsed.Embeddings[0], nil
 }

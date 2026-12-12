@@ -1,17 +1,31 @@
-.PHONY: build test test-integration vet up down run-punkd run-mcp
+.PHONY: build test test-integration test-e2e test-all vet up down run-punkd run-mcp
+
+# PostgreSQL used by the integration and end-to-end targets: the docker compose service (`make up`).
+DB_URL ?= postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable
 
 build:
 	go build -o bin/punkd ./cmd/punkd
 	go build -o bin/punk-mcp ./cmd/punk-mcp
 
 vet:
-	go vet ./...
+	go vet -tags e2e ./...
 
+# Domain, service, transport, and memory-store contract tests, including rapid property tests. No database needed.
 test:
 	go test -race -v ./...
 
+# The store contract (examples + model-based property test) against PostgreSQL + pgvector.
 test-integration:
-	TEST_DATABASE_URL=$${TEST_DATABASE_URL:-postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable} go test -race -v ./internal/store/postgres/...
+	TEST_DATABASE_URL=$${TEST_DATABASE_URL:-$(DB_URL)} go test -race -count=1 -v ./internal/store/postgres/...
+
+# Builds and runs the real punkd and punk-mcp binaries against the memory store.
+# Set TEST_DATABASE_URL to run the same scenario against PostgreSQL too.
+test-e2e:
+	go test -tags e2e -count=1 -v ./e2e/...
+
+# Every layer, with PostgreSQL. Run `make up` first.
+test-all: vet test test-integration
+	TEST_DATABASE_URL=$${TEST_DATABASE_URL:-$(DB_URL)} go test -tags e2e -count=1 -v ./e2e/...
 
 up:
 	docker compose up -d postgres

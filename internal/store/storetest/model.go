@@ -1,0 +1,351 @@
+package storetest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"math"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/vss96/punk-records/internal/domain"
+	"github.com/vss96/punk-records/internal/store"
+	"pgregory.net/rapid"
+)
+
+// eps absorbs the difference between Go's float64 cosine and pgvector's
+// float32 one. The suite's vectors keep every distinct similarity, and every
+// min_similarity threshold, much further apart than eps.
+const eps = 1e-5
+
+// binaryVectors are the 15 non-zero {0,1}^4 vectors. Their pairwise
+// similarities form a small known set, so thresholds can sit between them.
+var binaryVectors = func() [][]float32 {
+	var out [][]float32
+	for bits := 1; bits < 16; bits++ {
+		v := make([]float32, Dim)
+		for i := range Dim {
+			if bits&(1<<i) != 0 {
+				v[i] = 1
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}()
+
+// thresholds are min_similarity values halfway between consecutive achievable similarities.
+var thresholds = func() []float64 {
+	seen := map[float64]bool{}
+	var sims []float64
+	for _, a := range binaryVectors {
+		for _, b := range binaryVectors {
+			ea, _ := domain.NewEmbedding(mainModel, a, Dim)
+			eb, _ := domain.NewEmbedding(mainModel, b, Dim)
+			s := math.Round(ea.CosineSimilarity(eb)*1e9) / 1e9
+			if !seen[s] {
+				seen[s] = true
+				sims = append(sims, s)
+			}
+		}
+	}
+	sort.Float64s(sims)
+	out := make([]float64, 0, len(sims)-1)
+	for i := 1; i < len(sims); i++ {
+		out = append(out, (sims[i-1]+sims[i])/2)
+	}
+	return out
+}()
+
+var (
+	allTags = []string{"a", "b", "c"}
+	weights = []float64{1, 0.9, 0.85, 0.78, 0.5}
+)
+
+// modelFact is the reference model's record of one fact.
+type modelFact struct {
+	fact domain.Fact // as the store returned it on insert, then updated by the model
+	emb  domain.Embedding
+}
+
+// model is the reference: a plain list of facts and brute-force queries.
+type model struct {
+	org    org
+	slugOf map[domain.Scope]string
+	facts  []*modelFact
+}
+
+func runModel(t *rapid.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+	m := &model{org: o, slugOf: map[domain.Scope]string{}}
+	for _, s := range o.scopes() {
+		m.slugOf[s.scope] = s.slug
+	}
+	// Each run puts its facts in a few scopes, so scopes often hold more
+	// facts than a query's per-scope limit and the cut-offs get exercised.
+	active := rapid.SliceOfNDistinct(rapid.SampledFrom(o.scopes()), 1, 3, func(s scopeWithSlug) domain.Scope { return s.scope }).Draw(t, "active scopes")
+	scopeGen := rapid.SampledFrom(active)
+
+	drawEmbedding := func(t *rapid.T, label string, model string) domain.Embedding {
+		return embedding(t, model, rapid.SampledFrom(binaryVectors).Draw(t, label)...)
+	}
+	drawNewFact := func(t *rapid.T) domain.NewFact {
+		model := mainModel
+		if rapid.IntRange(0, 9).Draw(t, "other model?") == 0 {
+			model = otherModel
+		}
+		nf := newFact(o, scopeGen.Draw(t, "scope").scope, "fact "+uuid.NewString()[:8], drawEmbedding(t, "vector", model))
+		if tags := rapid.SliceOfDistinct(rapid.SampledFrom(allTags), func(s string) string { return s }).Draw(t, "tags"); len(tags) > 0 {
+			nf.Tags = tags
+		}
+		switch rapid.IntRange(0, 5).Draw(t, "expiry") {
+		case 0:
+			past := time.Now().Add(-time.Hour)
+			nf.ExpiresAt = &past
+		case 1:
+			future := time.Now().Add(24 * time.Hour)
+			nf.ExpiresAt = &future
+		}
+		return nf
+	}
+	pickFact := func(t *rapid.T) *modelFact {
+		if len(m.facts) == 0 {
+			t.Skip("no facts yet")
+		}
+		return rapid.SampledFrom(m.facts).Draw(t, "existing fact")
+	}
+
+	t.Repeat(map[string]func(*rapid.T){
+		"insert": func(t *rapid.T) {
+			nf := drawNewFact(t)
+			f, err := st.InsertFact(ctx, nf, nil)
+			if err != nil {
+				t.Fatalf("InsertFact: %v", err)
+			}
+			m.add(*f, nf.Embedding)
+		},
+		"supersede": func(t *rapid.T) {
+			old := pickFact(t)
+			nf := drawNewFact(t)
+			f, err := st.InsertFact(ctx, nf, &old.fact.ID)
+			if err != nil {
+				t.Fatalf("InsertFact superseding %s: %v", old.fact.ID, err)
+			}
+			old.fact.Status = domain.StatusSuperseded
+			old.fact.SupersededBy = &f.ID
+			m.add(*f, nf.Embedding)
+		},
+		"supersede unknown": func(t *rapid.T) {
+			missing := uuid.New()
+			if _, err := st.InsertFact(ctx, drawNewFact(t), &missing); !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("superseding unknown fact: want ErrNotFound, got %v", err)
+			}
+		},
+		"archive": func(t *rapid.T) {
+			f := pickFact(t)
+			if err := st.ArchiveFact(ctx, f.fact.ID); err != nil {
+				t.Fatalf("ArchiveFact: %v", err)
+			}
+			f.fact.Status = domain.StatusArchived
+		},
+		"get": func(t *rapid.T) {
+			want := pickFact(t).fact
+			got, err := st.GetFact(ctx, want.ID)
+			if err != nil {
+				t.Fatalf("GetFact: %v", err)
+			}
+			if got.Status != want.Status || got.Scope != want.Scope || got.ScopeSlug != m.slugOf[want.Scope] ||
+				got.Content != want.Content || !slices.Equal(got.Tags, want.Tags) || !sameID(got.SupersededBy, want.SupersededBy) {
+				t.Fatalf("GetFact:\n got %+v\nwant %+v", got, want)
+			}
+		},
+		"list": func(t *rapid.T) {
+			filter := store.ListFilter{
+				CompanyID: o.company.ID,
+				Tag:       rapid.SampledFrom(append([]string{""}, allTags...)).Draw(t, "tag"),
+				Limit:     rapid.IntRange(0, 8).Draw(t, "limit"),
+				Offset:    rapid.IntRange(0, 3).Draw(t, "offset"),
+			}
+			if rapid.Bool().Draw(t, "filter by scope") {
+				s := scopeGen.Draw(t, "scope").scope
+				filter.Scope = &s
+			}
+			got, err := st.ListFacts(ctx, filter)
+			if err != nil {
+				t.Fatalf("ListFacts: %v", err)
+			}
+			want := m.list(filter)
+			if len(got) != len(want) {
+				t.Fatalf("ListFacts(%+v): got %d facts %v, want %d %v", filter, len(got), ids(got), len(want), ids(want))
+			}
+			for i := range want {
+				if got[i].ID != want[i].ID || got[i].ScopeSlug != m.slugOf[want[i].Scope] {
+					t.Fatalf("ListFacts(%+v)[%d]: got %s (%s), want %s", filter, i, got[i].Content, got[i].ScopeSlug, want[i].Content)
+				}
+			}
+		},
+		"similar": func(t *rapid.T) {
+			q := store.SimilarScopeQuery{
+				CompanyID:     o.company.ID,
+				Scope:         scopeGen.Draw(t, "scope").scope,
+				Query:         drawEmbedding(t, "query", mainModel),
+				MinSimilarity: rapid.SampledFrom(thresholds).Draw(t, "min similarity"),
+				Limit:         rapid.IntRange(1, 6).Draw(t, "limit"),
+			}
+			got, err := st.FindSimilarInScope(ctx, q)
+			if err != nil {
+				t.Fatalf("FindSimilarInScope: %v", err)
+			}
+			one := func(domain.ScopeType) float64 { return 1 }
+			m.checkRanked(t, got, []domain.Scope{q.Scope}, one, q.Query, nil, q.MinSimilarity, q.Limit, q.Limit)
+		},
+		"search": func(t *rapid.T) {
+			all := make([]domain.Scope, 0, len(o.scopes()))
+			for _, s := range o.scopes() {
+				all = append(all, s.scope)
+			}
+			scopes := rapid.Permutation(all).Draw(t, "scope order")[:rapid.IntRange(1, len(all)).Draw(t, "scope count")]
+			w := rapid.SampledFrom(weights)
+			q := store.CascadeSearchQuery{
+				CompanyID:     o.company.ID,
+				Scopes:        scopes,
+				Query:         drawEmbedding(t, "query", mainModel),
+				Tags:          rapid.SliceOfNDistinct(rapid.SampledFrom(allTags), 0, 2, func(s string) string { return s }).Draw(t, "tags"),
+				MinSimilarity: rapid.SampledFrom(thresholds).Draw(t, "min similarity"),
+				PerScopeLimit: rapid.IntRange(1, 6).Draw(t, "per-scope limit"),
+				Limit:         rapid.IntRange(1, 8).Draw(t, "limit"),
+				Weights:       domain.ScopeWeights{Team: w.Draw(t, "team w"), Unit: w.Draw(t, "unit w"), Function: w.Draw(t, "function w"), Company: w.Draw(t, "company w")},
+			}
+			got, err := st.SearchCascade(ctx, q)
+			if err != nil {
+				t.Fatalf("SearchCascade: %v", err)
+			}
+			m.checkRanked(t, got, q.Scopes, q.Weights.WeightFor, q.Query, q.Tags, q.MinSimilarity, q.PerScopeLimit, q.Limit)
+		},
+	})
+}
+
+func (m *model) add(f domain.Fact, emb domain.Embedding) {
+	m.facts = append(m.facts, &modelFact{fact: f, emb: emb})
+}
+
+func (m *model) visible(f domain.Fact, now time.Time) bool {
+	return f.Status == domain.StatusActive && (f.ExpiresAt == nil || f.ExpiresAt.After(now))
+}
+
+// list is ListFacts by brute force: newest first, ties by ID.
+func (m *model) list(filter store.ListFilter) []domain.Fact {
+	now := time.Now()
+	var out []domain.Fact
+	for _, mf := range m.facts {
+		f := mf.fact
+		if !m.visible(f, now) || (filter.Scope != nil && f.Scope != *filter.Scope) || (filter.Tag != "" && !slices.Contains(f.Tags, filter.Tag)) {
+			continue
+		}
+		out = append(out, f)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return bytes.Compare(out[i].ID[:], out[j].ID[:]) < 0
+	})
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	out = out[min(filter.Offset, len(out)):]
+	return out[:min(limit, len(out))]
+}
+
+// checkRanked checks got is a correct answer to a per-scope top-K search:
+// each scope contributes its perScope most similar visible facts at or above
+// minSim, scored similarity * weight, and the best limit of those come back
+// in descending score order. Facts whose similarity ties (within eps) with a
+// scope's K-th best may stand in for one another.
+func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, scopes []domain.Scope, weightFor func(domain.ScopeType) float64,
+	query domain.Embedding, tags []string, minSim float64, perScope, limit int) {
+	t.Helper()
+	now := time.Now()
+	type candidate struct {
+		fact domain.Fact
+		sim  float64
+	}
+	allowed := map[uuid.UUID]candidate{}
+	var scores []float64
+	for _, scope := range scopes {
+		var cands []candidate
+		for _, mf := range m.facts {
+			f := mf.fact
+			if !m.visible(f, now) || f.Scope != scope || !mf.emb.Comparable(query) || !hasAll(f.Tags, tags) {
+				continue
+			}
+			if sim := mf.emb.CosineSimilarity(query); sim >= minSim {
+				cands = append(cands, candidate{f, sim})
+			}
+		}
+		sort.Slice(cands, func(i, j int) bool { return cands[i].sim > cands[j].sim })
+		cutoff := math.Inf(-1)
+		if len(cands) > perScope {
+			cutoff = cands[perScope-1].sim - eps
+		}
+		w := weightFor(scope.Type())
+		for i, c := range cands {
+			if c.sim >= cutoff {
+				allowed[c.fact.ID] = c
+			}
+			if i < perScope {
+				scores = append(scores, c.sim*w)
+			}
+		}
+	}
+	sort.Sort(sort.Reverse(sort.Float64Slice(scores)))
+	scores = scores[:min(limit, len(scores))]
+
+	if len(got) != len(scores) {
+		t.Fatalf("got %d results %v, want %d with scores %v", len(got), scoredIDs(got), len(scores), scores)
+	}
+	seen := map[uuid.UUID]bool{}
+	fromScope := map[domain.Scope]int{}
+	for i, r := range got {
+		c, ok := allowed[r.Fact.ID]
+		fromScope[r.Fact.Scope]++
+		switch {
+		case seen[r.Fact.ID]:
+			t.Fatalf("result %d: %s returned twice", i, r.Fact.Content)
+		case !ok:
+			t.Fatalf("result %d: %s (%s, score %.4f) should not be returned; got %v", i, r.Fact.Content, r.Fact.Scope, r.FinalScore, scoredIDs(got))
+		case r.Fact.Scope != c.fact.Scope:
+			t.Fatalf("result %d: %s returned in scope %s, stored in %s", i, r.Fact.Content, r.Fact.Scope, c.fact.Scope)
+		case fromScope[r.Fact.Scope] > perScope:
+			t.Fatalf("result %d: more than %d results from scope %s; got %v", i, perScope, r.Fact.Scope, scoredIDs(got))
+		case math.Abs(r.Similarity-c.sim) > eps:
+			t.Fatalf("result %d: similarity %.6f, want %.6f", i, r.Similarity, c.sim)
+		case r.ScopeWeight != weightFor(r.Fact.Scope.Type()):
+			t.Fatalf("result %d: scope weight %v, want %v", i, r.ScopeWeight, weightFor(r.Fact.Scope.Type()))
+		case math.Abs(r.FinalScore-r.Similarity*r.ScopeWeight) > eps:
+			t.Fatalf("result %d: final score %.6f is not similarity * weight", i, r.FinalScore)
+		case math.Abs(r.FinalScore-scores[i]) > eps:
+			t.Fatalf("result %d: score %.6f, want %.6f (all: %v vs %v)", i, r.FinalScore, scores[i], scoredIDs(got), scores)
+		case r.Fact.Status != domain.StatusActive || r.Fact.ScopeSlug != m.slugOf[r.Fact.Scope]:
+			t.Fatalf("result %d: fact %+v", i, r.Fact)
+		}
+		seen[r.Fact.ID] = true
+	}
+}
+
+func hasAll(have, want []string) bool {
+	for _, w := range want {
+		if !slices.Contains(have, w) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameID(a, b *uuid.UUID) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}

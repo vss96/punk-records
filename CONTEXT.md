@@ -10,10 +10,14 @@ This document defines the ubiquitous domain language, structural invariants, and
 | **Unit** | A grouping of teams inside a company (e.g., `payments`, `growth`). | [`internal/domain/org.go`](internal/domain/org.go) |
 | **Team** | A working team belonging to exactly one `Unit` within a `Company` (e.g., `checkout` under `payments`). | [`internal/domain/org.go`](internal/domain/org.go) |
 | **Function** | A cross-cutting discipline scoped to a `Company` (e.g., `engineering`, `product`, `ops`) that spans across units. | [`internal/domain/org.go`](internal/domain/org.go) |
-| **ScopeType** | The organizational level a fact belongs to: `team`, `unit`, `function`, or `company`. | [`internal/domain/fact.go`](internal/domain/fact.go) |
-| **Fact** | An atomic piece of organizational knowledge stored with its vector embedding, `ScopeType`, provenance (`SourceSessionID`, `SourceAgent`, `CreatedBy`), `Tags`, `Confidence`, `FactStatus`, and optional `ExpiresAt`. | [`internal/domain/fact.go`](internal/domain/fact.go) |
+| **ScopeType** | The organizational level a fact belongs to: `team`, `unit`, `function`, or `company`. Parsed from input with `ParseScopeType`. | [`internal/domain/scope.go`](internal/domain/scope.go) |
+| **Scope** | One concrete place a fact lives: a `ScopeType` plus the team, unit, or function ID it names (none for `company`). Built only by `TeamScope`/`UnitScope`/`FunctionScope`/`CompanyScope` or `ScopeFromColumns`, so it always obeys the single-scope rule. Comparable with `==`. | [`internal/domain/scope.go`](internal/domain/scope.go) |
+| **Embedding** | A validated vector plus the model that produced it. Built only by `NewEmbedding`, so it is never empty, wrongly sized, non-finite, or zero. Two embeddings are `Comparable` only when model and dimension match. | [`internal/domain/embedding.go`](internal/domain/embedding.go) |
+| **Fact** | An atomic piece of organizational knowledge, as read back from a store: its `Scope` (and `ScopeSlug`), content, provenance (`SourceSessionID`, `SourceAgent`, `CreatedBy`), `Tags`, `Confidence`, `FactStatus`, embedding model and dimension, and optional `ExpiresAt`. Carries no vector. | [`internal/domain/fact.go`](internal/domain/fact.go) |
+| **NewFact** | The write model: everything a store needs to insert a fact, including its `Scope` and `Embedding`. | [`internal/domain/fact.go`](internal/domain/fact.go) |
+| **Confidence** | How sure the author is of a fact, in `(0, 1]`. `ParseConfidence` maps an unset `0` to the default `1`. | [`internal/domain/fact.go`](internal/domain/fact.go) |
 | **CallerContext** | Organizational slugs (`CompanySlug`, `TeamSlug`, `UnitSlug`, `FunctionSlug`) and provenance (`User`, `SessionID`, `Agent`) passed via env defaults, `X-Punk-*` headers, or per-call arguments. | [`internal/domain/org.go`](internal/domain/org.go) |
-| **ResolvedContext** | Validated UUIDs and canonical slugs resolved from a `CallerContext` against the store. | [`internal/domain/org.go`](internal/domain/org.go) |
+| **ResolvedContext** | A `CallerContext` resolved against the store: the company plus an **OrgRef** (ID and canonical slug) for each team, unit, and function present. `Scope(type)` gives the caller's scope at one level; `Path()` gives every scope a search covers. | [`internal/domain/org.go`](internal/domain/org.go) |
 | **Weighted Upward Cascade** | Default search strategy that queries top-K active facts from every scope along the caller's path (`team`, `unit`, `function`, `company`) and ranks by `cosine_similarity * scope_weight`. | [`internal/service/service.go`](internal/service/service.go) |
 | **ScopeWeights** | Multiplicative ranking weights per scope. Defaults: `team=1.00`, `unit=0.90`, `function=0.85`, `company=0.78`. | [`internal/domain/fact.go`](internal/domain/fact.go) |
 | **DedupMode** | Near-duplicate behavior on write when an active fact in the same scope has cosine similarity `>= 0.92`: `allow` (default), `skip`, or `supersede`. | [`internal/domain/fact.go`](internal/domain/fact.go) |
@@ -21,7 +25,7 @@ This document defines the ubiquitous domain language, structural invariants, and
 
 ## Core Invariants
 
-1. **Strict Single-Scope Facts**: Every fact belongs to exactly one `ScopeType`. Database constraint `chk_fact_scope_columns` (and matching validation in `memory.Store`) enforces:
+1. **Strict Single-Scope Facts**: Every fact belongs to exactly one `Scope`. The `Scope` type makes any other shape impossible to build, `Scope.Columns()` is the one mapping to database columns, and database constraint `chk_fact_scope_columns` enforces the same rule underneath:
    - `team` → only `team_id` is non-null
    - `unit` → only `unit_id` is non-null
    - `function` → only `function_id` is non-null
@@ -29,8 +33,9 @@ This document defines the ubiquitous domain language, structural invariants, and
 2. **Composite Company Isolation**: `teams` reference `units(company_id, id)` and `facts` reference `teams(company_id, id)`, `units(company_id, id)`, and `functions(company_id, id)` via composite foreign keys so cross-company references are impossible.
 3. **Automatic `Team → Unit` Derivation**: When a `CallerContext` specifies `TeamSlug`, `Service.ResolveContext` resolves the team's parent `UnitID` and `UnitSlug` automatically. If `UnitSlug` is also supplied and disagrees with the team's unit, `ErrInvalidInput` is returned.
 4. **Embedding Model & Dimension Isolation**: Every stored fact records `embedding_model` and `embedding_dim`. Searches filter to rows matching the active embedder's `Model()` and `Dimensions()` so incompatible vector spaces are never compared.
-5. **Non-Zero Finite Vectors**: `embedder.ValidateVector` rejects empty vectors, dimension mismatches, `NaN`/`Inf` values, and zero-L2-norm vectors before persistence or querying (preventing `NaN` cosine distances in `pgvector`).
+5. **Non-Zero Finite Vectors**: `domain.NewEmbedding` rejects empty vectors, dimension mismatches, `NaN`/`Inf` values, and zero-L2-norm vectors, and `embedder.Embed` runs every provider's output through it, so no invalid vector reaches a store (preventing `NaN` cosine distances in `pgvector`).
 6. **Immutable Supersede Trail**: Superseding a fact executes inside a single transaction (`Store.InsertFact` with `supersedeID`), inserting the new fact and marking the prior fact `status = 'superseded'` with `superseded_by = new.id`.
+7. **Stores Are Interchangeable**: Every `store.Store` passes the contract in `internal/store/storetest`, including deterministic ordering (`created_at` newest first, then `id`) and the same default limits. See [docs/testing.md](docs/testing.md).
 
 ## Package & Entrypoint Map
 
@@ -38,13 +43,15 @@ This document defines the ubiquitous domain language, structural invariants, and
 | --- | --- |
 | [`cmd/punkd/main.go`](cmd/punkd/main.go) | Daemon entrypoint: loads config, initializes embedder + Postgres/memory store, serves REST API + `/mcp` Streamable HTTP MCP endpoint. |
 | [`cmd/punk-mcp/main.go`](cmd/punk-mcp/main.go) | Stdio MCP entrypoint: forwards MCP tool calls over HTTP to `punkd`; logs strictly to `os.Stderr`. |
-| [`internal/domain/`](internal/domain/) | Pure domain structs, enums (`ScopeType`, `FactStatus`, `DedupMode`), default weights, and sentinel errors (`ErrNotFound`, `ErrInvalidInput`, `ErrConflict`, `ErrUnauthorized`). |
+| [`internal/domain/`](internal/domain/) | Pure domain types: typed values (`Scope`, `Embedding`, `Confidence`), enums (`ScopeType`, `FactStatus`, `DedupMode`) with their parsers, `Fact`/`NewFact`, default weights, and sentinel errors (`ErrNotFound`, `ErrInvalidInput`, `ErrConflict`, `ErrUnauthorized`). |
 | [`internal/config/config.go`](internal/config/config.go) | Environment variable loading for `punkd` (`ServerConfig`) and `punk-mcp` (`MCPClientConfig`). |
-| [`internal/embedder/`](internal/embedder/) | `Provider` interface, vector validation, and `openai`, `gemini`, `ollama`, and `localhash` implementations. |
+| [`internal/embedder/`](internal/embedder/) | `Provider` interface, `Embed` (calls a provider and validates its output into a `domain.Embedding`), and `openai`, `gemini`, `ollama`, and `localhash` implementations. |
 | [`internal/store/store.go`](internal/store/store.go) | Persistence interface (`Store`) and query structs (`ListFilter`, `SimilarScopeQuery`, `CascadeSearchQuery`). |
 | [`internal/store/postgres/`](internal/store/postgres/) | PostgreSQL + `pgvector` store, bootstrap migration runner, partial HNSW index setup, and per-scope `UNION ALL` cascade query. |
 | [`internal/store/memory/`](internal/store/memory/) | Thread-safe in-memory `Store` implementation for tests and zero-DB local development. |
-| [`internal/service/`](internal/service/service.go) | Core business logic: context resolution, embedding orchestration, similarity deduplication, supersede transactions, and weighted cascade search. |
+| [`internal/store/storetest/`](internal/store/storetest/) | The store contract every `Store` adapter must pass, including the model-based property test. |
+| [`internal/service/`](internal/service/service.go) | Core business logic: request parsing (`request.go`), context resolution, embedding orchestration, similarity deduplication, supersede transactions, and weighted cascade search. |
 | [`internal/api/`](internal/api/) | HTTP REST server (`Server`), Bearer auth middleware, `X-Punk-*` header extraction, JSON error mapping, and typed HTTP `Client`. |
 | [`internal/mcpserver/`](internal/mcpserver/server.go) | MCP server exposing `search_facts`, `store_fact`, `list_facts`, `archive_fact`, and `get_org_hierarchy` over a shared `Backend` interface. |
 | [`migrations/`](migrations/) | Embedded SQL schema (`001_init.sql`) and `embed.FS` package. |
+| [`e2e/`](e2e/) | End-to-end tests over the built `punkd` and `punk-mcp` binaries (build tag `e2e`). |

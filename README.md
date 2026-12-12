@@ -126,13 +126,18 @@ Point an HTTP-capable MCP client at `http://localhost:8080/mcp` and pass optiona
 
 ```bash
 make vet
-make test
-# With a running pgvector instance:
-make test-integration
+make test              # domain, store contract (memory), service, transport; no database
+make up                # PostgreSQL + pgvector in Docker
+make test-integration  # store contract against PostgreSQL
+make test-e2e          # real punkd + punk-mcp binaries
 ```
+
+See [Testing](docs/testing.md) for the test layers and how to work with the property tests.
 
 ## Documentation & ADRs
 
+- [Using Punk Records](docs/guide.md): running `punkd`, modelling your org, connecting agents, and using the tools well
+- [Testing](docs/testing.md)
 - [Domain Context & Invariants](CONTEXT.md)
 - [Architecture Overview](docs/architecture.md)
 - [HTTP & MCP API Reference](docs/api.md)

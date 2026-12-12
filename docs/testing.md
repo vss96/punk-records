@@ -1,0 +1,77 @@
+# Testing
+
+Punk Records is tested in five layers. Each layer checks what only it can see and trusts the layers below it. Most tests are property-based, written with [rapid](https://pkg.go.dev/pgregory.net/rapid): rapid generates hundreds of inputs per run and, when one fails, shrinks it to the smallest input that still fails.
+
+| Layer | Where | What it proves | Needs |
+| --- | --- | --- | --- |
+| Domain | `internal/domain/*_test.go` | Typed values hold their invariants: a `Scope` always has exactly one valid column set, an `Embedding` is always finite and non-zero, `Fact` JSON round-trips byte for byte, and `CallerContext.Merge` is associative and idempotent. | nothing |
+| Store contract | `internal/store/storetest` | Every `store.Store` behaves the same way: examples for the org rules, supersede, archive, tie-breaks, and HNSW crowding, plus a **model-based test** that runs random operation sequences against the store and a brute-force reference model. | nothing for memory; PostgreSQL for the postgres adapter |
+| Service | `internal/service/*_test.go` | Search results are always well formed (within the limit, ranked, above the floor, carrying the requested tags, and never from a sibling team); a fact is always found by its own words; dedup modes behave; every malformed request is rejected and stores nothing. | nothing |
+| Transport | `internal/api`, `internal/mcpserver` | Calling the service over HTTP gives the same answer as calling it directly, for random valid and invalid requests; domain errors survive the wire; the MCP tools work over in-memory transports. | nothing |
+| End-to-end | `e2e/` (build tag `e2e`) | The real `punkd` and `punk-mcp` binaries work together: REST seeding, a stdio agent and a Streamable HTTP agent sharing facts, team isolation, supersede, archive, API-key enforcement, and clean shutdown on `SIGTERM`. | a free local port; PostgreSQL optional |
+
+## Running the tests
+
+```bash
+make test
+```
+
+That runs everything that needs no database: domain, memory-store contract, service, and transport tests, with the race detector.
+
+```bash
+make up
+```
+
+```bash
+make test-integration
+```
+
+`make up` starts PostgreSQL + pgvector in Docker. `make test-integration` then runs the same store contract against it, including the model-based test and the HNSW crowding checks from [ADR-0007](adr/0007-pgvector-hnsw-iterative-scan-and-literal-dim-predicate.md). It also checks, with `EXPLAIN (GENERIC_PLAN)`, that every search branch can use the partial HNSW index when PostgreSQL plans the query generically. Point it at another database with `TEST_DATABASE_URL`.
+
+```bash
+make test-e2e
+```
+
+This builds both binaries and runs the end-to-end scenario against the in-memory store. With `TEST_DATABASE_URL` set it also runs the scenario against PostgreSQL.
+
+```bash
+make test-all
+```
+
+`make test-all` runs vet and every layer, with PostgreSQL.
+
+## Working with rapid
+
+Each property runs 100 generated cases by default. Useful flags (pass them after the package, e.g. `go test ./internal/service/ -run TestDedupModes -rapid.checks=2000`):
+
+| Flag | Use |
+| --- | --- |
+| `-rapid.checks=N` | Run N cases instead of 100. Raise it when hunting a rare bug. |
+| `-rapid.steps=N` | Average number of operations per model-based run (default 30). |
+| `-rapid.seed=S` | Replay a run exactly. A failure prints its seed. |
+| `-rapid.failfile=PATH` | Replay a failure from the file rapid wrote. |
+| `-rapid.v` | Print every generated value. |
+
+When a property fails, rapid prints the shrunk input (each `Draw` with its label) and a line to reproduce it. It also writes a fail file under `testdata/rapid/` next to the test; those files are ignored by git.
+
+The PostgreSQL model-based test creates a new company per run and never deletes it. Throwaway test databases are fine; don't point `TEST_DATABASE_URL` at a database you care about.
+
+## Adding a store adapter
+
+A new `store.Store` implementation is correct when it passes the contract:
+
+```go
+func TestStoreContract(t *testing.T) {
+	st := mystore.New( /* configured for storetest.Dim-dimension embeddings */ )
+	storetest.Run(t, st)
+}
+```
+
+The suite uses 4-dimensional embeddings (`storetest.Dim`). Each subtest creates its own company, so the suite can share a database with other data.
+
+## Writing a new property
+
+- **Test the interface, not the implementation.** Properties go through the same calls production code makes: `Service` methods, `store.Store`, `api.Client`.
+- **Prefer a reference model to a hand-picked expected value.** The store's model is a list of facts plus brute-force search. It is short enough to be obviously correct, so any difference from it is a store bug.
+- **Generate from the domain's vocabulary.** Draw slugs, scope types, and tags from the small sets the org defines, so cases collide often: two facts in one scope, a fact with the requested tag. Random strings almost never collide.
+- **Check that the property can fail.** Break the code on purpose (drop a filter, ignore a weight) and watch the property catch it before trusting it. Every property in this repo was checked this way.

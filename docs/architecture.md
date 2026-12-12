@@ -66,7 +66,7 @@ sequenceDiagram
 
     Note over A,DB: Searching facts (search_facts / POST /api/v1/facts/search)
     A->>S: SearchFacts(context, query, team_only, scopes)
-    S->>S: ResolveContext + buildCascadeTargets
+    S->>S: ResolveContext + cascadeScopes
     S->>E: Embed(query, TaskQuery)
     E-->>S: query vector
     S->>DB: SearchCascade (per-scope top-K UNION ALL)
@@ -78,17 +78,19 @@ sequenceDiagram
 
 In [`internal/store/postgres/postgres.go`](../internal/store/postgres/postgres.go), `SearchCascade` executes one `ORDER BY f.embedding::vector(D) <=> $1::vector(D) LIMIT $perScopeLimit` branch per active target scope (`team`, `unit`, `function`, `company`) joined via `UNION ALL`, then filters `similarity >= min_similarity` and ranks by `similarity * scope_weight`.
 
-Running `LIMIT` inside each branch — combined with `SET hnsw.iterative_scan = 'relaxed_order'` on pooled connections and an inlined literal `f.embedding_dim = <dim>` predicate (see [ADR-0007](adr/0007-pgvector-hnsw-iterative-scan-and-literal-dim-predicate.md)) — guarantees two properties:
+Running `LIMIT` inside each branch — combined with `SET hnsw.iterative_scan = 'relaxed_order'` on pooled connections (pgvector 0.8+; on older pgvector `punkd` logs a warning and runs without it) and an inlined literal `f.embedding_dim = <dim>` predicate (see [ADR-0007](adr/0007-pgvector-hnsw-iterative-scan-and-literal-dim-predicate.md)) — guarantees two properties:
 1. A large `company` or `function` corpus cannot push relevant `team` facts out of the candidate pool (neither at the SQL `LIMIT` layer nor inside `pgvector`'s `hnsw.ef_search` post-filter) before weights are applied.
 2. Each branch matches the partial HNSW expression index cleanly inside PostgreSQL across both custom and generic cached query plans.
 
 ## Security, Configuration & Operations
 
 - **Authentication**: When `PUNK_API_KEY` is non-empty, [`internal/api/server.go`](../internal/api/server.go) protects all `/api/v1/*` routes and `/mcp` with constant-time Bearer token comparison (`subtle.ConstantTimeCompare`), leaving `GET /healthz` unauthenticated for probes.
-- **Context Merging**: On `/api/v1/facts*` and `/mcp`, `X-Punk-*` HTTP headers merge onto server defaults (`PUNK_*`), and explicit request body / MCP tool arguments override headers.
+- **Context Merging**: Explicit request body fields and MCP tool arguments override `X-Punk-*` headers. On `/mcp`, headers in turn override `punkd`'s `PUNK_*` defaults; REST calls don't use those defaults.
 - **Startup & Shutdown**: [`cmd/punkd/main.go`](../cmd/punkd/main.go) runs migrations on a plain `pgx.Connect` before creating the `pgxpool` with `pgxvec.RegisterTypes` (avoiding type-lookup errors before `CREATE EXTENSION vector` exists), falls back to `memory.Store` when `DATABASE_URL` is unset, and shuts down gracefully on `SIGINT`/`SIGTERM`.
-- **Testing Strategy**:
-  - `internal/service`, `internal/store/memory`: unit-tested against `memory.Store` + `embedder.LocalHash`.
-  - `internal/embedder`, `internal/api`: HTTP client/server tests run in-process via `http.RoundTripper` + `httptest.NewRecorder` (no loopback socket required).
-  - `internal/mcpserver`: end-to-end tool tests over `mcp.NewInMemoryTransports()`.
-  - `internal/store/postgres`: integration test gated by `TEST_DATABASE_URL`.
+- **Testing Strategy** ([docs/testing.md](testing.md), [ADR-0009](adr/0009-layered-testing-with-property-based-tests.md)):
+  - `internal/domain`: property tests for the typed values (`Scope`, `Embedding`, `Fact` JSON, `CallerContext.Merge`).
+  - `internal/store/storetest`: one store contract, examples plus a model-based property test, run by `internal/store/memory` and by `internal/store/postgres` (gated by `TEST_DATABASE_URL`).
+  - `internal/service`: example and property tests against `memory.Store` + `embedder.LocalHash`.
+  - `internal/embedder`, `internal/api`: HTTP client/server tests run in-process via `http.RoundTripper` + `httptest.NewRecorder` (no loopback socket required); a property test checks the HTTP adapter answers exactly as the service does.
+  - `internal/mcpserver`: tool tests over `mcp.NewInMemoryTransports()`.
+  - `e2e/` (build tag `e2e`): the real `punkd` and `punk-mcp` binaries over stdio and Streamable HTTP.

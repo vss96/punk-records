@@ -1,0 +1,464 @@
+// Package storetest is the contract every store.Store adapter must meet.
+// Each adapter's tests call Run, so the in-memory store and PostgreSQL are
+// held to the same behaviour: example tests for the org hierarchy and fact
+// lifecycle, plus a rapid model-based test that drives a random sequence of
+// writes and reads and checks every read against a simple reference model.
+package storetest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/vss96/punk-records/internal/domain"
+	"github.com/vss96/punk-records/internal/store"
+	"pgregory.net/rapid"
+)
+
+// Dim is the embedding dimension the suite uses. A PostgreSQL store under
+// test should be opened with this dimension so its HNSW index covers the
+// suite's vectors.
+const Dim = 4
+
+const (
+	mainModel  = "storetest-bin4"
+	otherModel = "storetest-other-bin4"
+)
+
+// Run checks st against the store contract. Tests create companies with
+// unique slugs, so st may be shared with other tests and other runs.
+func Run(t *testing.T, st store.Store) {
+	t.Run("OrgHierarchy", func(t *testing.T) { testOrgHierarchy(t, st) })
+	t.Run("OrgReferencesStayInsideCompany", func(t *testing.T) { testOrgIsolation(t, st) })
+	t.Run("InsertAndGetFact", func(t *testing.T) { testInsertAndGet(t, st) })
+	t.Run("InsertRejectsInvalidFacts", func(t *testing.T) { testInsertRejects(t, st) })
+	t.Run("Supersede", func(t *testing.T) { testSupersede(t, st) })
+	t.Run("ArchiveAndMissingFacts", func(t *testing.T) { testArchive(t, st) })
+	t.Run("EqualScoresRankNewestFirst", func(t *testing.T) { testTieBreak(t, st) })
+	t.Run("InvalidAndExtremeQueries", func(t *testing.T) { testQueryEdgeCases(t, st) })
+	t.Run("BroadScopesDoNotCrowdOutNarrowOnes", func(t *testing.T) { testNoCrowding(t, st) })
+	t.Run("MatchesModel", func(t *testing.T) { rapid.Check(t, func(rt *rapid.T) { runModel(rt, st) }) })
+}
+
+// org is a small matrix hierarchy: two units, three teams, two functions.
+type org struct {
+	company   domain.Company
+	units     []domain.Unit
+	teams     []domain.Team
+	functions []domain.Function
+}
+
+// newOrg creates acme-like org entities under a company with a unique slug.
+func newOrg(tb failer, st store.Store) org {
+	tb.Helper()
+	ctx := context.Background()
+	must := func(err error) {
+		tb.Helper()
+		if err != nil {
+			tb.Fatalf("seed org: %v", err)
+		}
+	}
+	co, err := st.UpsertCompany(ctx, "storetest-"+uuid.NewString(), "Store Test Co")
+	must(err)
+	o := org{company: *co}
+	for _, slug := range []string{"payments", "growth"} {
+		u, err := st.UpsertUnit(ctx, co.ID, slug, slug)
+		must(err)
+		o.units = append(o.units, *u)
+	}
+	for _, tu := range []struct{ slug, unit int }{{0, 0}, {1, 0}, {2, 1}} {
+		slug := []string{"checkout", "refunds", "onboarding"}[tu.slug]
+		tm, err := st.UpsertTeam(ctx, co.ID, o.units[tu.unit].ID, slug, slug)
+		must(err)
+		o.teams = append(o.teams, *tm)
+	}
+	for _, slug := range []string{"engineering", "product"} {
+		fn, err := st.UpsertFunction(ctx, co.ID, slug, slug)
+		must(err)
+		o.functions = append(o.functions, *fn)
+	}
+	return o
+}
+
+// scopes lists every scope in the org, each with its slug.
+func (o org) scopes() []scopeWithSlug {
+	var out []scopeWithSlug
+	for _, t := range o.teams {
+		out = append(out, scopeWithSlug{domain.TeamScope(t.ID), t.Slug})
+	}
+	for _, u := range o.units {
+		out = append(out, scopeWithSlug{domain.UnitScope(u.ID), u.Slug})
+	}
+	for _, f := range o.functions {
+		out = append(out, scopeWithSlug{domain.FunctionScope(f.ID), f.Slug})
+	}
+	return append(out, scopeWithSlug{domain.CompanyScope(), o.company.Slug})
+}
+
+// failer is the part of testing.TB and *rapid.T the fixtures need.
+type failer interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+type scopeWithSlug struct {
+	scope domain.Scope
+	slug  string
+}
+
+func embedding(tb failer, model string, vec ...float32) domain.Embedding {
+	tb.Helper()
+	e, err := domain.NewEmbedding(model, vec, Dim)
+	if err != nil {
+		tb.Fatalf("embedding %v: %v", vec, err)
+	}
+	return e
+}
+
+func newFact(o org, scope domain.Scope, content string, emb domain.Embedding) domain.NewFact {
+	return domain.NewFact{
+		CompanyID:  o.company.ID,
+		Scope:      scope,
+		Content:    content,
+		Confidence: domain.DefaultConfidence,
+		Embedding:  emb,
+	}
+}
+
+func insert(tb failer, st store.Store, nf domain.NewFact, supersede *uuid.UUID) domain.Fact {
+	tb.Helper()
+	f, err := st.InsertFact(context.Background(), nf, supersede)
+	if err != nil {
+		tb.Fatalf("InsertFact %q: %v", nf.Content, err)
+	}
+	return *f
+}
+
+func testOrgHierarchy(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+
+	again, err := st.UpsertCompany(ctx, o.company.Slug, "Renamed Co")
+	if err != nil || again.ID != o.company.ID || again.Name != "Renamed Co" {
+		t.Fatalf("upsert existing company: got %+v, %v; want same ID, new name", again, err)
+	}
+	if _, err := st.GetCompanyBySlug(ctx, "storetest-missing-"+uuid.NewString()); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown company: want ErrNotFound, got %v", err)
+	}
+
+	team, err := st.GetTeamBySlug(ctx, o.company.ID, "checkout")
+	if err != nil || team.UnitID != o.units[0].ID || team.UnitSlug != "payments" {
+		t.Fatalf("GetTeamBySlug: got %+v, %v; want checkout in payments", team, err)
+	}
+
+	// Re-upserting a team under another unit moves it.
+	moved, err := st.UpsertTeam(ctx, o.company.ID, o.units[1].ID, "checkout", "Checkout")
+	if err != nil || moved.ID != team.ID || moved.UnitID != o.units[1].ID || moved.UnitSlug != "growth" {
+		t.Fatalf("move team: got %+v, %v", moved, err)
+	}
+
+	h, err := st.GetOrgHierarchy(ctx, o.company.ID)
+	if err != nil {
+		t.Fatalf("GetOrgHierarchy: %v", err)
+	}
+	if got := slugs(h.Units, func(u domain.Unit) string { return u.Slug }); got != "[growth payments]" {
+		t.Errorf("units = %s, want sorted [growth payments]", got)
+	}
+	if got := slugs(h.Teams, func(t domain.Team) string { return t.Slug + "/" + t.UnitSlug }); got != "[checkout/growth onboarding/growth refunds/payments]" {
+		t.Errorf("teams = %s", got)
+	}
+	if got := slugs(h.Functions, func(f domain.Function) string { return f.Slug }); got != "[engineering product]" {
+		t.Errorf("functions = %s", got)
+	}
+}
+
+func slugs[E any](items []E, slug func(E) string) string {
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = slug(it)
+	}
+	return fmt.Sprint(out)
+}
+
+func testOrgIsolation(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	a, b := newOrg(t, st), newOrg(t, st)
+
+	if _, err := st.GetUnitBySlug(ctx, b.company.ID, "storetest-only-in-a"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown unit: want ErrNotFound, got %v", err)
+	}
+	if _, err := st.UpsertUnit(ctx, uuid.New(), "payments", "Payments"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unit in unknown company: want ErrNotFound, got %v", err)
+	}
+	if _, err := st.UpsertTeam(ctx, b.company.ID, a.units[0].ID, "intruder", "Intruder"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("team under another company's unit: want ErrNotFound, got %v", err)
+	}
+	emb := embedding(t, mainModel, 1, 0, 0, 0)
+	for _, s := range a.scopes() {
+		if _, ok := s.scope.EntityID(); !ok {
+			continue
+		}
+		if _, err := st.InsertFact(ctx, newFact(b, s.scope, "cross-company", emb), nil); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("fact in company B scoped to A's %s: want ErrNotFound, got %v", s.scope, err)
+		}
+	}
+}
+
+func testInsertAndGet(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+	exp := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Microsecond)
+	for _, s := range o.scopes() {
+		nf := newFact(o, s.scope, "fact in "+s.scope.String(), embedding(t, mainModel, 1, 1, 0, 0))
+		nf.Summary = "summary"
+		nf.Tags = []string{"x", "y"}
+		nested := map[string]any{"attempt": 2}
+		nf.Metadata = map[string]any{"source": "test", "nested": nested}
+		nf.SourceSessionID, nf.SourceAgent, nf.CreatedBy = "sess", "agent", "alice"
+		nf.Confidence = 0.5
+		nf.ExpiresAt = &exp
+
+		inserted := insert(t, st, nf, nil)
+		nested["attempt"] = 99
+		inserted.Metadata["nested"].(map[string]any)["attempt"] = 77
+		got, err := st.GetFact(ctx, inserted.ID)
+		if err != nil {
+			t.Fatalf("GetFact: %v", err)
+		}
+		if got.Metadata["nested"].(map[string]any)["attempt"] != float64(2) {
+			t.Errorf("nested metadata mutated or not JSON-normalized: got %+v", got.Metadata)
+		}
+		for _, f := range []domain.Fact{inserted, *got} {
+			switch {
+			case f.Scope != s.scope || f.ScopeSlug != s.slug || f.CompanyID != o.company.ID:
+				t.Errorf("scope: got %s/%q, want %s/%q", f.Scope, f.ScopeSlug, s.scope, s.slug)
+			case f.Content != nf.Content || f.Summary != "summary" || fmt.Sprint(f.Tags) != "[x y]" || f.Metadata["source"] != "test":
+				t.Errorf("content fields: got %+v", f)
+			case f.SourceSessionID != "sess" || f.SourceAgent != "agent" || f.CreatedBy != "alice" || f.Confidence != 0.5:
+				t.Errorf("provenance fields: got %+v", f)
+			case f.Status != domain.StatusActive || f.SupersededBy != nil || f.ExpiresAt == nil || !f.ExpiresAt.Equal(exp):
+				t.Errorf("lifecycle fields: got %+v", f)
+			case f.EmbeddingModel != mainModel || f.EmbeddingDim != Dim || f.CreatedAt.IsZero() || f.UpdatedAt.IsZero():
+				t.Errorf("embedding and timestamps: got %+v", f)
+			}
+		}
+	}
+}
+
+func testInsertRejects(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+	emb := embedding(t, mainModel, 1, 0, 0, 0)
+
+	cases := map[string]domain.NewFact{
+		"zero scope":     newFact(o, domain.Scope{}, "no scope", emb),
+		"zero embedding": newFact(o, domain.CompanyScope(), "no embedding", domain.Embedding{}),
+		"zero confidence": func() domain.NewFact {
+			nf := newFact(o, domain.CompanyScope(), "no confidence", emb)
+			nf.Confidence = 0
+			return nf
+		}(),
+	}
+	for name, nf := range cases {
+		if _, err := st.InsertFact(ctx, nf, nil); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Errorf("%s: want ErrInvalidInput, got %v", name, err)
+		}
+	}
+	if _, err := st.InsertFact(ctx, newFact(o, domain.TeamScope(uuid.New()), "unknown team", emb), nil); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown team: want ErrNotFound, got %v", err)
+	}
+}
+
+func testSupersede(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o, other := newOrg(t, st), newOrg(t, st)
+	emb := embedding(t, mainModel, 1, 0, 0, 0)
+	scope := domain.TeamScope(o.teams[0].ID)
+
+	old := insert(t, st, newFact(o, scope, "pool size is 10", emb), nil)
+	replacement := insert(t, st, newFact(o, scope, "pool size is 20", emb), &old.ID)
+
+	got, err := st.GetFact(ctx, old.ID)
+	if err != nil || got.Status != domain.StatusSuperseded || got.SupersededBy == nil || *got.SupersededBy != replacement.ID {
+		t.Fatalf("superseded fact: got %+v, %v", got, err)
+	}
+	if replacement.Status != domain.StatusActive {
+		t.Fatalf("replacement status %s, want active", replacement.Status)
+	}
+
+	// Superseding a fact of another company fails and stores nothing.
+	foreign := insert(t, st, newFact(other, domain.CompanyScope(), "foreign", emb), nil)
+	if _, err := st.InsertFact(ctx, newFact(o, scope, "hijack", emb), &foreign.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("supersede another company's fact: want ErrNotFound, got %v", err)
+	}
+	listed, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: &scope})
+	if err != nil || len(listed) != 1 || listed[0].ID != replacement.ID {
+		t.Fatalf("after failed supersede, active facts = %v, %v; want only the replacement", ids(listed), err)
+	}
+}
+
+func testArchive(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+	emb := embedding(t, mainModel, 1, 0, 0, 0)
+	f := insert(t, st, newFact(o, domain.CompanyScope(), "to archive", emb), nil)
+
+	if err := st.ArchiveFact(ctx, f.ID); err != nil {
+		t.Fatalf("ArchiveFact: %v", err)
+	}
+	got, err := st.GetFact(ctx, f.ID)
+	if err != nil || got.Status != domain.StatusArchived {
+		t.Fatalf("archived fact: got %+v, %v", got, err)
+	}
+	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
+		Limit: 10, Weights: domain.DefaultScopeWeights(),
+	})
+	if err != nil || len(res) != 0 {
+		t.Fatalf("search after archive: %v, %v; want nothing", res, err)
+	}
+
+	missing := uuid.New()
+	if err := st.ArchiveFact(ctx, missing); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("archive unknown fact: want ErrNotFound, got %v", err)
+	}
+	if _, err := st.GetFact(ctx, missing); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("get unknown fact: want ErrNotFound, got %v", err)
+	}
+}
+
+func testTieBreak(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+	emb := embedding(t, mainModel, 0, 1, 0, 0)
+	first := insert(t, st, newFact(o, domain.CompanyScope(), "first", emb), nil)
+	time.Sleep(2 * time.Millisecond) // distinct created_at even at microsecond precision
+	second := insert(t, st, newFact(o, domain.CompanyScope(), "second", emb), nil)
+
+	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
+		Limit: 10, Weights: domain.DefaultScopeWeights(),
+	})
+	if err != nil || len(res) != 2 || res[0].Fact.ID != second.ID || res[1].Fact.ID != first.ID {
+		t.Fatalf("equal scores: got %v, %v; want newest first", scoredIDs(res), err)
+	}
+	listed, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID})
+	if err != nil || len(listed) != 2 || listed[0].ID != second.ID {
+		t.Fatalf("list: got %v, %v; want newest first", ids(listed), err)
+	}
+
+	// Ties are broken before a scope's candidate limit cuts, so the newest of
+	// several identical facts survives the cut.
+	for i := range 4 {
+		time.Sleep(2 * time.Millisecond)
+		second = insert(t, st, newFact(o, domain.CompanyScope(), fmt.Sprintf("later %d", i), emb), nil)
+	}
+	cut, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
+		PerScopeLimit: 1, Limit: 10, Weights: domain.DefaultScopeWeights(),
+	})
+	if err != nil || len(cut) != 1 || cut[0].Fact.ID != second.ID {
+		t.Fatalf("per-scope limit 1: got %v, %v; want the newest fact", scoredIDs(cut), err)
+	}
+	similar, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{
+		CompanyID: o.company.ID, Scope: domain.CompanyScope(), Query: emb, Limit: 1,
+	})
+	if err != nil || len(similar) != 1 || similar[0].Fact.ID != second.ID {
+		t.Fatalf("similar, limit 1: got %v, %v; want the newest fact", scoredIDs(similar), err)
+	}
+}
+
+// Searches reject a missing query embedding rather than reporting no matches,
+// and survive limits near math.MaxInt.
+func testQueryEdgeCases(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+	emb := embedding(t, mainModel, 1, 0, 0, 0)
+	insert(t, st, newFact(o, domain.CompanyScope(), "only fact", emb), nil)
+	company := []domain.Scope{domain.CompanyScope()}
+
+	var zeroScope domain.Scope
+	if _, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: &zeroScope}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("ListFacts with zero scope: want ErrInvalidInput, got %v", err)
+	}
+	if _, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: o.company.ID, Scope: domain.CompanyScope()}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("FindSimilarInScope without a query: want ErrInvalidInput, got %v", err)
+	}
+	if _, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: o.company.ID, Scope: zeroScope, Query: emb}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("FindSimilarInScope with zero scope: want ErrInvalidInput, got %v", err)
+	}
+	if _, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Scopes: company, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("SearchCascade without a query: want ErrInvalidInput, got %v", err)
+	}
+	if _, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Scopes: []domain.Scope{zeroScope}, Query: emb, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("SearchCascade with zero scope: want ErrInvalidInput, got %v", err)
+	}
+	if res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Query: emb}); err != nil || len(res) != 0 {
+		t.Fatalf("SearchCascade with no scopes: got %v, %v; want no results", scoredIDs(res), err)
+	}
+	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+		CompanyID: o.company.ID, Scopes: company, Query: emb, Limit: math.MaxInt/2 + 1, Weights: domain.DefaultScopeWeights(),
+	})
+	if err != nil || len(res) != 1 {
+		t.Fatalf("SearchCascade with a huge limit: got %v, %v; want the one fact", scoredIDs(res), err)
+	}
+}
+
+// A scope's own facts are found even when a broader scope holds many facts
+// closer to the query. PostgreSQL's HNSW index covers every scope, so this
+// guards ADR-0007 (iterative scan, literal dimension predicate). The search
+// repeats past the point where PostgreSQL switches to a generic cached plan.
+func testNoCrowding(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+	team := domain.TeamScope(o.teams[0].ID)
+	query := embedding(t, mainModel, 1, 0, 0, 0)
+
+	for i := range 120 {
+		insert(t, st, newFact(o, domain.CompanyScope(), fmt.Sprintf("company fact %d", i), query), nil)
+	}
+	teamEmb := embedding(t, mainModel, 0.8, 0.6, 0, 0) // similarity 0.8 to the query
+	for i := range 2 {
+		insert(t, st, newFact(o, team, fmt.Sprintf("team fact %d", i), teamEmb), nil)
+	}
+
+	for iter := range 10 {
+		res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+			CompanyID: o.company.ID, Scopes: []domain.Scope{team}, Query: query,
+			MinSimilarity: 0.5, Limit: 5, Weights: domain.DefaultScopeWeights(),
+		})
+		if err != nil || len(res) != 2 {
+			t.Fatalf("iteration %d: team search got %d results (%v), want the 2 team facts", iter, len(res), err)
+		}
+	}
+
+	// With company weighted down to 0.75, the team facts (0.8 * 1.0) outrank exact company matches (1.0 * 0.75).
+	weights := domain.ScopeWeights{Team: 1, Unit: 0.9, Function: 0.85, Company: 0.75}
+	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+		CompanyID: o.company.ID, Scopes: []domain.Scope{team, domain.CompanyScope()}, Query: query,
+		MinSimilarity: 0.5, Limit: 5, Weights: weights,
+	})
+	if err != nil || len(res) != 5 || res[0].Fact.Scope != team || res[1].Fact.Scope != team {
+		t.Fatalf("cascade: got %v, %v; want the 2 team facts first", scoredIDs(res), err)
+	}
+}
+
+func ids(facts []domain.Fact) []string {
+	out := make([]string, len(facts))
+	for i, f := range facts {
+		out[i] = f.Content
+	}
+	return out
+}
+
+func scoredIDs(res []domain.ScoredFact) []string {
+	out := make([]string, len(res))
+	for i, r := range res {
+		out[i] = fmt.Sprintf("%s(%.4f)", r.Fact.Content, r.FinalScore)
+	}
+	return out
+}

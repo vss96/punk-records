@@ -122,9 +122,5 @@ func (p *OpenAI) Embed(ctx context.Context, text string, _ TaskType) ([]float32,
 	if len(parsed.Data) == 0 {
 		return nil, fmt.Errorf("openai API returned empty embedding data")
 	}
-	vec := parsed.Data[0].Embedding
-	if err := ValidateVector(vec, p.dimensions); err != nil {
-		return nil, err
-	}
-	return vec, nil
+	return parsed.Data[0].Embedding, nil
 }
