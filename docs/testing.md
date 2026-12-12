@@ -26,7 +26,7 @@ make up
 make test-integration
 ```
 
-`make up` starts PostgreSQL + pgvector in Docker. `make test-integration` then runs the same store contract against it, including the model-based test and the HNSW crowding checks from [ADR-0007](adr/0007-pgvector-hnsw-iterative-scan-and-literal-dim-predicate.md). Point it at another database with `TEST_DATABASE_URL`.
+`make up` starts PostgreSQL + pgvector in Docker. `make test-integration` then runs the same store contract against it, including the model-based test and the HNSW crowding checks from [ADR-0007](adr/0007-pgvector-hnsw-iterative-scan-and-literal-dim-predicate.md). It also checks, with `EXPLAIN (GENERIC_PLAN)`, that every search branch can use the partial HNSW index when PostgreSQL plans the query generically. Point it at another database with `TEST_DATABASE_URL`.
 
 ```bash
 make test-e2e

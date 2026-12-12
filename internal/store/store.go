@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"math"
 
 	"github.com/google/uuid"
 	"github.com/vss96/punk-records/internal/domain"
@@ -38,6 +39,24 @@ type CascadeSearchQuery struct {
 	PerScopeLimit int
 	Limit         int
 	Weights       domain.ScopeWeights
+}
+
+// Limits returns the result limit and the per-scope candidate limit with
+// defaults applied: 10 results, and twice the result limit per scope. The
+// doubling saturates rather than overflowing.
+func (q CascadeSearchQuery) Limits() (limit, perScope int) {
+	limit = q.Limit
+	if limit <= 0 {
+		limit = 10
+	}
+	perScope = q.PerScopeLimit
+	if perScope <= 0 {
+		perScope = limit
+		if limit <= math.MaxInt/2 {
+			perScope = 2 * limit
+		}
+	}
+	return limit, perScope
 }
 
 // Store abstracts persistence for organizational hierarchies and vector-indexed facts.

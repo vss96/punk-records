@@ -383,6 +383,9 @@ func (s *Store) ListFacts(_ context.Context, filter store.ListFilter) ([]domain.
 }
 
 func (s *Store) FindSimilarInScope(_ context.Context, params store.SimilarScopeQuery) ([]domain.ScoredFact, error) {
+	if params.Query.IsZero() {
+		return nil, fmt.Errorf("query embedding is required: %w", domain.ErrInvalidInput)
+	}
 	limit := params.Limit
 	if limit <= 0 {
 		limit = 5
@@ -394,14 +397,13 @@ func (s *Store) FindSimilarInScope(_ context.Context, params store.SimilarScopeQ
 }
 
 func (s *Store) SearchCascade(_ context.Context, params store.CascadeSearchQuery) ([]domain.ScoredFact, error) {
-	limit := params.Limit
-	if limit <= 0 {
-		limit = 10
+	if len(params.Scopes) == 0 {
+		return []domain.ScoredFact{}, nil
 	}
-	perScopeLimit := params.PerScopeLimit
-	if perScopeLimit <= 0 {
-		perScopeLimit = limit * 2
+	if params.Query.IsZero() {
+		return nil, fmt.Errorf("query embedding is required: %w", domain.ErrInvalidInput)
 	}
+	limit, perScopeLimit := params.Limits()
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()

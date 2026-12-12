@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/google/uuid"
@@ -38,6 +39,16 @@ func New(ctx context.Context, databaseURL string, embeddingDim int) (*Store, err
 		_ = bootConn.Close(ctx)
 		return nil, err
 	}
+	var vectorVersion string
+	if err := bootConn.QueryRow(ctx, "SELECT extversion FROM pg_extension WHERE extname = 'vector'").Scan(&vectorVersion); err != nil {
+		_ = bootConn.Close(ctx)
+		return nil, fmt.Errorf("read pgvector version: %w", err)
+	}
+	iterativeScan := supportsIterativeScan(vectorVersion)
+	if !iterativeScan {
+		slog.Warn("pgvector older than 0.8 has no HNSW iterative scan: a scope with few facts can be crowded out of searches by broader scopes (ADR-0007)",
+			"pgvector_version", vectorVersion)
+	}
 	if err := bootConn.Close(ctx); err != nil {
 		return nil, fmt.Errorf("close bootstrap postgres connection: %w", err)
 	}
@@ -50,12 +61,12 @@ func New(ctx context.Context, databaseURL string, embeddingDim int) (*Store, err
 		if err := pgxvec.RegisterTypes(ctx, conn); err != nil {
 			return err
 		}
-		// Enable pgvector 0.8+ iterative HNSW scanning so per-scope WHERE filters
-		// are not starved by ef_search=40 when broader scopes have many closer vectors.
-		// Ignore SQLSTATE 42704 (undefined_object) for compatibility with pgvector < 0.8.
-		if _, err := conn.Exec(ctx, "SET hnsw.iterative_scan = 'relaxed_order'"); err != nil {
-			var pgErr *pgconn.PgError
-			if !errors.As(err, &pgErr) || pgErr.Code != "42704" {
+		// pgvector 0.8+ iterative HNSW scanning keeps per-scope WHERE filters from
+		// being starved by ef_search when broader scopes hold many closer vectors.
+		// The version is checked rather than the SET's result: on older pgvector,
+		// PostgreSQL can accept the unknown setting as an inert placeholder.
+		if iterativeScan {
+			if _, err := conn.Exec(ctx, "SET hnsw.iterative_scan = 'relaxed_order'"); err != nil {
 				return fmt.Errorf("enable hnsw.iterative_scan: %w", err)
 			}
 		}
@@ -503,31 +514,10 @@ func (s *Store) ListFacts(ctx context.Context, filter store.ListFilter) ([]domai
 }
 
 func (s *Store) FindSimilarInScope(ctx context.Context, params store.SimilarScopeQuery) ([]domain.ScoredFact, error) {
-	dim, err := queryDim(params.Query)
+	query, args, err := similarSQL(params)
 	if err != nil {
 		return nil, err
 	}
-	limit := params.Limit
-	if limit <= 0 {
-		limit = 5
-	}
-
-	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model()}
-	branch, err := nearestInScopeSQL(params.Scope, dim, "", &args)
-	if err != nil {
-		return nil, err
-	}
-	args = append(args, limit, params.MinSimilarity)
-	query := fmt.Sprintf(`
-		WITH top_k AS (%s LIMIT $%d)
-		SELECT %s, k.similarity
-		FROM top_k k
-		JOIN facts f ON f.id = k.id
-		%s
-		WHERE k.similarity >= $%d
-		ORDER BY k.similarity DESC, f.created_at DESC, f.id
-	`, branch, len(args)-1, factColumns, factJoins, len(args))
-
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, mapPGError(err)
@@ -551,18 +541,65 @@ func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQue
 	if len(params.Scopes) == 0 {
 		return []domain.ScoredFact{}, nil
 	}
-	dim, err := queryDim(params.Query)
+	query, args, err := cascadeSQL(params)
 	if err != nil {
 		return nil, err
 	}
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+
+	var out []domain.ScoredFact
+	for rows.Next() {
+		var sf domain.ScoredFact
+		if err := scanFactInto(rows, &sf.Fact, &sf.Similarity, &sf.ScopeWeight, &sf.FinalScore); err != nil {
+			return nil, err
+		}
+		out = append(out, sf)
+	}
+	return out, rows.Err()
+}
+
+// similarSQL builds the FindSimilarInScope query: the scope's nearest
+// candidates, then those at or above the similarity floor.
+func similarSQL(params store.SimilarScopeQuery) (string, []any, error) {
+	dim, err := queryDim(params.Query)
+	if err != nil {
+		return "", nil, err
+	}
 	limit := params.Limit
 	if limit <= 0 {
-		limit = 10
+		limit = 5
 	}
-	perScopeLimit := params.PerScopeLimit
-	if perScopeLimit <= 0 {
-		perScopeLimit = limit * 2
+
+	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model()}
+	branch, err := nearestInScopeSQL(params.Scope, dim, "", &args)
+	if err != nil {
+		return "", nil, err
 	}
+	args = append(args, limit, params.MinSimilarity)
+	query := fmt.Sprintf(`
+		WITH top_k AS (%s LIMIT $%d)
+		SELECT %s, k.similarity
+		FROM top_k k
+		JOIN facts f ON f.id = k.id
+		%s
+		WHERE k.similarity >= $%d
+		ORDER BY k.similarity DESC, f.created_at DESC, f.id
+	`, branch, len(args)-1, factColumns, factJoins, len(args))
+	return query, args, nil
+}
+
+// cascadeSQL builds the SearchCascade query: one nearest-candidates branch per
+// scope, combined with UNION ALL, weighted, and ranked.
+func cascadeSQL(params store.CascadeSearchQuery) (string, []any, error) {
+	dim, err := queryDim(params.Query)
+	if err != nil {
+		return "", nil, err
+	}
+	limit, perScopeLimit := params.Limits()
 
 	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model(), perScopeLimit}
 	tagsCond := ""
@@ -575,7 +612,7 @@ func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQue
 	for _, scope := range params.Scopes {
 		branch, err := nearestInScopeSQL(scope, dim, tagsCond, &args)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
 		branches = append(branches, "("+branch+" LIMIT $4)")
 	}
@@ -605,27 +642,14 @@ func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQue
 		ORDER BY final_score DESC, f.created_at DESC, f.id
 		LIMIT $%d
 	`, strings.Join(branches, "\n\t\t\tUNION ALL\n\t\t\t"), n-5, n-4, n-3, n-2, n-1, factColumns, factJoins, n)
-
-	rows, err := s.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	defer rows.Close()
-
-	var out []domain.ScoredFact
-	for rows.Next() {
-		var sf domain.ScoredFact
-		if err := scanFactInto(rows, &sf.Fact, &sf.Similarity, &sf.ScopeWeight, &sf.FinalScore); err != nil {
-			return nil, err
-		}
-		out = append(out, sf)
-	}
-	return out, rows.Err()
+	return query, args, nil
 }
 
 // nearestInScopeSQL returns a SELECT of (id, scope_type, similarity) for the
-// visible facts in exactly scope, nearest to the query vector ($1) first. The
-// caller appends the LIMIT. It expects $1 = query vector, $2 = company ID,
+// visible facts in exactly scope, nearest to the query vector ($1) first, with
+// ties newest first and then by id, so the caller's LIMIT keeps the same facts
+// the outer ordering would. The HNSW index still supplies the distance order;
+// PostgreSQL adds an incremental sort for the tie-break. The caller appends the LIMIT. It expects $1 = query vector, $2 = company ID,
 // $3 = embedding model, and appends the scope's argument to args.
 //
 // The dimension is inlined as a literal (never a parameter) so the planner can
@@ -645,7 +669,7 @@ func nearestInScopeSQL(scope domain.Scope, dim int, extraCond string, args *[]an
 			  AND f.embedding_dim = %[1]d
 			  AND %[2]s
 			  %[3]s
-			ORDER BY f.embedding::vector(%[1]d) <=> $1::vector(%[1]d)`, dim, scopeCond, extraCond), nil
+			ORDER BY f.embedding::vector(%[1]d) <=> $1::vector(%[1]d), f.created_at DESC, f.id`, dim, scopeCond, extraCond), nil
 }
 
 // scopeCondition returns the SQL condition selecting facts in exactly scope,
@@ -671,6 +695,16 @@ func scopeCondition(scope domain.Scope, args *[]any) (string, error) {
 	}
 	*args = append(*args, id)
 	return fmt.Sprintf("f.scope_type = '%s' AND f.%s = $%d", scope.Type(), column, len(*args)), nil
+}
+
+// supportsIterativeScan reports whether pgvector version v (such as "0.8.0")
+// has hnsw.iterative_scan, which arrived in 0.8.0.
+func supportsIterativeScan(v string) bool {
+	var major, minor int
+	if _, err := fmt.Sscanf(v, "%d.%d", &major, &minor); err != nil {
+		return false
+	}
+	return major > 0 || minor >= 8
 }
 
 // queryDim validates a query embedding and returns its dimension for inlining into SQL.

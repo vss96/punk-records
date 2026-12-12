@@ -4,4 +4,4 @@ bin/
 coverage.out
 
 # rapid writes failing-case files here; reproduce with -rapid.seed instead
-testdata/rapid/
+**/testdata/rapid/

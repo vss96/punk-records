@@ -84,7 +84,10 @@ func runModel(t *rapid.T, st store.Store) {
 	for _, s := range o.scopes() {
 		m.slugOf[s.scope] = s.slug
 	}
-	scopeGen := rapid.SampledFrom(o.scopes())
+	// Each run puts its facts in a few scopes, so scopes often hold more
+	// facts than a query's per-scope limit and the cut-offs get exercised.
+	active := rapid.SliceOfNDistinct(rapid.SampledFrom(o.scopes()), 1, 3, func(s scopeWithSlug) domain.Scope { return s.scope }).Draw(t, "active scopes")
+	scopeGen := rapid.SampledFrom(active)
 
 	drawEmbedding := func(t *rapid.T, label string, model string) domain.Embedding {
 		return embedding(t, model, rapid.SampledFrom(binaryVectors).Draw(t, label)...)
@@ -306,13 +309,19 @@ func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, scopes []domain
 		t.Fatalf("got %d results %v, want %d with scores %v", len(got), scoredIDs(got), len(scores), scores)
 	}
 	seen := map[uuid.UUID]bool{}
+	fromScope := map[domain.Scope]int{}
 	for i, r := range got {
 		c, ok := allowed[r.Fact.ID]
+		fromScope[r.Fact.Scope]++
 		switch {
 		case seen[r.Fact.ID]:
 			t.Fatalf("result %d: %s returned twice", i, r.Fact.Content)
 		case !ok:
 			t.Fatalf("result %d: %s (%s, score %.4f) should not be returned; got %v", i, r.Fact.Content, r.Fact.Scope, r.FinalScore, scoredIDs(got))
+		case r.Fact.Scope != c.fact.Scope:
+			t.Fatalf("result %d: %s returned in scope %s, stored in %s", i, r.Fact.Content, r.Fact.Scope, c.fact.Scope)
+		case fromScope[r.Fact.Scope] > perScope:
+			t.Fatalf("result %d: more than %d results from scope %s; got %v", i, perScope, r.Fact.Scope, scoredIDs(got))
 		case math.Abs(r.Similarity-c.sim) > eps:
 			t.Fatalf("result %d: similarity %.6f, want %.6f", i, r.Similarity, c.sim)
 		case r.ScopeWeight != weightFor(r.Fact.Scope.Type()):

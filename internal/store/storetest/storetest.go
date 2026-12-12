@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ func Run(t *testing.T, st store.Store) {
 	t.Run("Supersede", func(t *testing.T) { testSupersede(t, st) })
 	t.Run("ArchiveAndMissingFacts", func(t *testing.T) { testArchive(t, st) })
 	t.Run("EqualScoresRankNewestFirst", func(t *testing.T) { testTieBreak(t, st) })
+	t.Run("InvalidAndExtremeQueries", func(t *testing.T) { testQueryEdgeCases(t, st) })
 	t.Run("BroadScopesDoNotCrowdOutNarrowOnes", func(t *testing.T) { testNoCrowding(t, st) })
 	t.Run("MatchesModel", func(t *testing.T) { rapid.Check(t, func(rt *rapid.T) { runModel(rt, st) }) })
 }
@@ -341,6 +343,52 @@ func testTieBreak(t *testing.T, st store.Store) {
 	listed, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID})
 	if err != nil || len(listed) != 2 || listed[0].ID != second.ID {
 		t.Fatalf("list: got %v, %v; want newest first", ids(listed), err)
+	}
+
+	// Ties are broken before a scope's candidate limit cuts, so the newest of
+	// several identical facts survives the cut.
+	for i := range 4 {
+		time.Sleep(2 * time.Millisecond)
+		second = insert(t, st, newFact(o, domain.CompanyScope(), fmt.Sprintf("later %d", i), emb), nil)
+	}
+	cut, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
+		PerScopeLimit: 1, Limit: 10, Weights: domain.DefaultScopeWeights(),
+	})
+	if err != nil || len(cut) != 1 || cut[0].Fact.ID != second.ID {
+		t.Fatalf("per-scope limit 1: got %v, %v; want the newest fact", scoredIDs(cut), err)
+	}
+	similar, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{
+		CompanyID: o.company.ID, Scope: domain.CompanyScope(), Query: emb, Limit: 1,
+	})
+	if err != nil || len(similar) != 1 || similar[0].Fact.ID != second.ID {
+		t.Fatalf("similar, limit 1: got %v, %v; want the newest fact", scoredIDs(similar), err)
+	}
+}
+
+// Searches reject a missing query embedding rather than reporting no matches,
+// and survive limits near math.MaxInt.
+func testQueryEdgeCases(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+	emb := embedding(t, mainModel, 1, 0, 0, 0)
+	insert(t, st, newFact(o, domain.CompanyScope(), "only fact", emb), nil)
+	company := []domain.Scope{domain.CompanyScope()}
+
+	if _, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: o.company.ID, Scope: domain.CompanyScope()}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("FindSimilarInScope without a query: want ErrInvalidInput, got %v", err)
+	}
+	if _, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Scopes: company, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("SearchCascade without a query: want ErrInvalidInput, got %v", err)
+	}
+	if res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Query: emb}); err != nil || len(res) != 0 {
+		t.Fatalf("SearchCascade with no scopes: got %v, %v; want no results", scoredIDs(res), err)
+	}
+	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+		CompanyID: o.company.ID, Scopes: company, Query: emb, Limit: math.MaxInt/2 + 1, Weights: domain.DefaultScopeWeights(),
+	})
+	if err != nil || len(res) != 1 {
+		t.Fatalf("SearchCascade with a huge limit: got %v, %v; want the one fact", scoredIDs(res), err)
 	}
 }
 

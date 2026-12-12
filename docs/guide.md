@@ -20,14 +20,16 @@ acme (company)
  └── engineering, product (functions, across every unit)
 ```
 
-**Scope.** Every fact lives in exactly one scope: one team, one unit, one function, or the whole company. The scope decides who sees it:
+**Scope.** Every fact lives in exactly one scope: one team, one unit, one function, or the whole company. The scope decides whose searches return it by default:
 
-| Stored in | Seen by |
+| Stored in | Returned by default to |
 | --- | --- |
-| `team` checkout | checkout only. Sibling teams such as refunds never see it. |
+| `team` checkout | callers acting as checkout. Sibling teams such as refunds don't get it in their searches. |
 | `unit` payments | every team in payments |
 | `function` engineering | every caller whose context names engineering |
 | `company` | everyone in the company |
+
+Scopes organise retrieval; they are not access control. Any caller can name any team (for example by passing `team: "checkout"`) and read its facts. See [Who can do what](#run-punkd).
 
 **Search cascade.** A search looks at every scope on the caller's path (their team, its unit, their function, the company) and ranks results by `similarity × scope weight`. Default weights are team 1.00, unit 0.90, function 0.85, company 0.78. So when two facts are equally relevant, the closer one wins, but a company fact that matches much better still beats a weak team match:
 
@@ -56,9 +58,14 @@ EMBEDDING_PROVIDER=localhash go run ./cmd/punkd
 docker compose up -d postgres
 ```
 
+Generate the API key first and keep it: the seed commands below, `punk-mcp`, and remote agents all need the same value.
+
+```bash
+export PUNK_API_KEY="$(openssl rand -hex 32)"
+```
+
 ```bash
 DATABASE_URL="postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable" \
-PUNK_API_KEY="$(openssl rand -hex 32)" \
 EMBEDDING_PROVIDER=openai OPENAI_API_KEY=sk-... \
 go run ./cmd/punkd
 ```
@@ -78,6 +85,8 @@ go run ./cmd/punkd
 On start, `punkd` runs its migrations and creates the vector index for the configured dimension. It stops cleanly on `SIGINT` or `SIGTERM`.
 
 **Who can do what.** There is one shared API key. Anyone holding it can act as any caller, in any company, because the caller context is taken from the request. Treat the key as access to all of the deployment's knowledge.
+
+**Use TLS beyond localhost.** `punkd` serves plain HTTP. Anywhere other than your own machine, put it behind a TLS-terminating reverse proxy and give clients the `https://` address, so the API key isn't sent in the clear.
 
 ## Model your org
 
@@ -119,7 +128,7 @@ Pick one transport per agent.
 }
 ```
 
-**Remote agents over Streamable HTTP.** Point the client at `http://<punkd>/mcp` and send the caller context as headers: `Authorization: Bearer <key>`, `X-Punk-Company`, `X-Punk-Team`, `X-Punk-Unit`, `X-Punk-Function`, `X-Punk-User`, `X-Punk-Session-ID`, `X-Punk-Agent`.
+**Remote agents over Streamable HTTP.** Point the client at `https://<punkd>/mcp` (through your TLS proxy; see [Use TLS beyond localhost](#run-punkd)) and send the caller context as headers: `Authorization: Bearer <key>`, `X-Punk-Company`, `X-Punk-Team`, `X-Punk-Unit`, `X-Punk-Function`, `X-Punk-User`, `X-Punk-Session-ID`, `X-Punk-Agent`.
 
 Either way, the context you configure is the default for every tool call. A tool call can override any part of it with its `company`, `team`, `unit`, or `function` arguments. Name the team rather than the unit: the unit is filled in from the team.
 
@@ -156,11 +165,11 @@ Other fields:
   - `allow` (default) stores it anyway and returns the near-duplicates in `similar_existing`.
   - `skip` returns the existing fact and stores nothing. Use it in loops that may run more than once.
   - `supersede` replaces the closest existing fact.
-- `supersedes_fact_id` replaces a specific fact. Use it when you correct a fact you found by search.
+- `supersedes_fact_id` replaces a specific fact. Use it when you correct a fact you found by search, and store the correction in the same scope as the original (see below).
 
 ### Correct and retire
 
-- To correct a fact, store the corrected version with `supersedes_fact_id`. The old one is marked `superseded` and points at the new one.
+- To correct a fact, store the corrected version with `supersedes_fact_id`. The old one is marked `superseded` and points at the new one. Give the correction the original's `scope_type` (and its team, unit, or function, if your context differs). Otherwise it lands in your team by default, and everyone else who relied on the original loses it without seeing the correction.
 - To retire a fact that is simply wrong or obsolete, use `archive_fact` with its `id`.
 - `list_facts` shows the active facts in a scope (your team by default over MCP), newest first.
 
@@ -172,7 +181,7 @@ Add something like this to your agent's standing instructions (for example a pro
 Before starting a task, call search_facts with a short description of it and read any results.
 When you learn something a future session would need (a limit, a convention, a gotcha, a decision and its reason),
 call store_fact with a self-contained sentence. Use scope_type "unit" or "company" only when it applies beyond this team.
-If a fact you found is wrong, store the correction with supersedes_fact_id set to that fact's id.
+If a fact you found is wrong, store the correction with supersedes_fact_id set to that fact's id and scope_type set to that fact's scope_type.
 ```
 
 ## Troubleshooting
@@ -186,4 +195,4 @@ If a fact you found is wrong, store the correction with supersedes_fact_id set t
 | `400` with `team "x" belongs to unit "a", not "b"` | The context names both a team and a unit that disagree. Drop the unit; it is derived from the team. |
 | `400` on `confidence`, `ttl_hours`, `min_similarity`, or `weights` | The value is out of range; see [the API reference](api.md#error-mapping). |
 | Search finds nothing you know exists | Check the fact's scope is on your path, `min_similarity` isn't too high, and the fact was embedded by the model `punkd` uses now (`embedding_model` on the fact). Superseded, archived, and expired facts never appear. |
-| Facts vanish after a restart | `punkd` is using the in-memory store. Set `DATABASE_URL`. |
+| Facts vanish after a restart | `punkd` is using the in-memory store. Set `DATABASE_URL`, and unset `PUNK_STORAGE` (or set it to `postgres`): `PUNK_STORAGE=memory` wins over `DATABASE_URL`. |
