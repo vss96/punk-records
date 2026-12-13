@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/vss96/punk-records/internal/store/storetest"
 )
 
 func TestListMigrationFilesAndLockKey(t *testing.T) {
@@ -72,7 +71,9 @@ func TestRunMigrationsIdempotencyAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pgx.Connect: %v", err)
 	}
-	defer func() { _ = conn.Close(context.Background()) }()
+	// A cleanup, not a defer: cleanups run last-in, first-out after the test
+	// returns, so the connection must still be open for the cleanup below.
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
 
 	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")
 	table := "mig_test_" + suffix
@@ -81,8 +82,12 @@ func TestRunMigrationsIdempotencyAndRollback(t *testing.T) {
 	t.Cleanup(func() {
 		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cleanCancel()
-		_, _ = conn.Exec(cleanCtx, "DELETE FROM schema_migrations WHERE version = ANY($1)", []string{v1, v2})
-		_, _ = conn.Exec(cleanCtx, fmt.Sprintf("DROP TABLE IF EXISTS %s", table))
+		if _, err := conn.Exec(cleanCtx, "DELETE FROM schema_migrations WHERE version = ANY($1)", []string{v1, v2}); err != nil {
+			t.Errorf("cleanup schema_migrations: %v", err)
+		}
+		if _, err := conn.Exec(cleanCtx, fmt.Sprintf("DROP TABLE IF EXISTS %s", table)); err != nil {
+			t.Errorf("cleanup %s: %v", table, err)
+		}
 	})
 
 	fs1 := fstest.MapFS{
@@ -135,28 +140,48 @@ func TestConcurrentStoreInitSerializesMigrations(t *testing.T) {
 		t.Skip("TEST_DATABASE_URL not set; skipping concurrent migration test")
 	}
 
-	const workers = 8
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// A dimension no other test uses, so dropping its HNSW index before each
+	// round makes every round race on creating it, as on a fresh database.
+	const (
+		workers = 8
+		rounds  = 5
+		dim     = 9
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	var wg sync.WaitGroup
-	errs := make(chan error, workers)
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			st, err := New(ctx, dbURL, storetest.Dim)
-			if err != nil {
-				errs <- err
-				return
-			}
-			st.Close()
-		}()
+	conn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("pgx.Connect: %v", err)
 	}
-	wg.Wait()
-	close(errs)
+	defer func() { _ = conn.Close(context.Background()) }()
 
-	for err := range errs {
-		t.Errorf("concurrent New failed: %v", err)
+	for round := range rounds {
+		// Only the index for this test's dimension is dropped; on the first round
+		// the facts table may not exist yet, which IF EXISTS tolerates.
+		if _, err := conn.Exec(ctx, fmt.Sprintf("DROP INDEX IF EXISTS idx_facts_embedding_hnsw_%d", dim)); err != nil {
+			t.Fatalf("drop index: %v", err)
+		}
+
+		var wg sync.WaitGroup
+		errs := make(chan error, workers)
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				st, err := New(ctx, dbURL, dim)
+				if err != nil {
+					errs <- err
+					return
+				}
+				st.Close()
+			}()
+		}
+		wg.Wait()
+		close(errs)
+
+		for err := range errs {
+			t.Errorf("round %d: concurrent New failed: %v", round, err)
+		}
 	}
 }

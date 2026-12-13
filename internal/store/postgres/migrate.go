@@ -30,6 +30,16 @@ func runMigrationsFS(ctx context.Context, conn *pgx.Conn, fsys fs.FS) error {
 		return err
 	}
 
+	return withMigrationLock(ctx, conn, func() error {
+		return applyPendingMigrations(ctx, conn, fsys, files)
+	})
+}
+
+// withMigrationLock runs fn while conn holds the session advisory lock that
+// serializes schema changes across instances: migrations, and the HNSW index
+// EnsureVectorIndex creates, which PostgreSQL cannot create concurrently even
+// with IF NOT EXISTS.
+func withMigrationLock(ctx context.Context, conn *pgx.Conn, fn func() error) error {
 	lockKey := migrationLockKey(migrationLockNamespace)
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockKey); err != nil {
 		return fmt.Errorf("acquire migration advisory lock: %w", err)
@@ -39,7 +49,10 @@ func runMigrationsFS(ctx context.Context, conn *pgx.Conn, fsys fs.FS) error {
 		defer cancel()
 		_, _ = conn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", lockKey)
 	}()
+	return fn()
+}
 
+func applyPendingMigrations(ctx context.Context, conn *pgx.Conn, fsys fs.FS, files []string) error {
 	if _, err := conn.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version    TEXT PRIMARY KEY,

@@ -139,10 +139,19 @@ func (s *Store) EnsureVectorIndex(ctx context.Context, embeddingDim int) error {
 		 WHERE embedding_dim = %d AND status = 'active'`,
 		embeddingDim, embeddingDim, embeddingDim,
 	)
-	if _, err := s.pool.Exec(ctx, query); err != nil {
-		return fmt.Errorf("create HNSW index for dim %d: %w", embeddingDim, err)
+	// Under the migration lock: concurrent CREATE INDEX IF NOT EXISTS calls on
+	// the same name can still fail with a duplicate key in pg_class.
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire connection for HNSW index: %w", err)
 	}
-	return nil
+	defer conn.Release()
+	return withMigrationLock(ctx, conn.Conn(), func() error {
+		if _, err := conn.Exec(ctx, query); err != nil {
+			return fmt.Errorf("create HNSW index for dim %d: %w", embeddingDim, err)
+		}
+		return nil
+	})
 }
 
 func (s *Store) UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error) {
