@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/vss96/punk-records/internal/domain"
 	"github.com/vss96/punk-records/internal/embedder"
 	"github.com/vss96/punk-records/internal/service"
@@ -26,6 +27,7 @@ func newSeededService(t *rapid.T) *service.Service {
 		func() error { _, err := svc.UpsertTeam(ctx, "acme", "payments", "checkout", "Checkout"); return err },
 		func() error { _, err := svc.UpsertTeam(ctx, "acme", "payments", "ledger", "Ledger"); return err },
 		func() error { _, err := svc.UpsertFunction(ctx, "acme", "engineering", "Engineering"); return err },
+		func() error { _, err := svc.UpsertCompany(ctx, "globex", "Globex"); return err },
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -56,7 +58,7 @@ func TestDomainErrorsSurviveTheWire(t *testing.T) {
 		sent := fmt.Errorf("%s: %w", msg, kind)
 
 		h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeError(w, sent) })
-		got := NewClient("http://punkd.local", "", newHandlerHTTPClient(h)).ArchiveFact(context.Background(), [16]byte{})
+		got := NewClient("http://punkd.local", "", newHandlerHTTPClient(h)).ArchiveFact(context.Background(), domain.CallerContext{CompanySlug: "acme"}, [16]byte{})
 		if sentinel(got) != sentinel(sent) {
 			t.Fatalf("server sent %q (%s), client got %q (%s)", sent, sentinel(sent), got, sentinel(got))
 		}
@@ -75,7 +77,7 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 
 		caller := rapid.Custom(func(t *rapid.T) domain.CallerContext {
 			return domain.CallerContext{
-				CompanySlug:  rapid.SampledFrom([]string{"acme", "acme", "acme", "globex", ""}).Draw(t, "company"),
+				CompanySlug:  rapid.SampledFrom([]string{"acme", "acme", "acme", "globex", "unknown", ""}).Draw(t, "company"),
 				TeamSlug:     rapid.SampledFrom([]string{"checkout", "ledger", "", "nope"}).Draw(t, "team"),
 				FunctionSlug: rapid.SampledFrom([]string{"engineering", ""}).Draw(t, "function"),
 				User:         "alice",
@@ -87,10 +89,14 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 		// JSON cannot carry NaN or infinities, so only finite numbers are drawn here.
 		floor := rapid.Ptr(rapid.Float64Range(-0.5, 1.5), true)
 
-		for i := range rapid.IntRange(1, 12).Draw(t, "steps") {
+		type factPair struct{ direct, http uuid.UUID }
+		missing := uuid.New()
+		ids := []factPair{{missing, missing}}
+
+		for i := range rapid.IntRange(1, 15).Draw(t, "steps") {
 			label := fmt.Sprintf("step %d", i)
 			var a, b string
-			switch rapid.SampledFrom([]string{"store", "search", "list"}).Draw(t, label) {
+			switch rapid.SampledFrom([]string{"store", "store", "search", "list", "get", "archive"}).Draw(t, label) {
 			case "store":
 				in := domain.StoreFactInput{
 					Context:    caller.Draw(t, "caller"),
@@ -103,10 +109,13 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 				}
 				r1, err1 := direct.StoreFact(ctx, in)
 				r2, err2 := viaHTTP.StoreFact(ctx, in)
-				if err1 == nil && err2 == nil && (!r1.Deduplicated || !r2.Deduplicated) {
-					// Advance past CreatedAt so later inserts never tie on coarse clocks and fall back to UUID ordering.
-					for !time.Now().UTC().After(r1.Fact.CreatedAt) || !time.Now().UTC().After(r2.Fact.CreatedAt) {
-						time.Sleep(10 * time.Microsecond)
+				if err1 == nil && err2 == nil {
+					ids = append(ids, factPair{r1.Fact.ID, r2.Fact.ID})
+					if !r1.Deduplicated || !r2.Deduplicated {
+						// Advance past CreatedAt so later inserts never tie on coarse clocks and fall back to UUID ordering.
+						for !time.Now().UTC().After(r1.Fact.CreatedAt) || !time.Now().UTC().After(r2.Fact.CreatedAt) {
+							time.Sleep(10 * time.Microsecond)
+						}
 					}
 				}
 				a, b = describeStore(r1, err1), describeStore(r2, err2)
@@ -136,6 +145,18 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 				r1, err1 := direct.ListFacts(ctx, in)
 				r2, err2 := viaHTTP.ListFacts(ctx, in)
 				a, b = describeList(r1, err1), describeList(r2, err2)
+			case "get":
+				c := caller.Draw(t, "caller")
+				pair := rapid.SampledFrom(ids).Draw(t, "fact")
+				f1, err1 := direct.GetFact(ctx, c, pair.direct)
+				f2, err2 := viaHTTP.GetFact(ctx, c, pair.http)
+				a, b = describeGet(f1, err1), describeGet(f2, err2)
+			case "archive":
+				c := caller.Draw(t, "caller")
+				pair := rapid.SampledFrom(ids).Draw(t, "fact")
+				err1 := direct.ArchiveFact(ctx, c, pair.direct)
+				err2 := viaHTTP.ArchiveFact(ctx, c, pair.http)
+				a, b = sentinel(err1), sentinel(err2)
 			}
 			if a != b {
 				t.Fatalf("%s differs:\n direct: %s\n   HTTP: %s", label, a, b)
@@ -145,8 +166,15 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 }
 
 func describeFact(f domain.Fact) string {
-	return fmt.Sprintf("%s:%s %q tags=%v conf=%v status=%s expires=%v by=%s",
-		f.Scope.Type(), f.ScopeSlug, f.Content, f.Tags, f.Confidence, f.Status, f.ExpiresAt != nil, f.CreatedBy)
+	return fmt.Sprintf("%s:%s %q tags=%v conf=%v status=%s superseded=%v expires=%v by=%s",
+		f.Scope.Type(), f.ScopeSlug, f.Content, f.Tags, f.Confidence, f.Status, f.SupersededBy != nil, f.ExpiresAt != nil, f.CreatedBy)
+}
+
+func describeGet(f *domain.Fact, err error) string {
+	if err != nil {
+		return "error " + sentinel(err)
+	}
+	return describeFact(*f)
 }
 
 func describeStore(r *domain.StoreFactResult, err error) string {

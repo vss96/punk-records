@@ -136,18 +136,29 @@ func (c *Client) ListFacts(ctx context.Context, input domain.ListFactsInput) ([]
 	return resp.Facts, nil
 }
 
-func (c *Client) GetFact(ctx context.Context, id uuid.UUID) (*domain.Fact, error) {
+// GetFact fetches a fact of the caller's company by UUID.
+func (c *Client) GetFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error) {
 	var out domain.Fact
-	path := fmt.Sprintf("/api/v1/facts/%s", id.String())
+	path := factPath(caller, id, "")
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func (c *Client) ArchiveFact(ctx context.Context, id uuid.UUID) error {
-	path := fmt.Sprintf("/api/v1/facts/%s/archive", id.String())
-	return c.doJSON(ctx, http.MethodPost, path, nil, nil)
+// ArchiveFact archives a fact of the caller's company by UUID.
+func (c *Client) ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error {
+	return c.doJSON(ctx, http.MethodPost, factPath(caller, id, "/archive"), nil, nil)
+}
+
+// factPath is the URL of one fact (plus suffix), naming the caller's company
+// in the query so the server can confine the lookup to it.
+func factPath(caller domain.CallerContext, id uuid.UUID, suffix string) string {
+	path := "/api/v1/facts/" + id.String() + suffix
+	if company := strings.TrimSpace(caller.CompanySlug); company != "" {
+		path += "?" + url.Values{"company": {company}}.Encode()
+	}
+	return path
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, body any, out any) error {

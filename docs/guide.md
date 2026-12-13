@@ -171,7 +171,7 @@ Other fields:
 
 - To correct a fact, store the corrected version with `supersedes_fact_id`. The old one is marked `superseded` and points at the new one. Give the correction the original's `scope_type` (and its team, unit, or function, if your context differs). Otherwise it lands in your team by default, and everyone else who relied on the original loses it without seeing the correction.
 - To retire a fact that is simply wrong or obsolete, use `archive_fact` with its `id`.
-- `list_facts` shows the active facts in a scope (your team by default over MCP), newest first.
+- `list_facts` shows the active facts in a scope (your team by default), newest first.
 
 ### Suggested agent instructions
 
@@ -190,8 +190,9 @@ If a fact you found is wrong, store the correction with supersedes_fact_id set t
 | --- | --- |
 | `401 Unauthorized` | `PUNK_API_KEY` is set on `punkd`; send `Authorization: Bearer <key>` (or set `PUNK_API_KEY` for `punk-mcp`). |
 | `404 not found` when storing or searching | A company, team, unit, or function in the caller context doesn't exist: the org isn't seeded, or a slug is misspelled. See [Model your org](#model-your-org). |
+| `404 not found` when getting or archiving a fact by `id` | The fact doesn't exist, or it belongs to a different company than the one in your context. Check `company` / `X-Punk-Company`. |
 | `400` with `company slug is required` | The call has no company. Set `PUNK_COMPANY` / `X-Punk-Company`, or pass `company`. |
-| `400` with `scope_type is required when no team is in context` or `scope needs a team` | The call has no team. Set `PUNK_TEAM` / `X-Punk-Team`, pass `team`, or pick another `scope_type`. |
+| `400` with `scope_type is required when no team is in context` or `scope needs a team` | The call (a store or a listing) has no team. Set `PUNK_TEAM` / `X-Punk-Team`, pass `team`, or pick another `scope_type`. |
 | `400` with `team "x" belongs to unit "a", not "b"` | The context names both a team and a unit that disagree. Drop the unit; it is derived from the team. |
 | `400` on `confidence`, `ttl_hours`, `min_similarity`, or `weights` | The value is out of range; see [the API reference](api.md#error-mapping). |
 | Search finds nothing you know exists | Check the fact's scope is on your path, `min_similarity` isn't too high, and the fact was embedded by the model `punkd` uses now (`embedding_model` on the fact). Superseded, archived, and expired facts never appear. |

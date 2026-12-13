@@ -25,12 +25,12 @@ This document defines the ubiquitous domain language, structural invariants, and
 
 ## Core Invariants
 
-1. **Strict Single-Scope Facts**: Every fact belongs to exactly one `Scope`. The `Scope` type makes any other shape impossible to build, `Scope.Columns()` is the one mapping to database columns, and database constraint `chk_fact_scope_columns` enforces the same rule underneath:
+1. **Strict Single-Scope Facts**: Every fact belongs to exactly one `Scope`, and listings (`ListFacts`) always inspect one `Scope` at a time (defaulting to the caller's team). The `Scope` type makes any other shape impossible to build, `Scope.Columns()` is the one mapping to database columns, and database constraint `chk_fact_scope_columns` enforces the same rule underneath:
    - `team` → only `team_id` is non-null
    - `unit` → only `unit_id` is non-null
    - `function` → only `function_id` is non-null
    - `company` → `team_id`, `unit_id`, and `function_id` are all null
-2. **Composite Company Isolation**: `teams` reference `units(company_id, id)` and `facts` reference `teams(company_id, id)`, `units(company_id, id)`, and `functions(company_id, id)` via composite foreign keys so cross-company references are impossible.
+2. **Composite Company Isolation**: `teams` reference `units(company_id, id)` and `facts` reference `teams(company_id, id)`, `units(company_id, id)`, and `functions(company_id, id)` via composite foreign keys so cross-company references are impossible. Fact lookups, archives, and supersedes by ID (`Store.GetFact`, `Store.ArchiveFact`, `Store.InsertFact`) also match on `company_id` in the store, reporting another company's fact as `ErrNotFound`.
 3. **Automatic `Team → Unit` Derivation**: When a `CallerContext` specifies `TeamSlug`, `Service.ResolveContext` resolves the team's parent `UnitID` and `UnitSlug` automatically. If `UnitSlug` is also supplied and disagrees with the team's unit, `ErrInvalidInput` is returned.
 4. **Embedding Model & Dimension Isolation**: Every stored fact records `embedding_model` and `embedding_dim`. Searches filter to rows matching the active embedder's `Model()` and `Dimensions()` so incompatible vector spaces are never compared.
 5. **Non-Zero Finite Vectors**: `domain.NewEmbedding` rejects empty vectors, dimension mismatches, `NaN`/`Inf` values, and zero-L2-norm vectors, and `embedder.Embed` runs every provider's output through it, so no invalid vector reaches a store (preventing `NaN` cosine distances in `pgvector`).

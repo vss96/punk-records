@@ -276,7 +276,7 @@ func TestDedupSupersedeArchiveAndTTL(t *testing.T) {
 	if rSup.SupersededID == nil || *rSup.SupersededID != r1.Fact.ID {
 		t.Fatalf("expected SupersededID=%s, got %v", r1.Fact.ID, rSup.SupersededID)
 	}
-	oldFact, err := svc.GetFact(ctx, r1.Fact.ID)
+	oldFact, err := svc.GetFact(ctx, caller, r1.Fact.ID)
 	if err != nil {
 		t.Fatalf("GetFact old: %v", err)
 	}
@@ -285,7 +285,7 @@ func TestDedupSupersedeArchiveAndTTL(t *testing.T) {
 	}
 
 	// Archive removes from active search.
-	if err := svc.ArchiveFact(ctx, rSup.Fact.ID); err != nil {
+	if err := svc.ArchiveFact(ctx, caller, rSup.Fact.ID); err != nil {
 		t.Fatalf("ArchiveFact: %v", err)
 	}
 	minSim := 0.05
@@ -334,5 +334,78 @@ func TestDedupSupersedeArchiveAndTTL(t *testing.T) {
 	}
 	if rTTL.Fact.ExpiresAt == nil || !rTTL.Fact.ExpiresAt.After(time.Now().UTC()) {
 		t.Fatalf("expected future ExpiresAt, got %v", rTTL.Fact.ExpiresAt)
+	}
+}
+
+// A fact's UUID gives no access outside its company: another company gets
+// ErrNotFound, exactly as for a missing fact, and the fact stays active.
+func TestFactAccessIsCompanyScoped(t *testing.T) {
+	ctx := context.Background()
+	svc := setupTestService(t)
+	if _, err := svc.UpsertCompany(ctx, "globex", "Globex"); err != nil {
+		t.Fatalf("UpsertCompany globex: %v", err)
+	}
+	acme := domain.CallerContext{CompanySlug: "acme", TeamSlug: "checkout"}
+	globex := domain.CallerContext{CompanySlug: "globex"}
+	stored, err := svc.StoreFact(ctx, domain.StoreFactInput{Context: acme, Content: "acme internal secret"})
+	if err != nil {
+		t.Fatalf("StoreFact: %v", err)
+	}
+	id := stored.Fact.ID
+
+	if _, err := svc.GetFact(ctx, globex, id); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("GetFact from another company: want ErrNotFound, got %v", err)
+	}
+	if err := svc.ArchiveFact(ctx, globex, id); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("ArchiveFact from another company: want ErrNotFound, got %v", err)
+	}
+	for _, noCompany := range []domain.CallerContext{{}, {CompanySlug: "  ", TeamSlug: "checkout"}} {
+		if _, err := svc.GetFact(ctx, noCompany, id); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Fatalf("GetFact with no company: want ErrInvalidInput, got %v", err)
+		}
+		if err := svc.ArchiveFact(ctx, noCompany, id); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Fatalf("ArchiveFact with no company: want ErrInvalidInput, got %v", err)
+		}
+	}
+
+	// The owning company still sees it active; a stale team in its context
+	// does not matter, because only the company is checked.
+	got, err := svc.GetFact(ctx, domain.CallerContext{CompanySlug: "acme", TeamSlug: "no-such-team"}, id)
+	if err != nil || got.Status != domain.StatusActive {
+		t.Fatalf("GetFact from owner: got %+v, %v; want active", got, err)
+	}
+	if err := svc.ArchiveFact(ctx, acme, id); err != nil {
+		t.Fatalf("ArchiveFact from owner: %v", err)
+	}
+}
+
+// With no scope_type, ListFacts lists only the caller's team (ADR-0001): never
+// a sibling team's facts, and it needs a team rather than listing everything.
+func TestListFactsDefaultsToCallerTeam(t *testing.T) {
+	ctx := context.Background()
+	svc := setupTestService(t)
+	checkout := domain.CallerContext{CompanySlug: "acme", TeamSlug: "checkout"}
+	ledger := domain.CallerContext{CompanySlug: "acme", TeamSlug: "ledger"}
+	mine, err := svc.StoreFact(ctx, domain.StoreFactInput{Context: checkout, Content: "checkout deploys on tuesdays"})
+	if err != nil {
+		t.Fatalf("StoreFact checkout: %v", err)
+	}
+	if _, err := svc.StoreFact(ctx, domain.StoreFactInput{Context: ledger, Content: "ledger closes books at midnight"}); err != nil {
+		t.Fatalf("StoreFact ledger: %v", err)
+	}
+	if _, err := svc.StoreFact(ctx, domain.StoreFactInput{Context: checkout, ScopeType: domain.ScopeCompany, Content: "acme uses go"}); err != nil {
+		t.Fatalf("StoreFact company: %v", err)
+	}
+
+	listed, err := svc.ListFacts(ctx, domain.ListFactsInput{Context: checkout})
+	if err != nil || len(listed) != 1 || listed[0].ID != mine.Fact.ID {
+		t.Fatalf("ListFacts with no scope: got %v, %v; want only checkout's own fact", listed, err)
+	}
+	if _, err := svc.ListFacts(ctx, domain.ListFactsInput{Context: domain.CallerContext{CompanySlug: "acme"}}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("ListFacts with no scope and no team: want ErrInvalidInput, got %v", err)
+	}
+	company, err := svc.ListFacts(ctx, domain.ListFactsInput{Context: domain.CallerContext{CompanySlug: "acme"}, ScopeType: domain.ScopeCompany})
+	if err != nil || len(company) != 1 {
+		t.Fatalf("ListFacts company scope: got %v, %v; want the one company fact", company, err)
 	}
 }
