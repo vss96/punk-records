@@ -42,8 +42,12 @@ Identical embeddings are not only a test artifact. Tenants storing the same text
 ## Testing
 
 - The shared store contract, including the model-based test, runs with the default threshold, so its small scopes take the exact path.
-- `TestHNSWPathDoesNotCrowd` runs the crowding check from ADR-0007 on a store with threshold 0 and sorts disabled, so every scope goes through HNSW.
-- `TestHNSWPathFallsBackWhenTheIndexMissesFacts` builds a duplicate-heavy index (in its own dimension, so the index other tests share stays clean) and checks both searches still find the one fact. It logs whether HNSW alone missed it.
+- The HNSW-path tests open a store with threshold 0 and sorts disabled, so every non-empty scope goes through HNSW. Where they fill an HNSW index with unusual data they use a dimension of their own, so the index other tests share stays clean, and they check which path ran with `EXPLAIN ANALYZE` on the store's own cascade query.
+- `TestHNSWPathDoesNotCrowd` runs the shared crowding check from ADR-0007. Its team holds fewer facts than the per-scope limit, so the team branch ends in the exact fallback.
+- `TestHNSWPathAnswersACrowdedTeam` gives the team enough facts to fill the per-scope limit next to 120 closer company facts, and checks that the HNSW index answers the team branch and the exact path never runs.
+- `TestHNSWPathFallsBackWhenTheIndexComesUpShort` makes the HNSW branch come up short on purpose (200 noise facts beside the query, `hnsw.max_scan_tuples=1`, `hnsw.ef_search=1`), and checks that the exact path runs and the results match exact search, whatever graph pgvector builds.
+- `TestHNSWPathFallsBackWhenTheIndexMissesFacts` builds a duplicate-heavy index and checks both searches still find the one fact. It is the end-to-end regression for the original failure, and logs whether HNSW alone missed the fact.
+- `TestExactSearchMaxFactsAtTheInt64Limit` checks the largest threshold still works: the query adds 1 to it in its capped count, so the store caps it at `math.MaxInt64 - 1`.
 - `TestHNSWPathRecall` measures the HNSW path's recall@5 on distinct random vectors (in its own dimension) against the exact `FindSimilarInScope`, and requires at least 0.9.
 
 ## References

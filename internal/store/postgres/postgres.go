@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 
 	"github.com/google/uuid"
@@ -647,7 +648,9 @@ func cascadeSQL(params store.CascadeSearchQuery, exactMax int) (string, []any, e
 	}
 	limit, perScopeLimit := params.Limits()
 
-	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model(), perScopeLimit, exactMax}
+	// The count cap below adds 1 to $5 in SQL; keep that within bigint.
+	exactCap := min(int64(exactMax), math.MaxInt64-1)
+	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model(), perScopeLimit, exactCap}
 	tagsCond := ""
 	if len(params.Tags) > 0 {
 		args = append(args, params.Tags)

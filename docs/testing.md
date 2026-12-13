@@ -56,7 +56,7 @@ When a property fails, rapid prints the shrunk input (each `Draw` with its label
 
 The PostgreSQL model-based test creates a new company per run and never deletes it. Throwaway test databases are fine; don't point `TEST_DATABASE_URL` at a database you care about.
 
-The store contract runs with the default exact-search threshold, so its small scopes are searched exactly and the model-based test is deterministic. The HNSW path is tested separately in `internal/store/postgres` ([ADR-0011](adr/0011-exact-dedup-and-guarded-hnsw-cascade-search.md)): the crowding check, a duplicate-island regression test for the exact fallback, and a recall test on random vectors that must reach recall@5 of 0.9. Those tests use their own vector dimensions where they fill an HNSW index with unusual data, and the island test keeps its 12,000 noise facts in one company (`storetest-islands`) that later runs reuse.
+The store contract runs with the default exact-search threshold, so its small scopes are searched exactly and the model-based test is deterministic. The HNSW path is tested separately in `internal/store/postgres` ([ADR-0011](adr/0011-exact-dedup-and-guarded-hnsw-cascade-search.md)): crowding with the team answered by the exact fallback and by HNSW itself, a forced short HNSW result that must fall back to exact, a duplicate-island regression test, and a recall test on random vectors that must reach recall@5 of 0.9. They check which path ran with `EXPLAIN ANALYZE` on the store's own query. Those tests use their own vector dimensions where they fill an HNSW index with unusual data, and keep their noise facts in fixed companies (`storetest-islands`, `storetest-short-noise`) that later runs reuse.
 
 ## Adding a store adapter
 

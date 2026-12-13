@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/url"
 	"os"
@@ -18,7 +19,7 @@ import (
 
 // openTestStore opens a store on TEST_DATABASE_URL (see `make
 // test-integration`), skipping the test when it is not set.
-func openTestStore(t *testing.T) *Store {
+func openTestStore(t *testing.T, opts ...Option) *Store {
 	t.Helper()
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -26,7 +27,7 @@ func openTestStore(t *testing.T) *Store {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	st, err := New(ctx, dbURL, storetest.Dim)
+	st, err := New(ctx, dbURL, storetest.Dim, opts...)
 	if err != nil {
 		t.Fatalf("New postgres store: %v", err)
 	}
@@ -95,7 +96,8 @@ func TestSearchesCanUseHNSWIndexUnderGenericPlans(t *testing.T) {
 // path and its exact fallback. Each partial HNSW index covers one dimension,
 // so a test that fills an index with unusual data gives it a dimension of its
 // own and leaves the storetest.Dim index other tests share untouched.
-func openHNSWPathStore(t *testing.T, dim int) *Store {
+// settings are extra "-c name=value" startup options for every connection.
+func openHNSWPathStore(t *testing.T, dim int, settings ...string) *Store {
 	t.Helper()
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -108,7 +110,11 @@ func openHNSWPathStore(t *testing.T, dim int) *Store {
 	q := u.Query()
 	// enable_sort=off works by adding a huge cost to sorts, which would also
 	// push every query over PostgreSQL's JIT threshold: keep JIT off.
-	q.Set("options", strings.TrimSpace(q.Get("options")+" -c enable_sort=off -c jit=off"))
+	opts := q.Get("options") + " -c enable_sort=off -c jit=off"
+	for _, s := range settings {
+		opts += " -c " + s
+	}
+	q.Set("options", strings.TrimSpace(opts))
 	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20") // PostgreSQL's options value needs %20, not +
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -120,10 +126,270 @@ func openHNSWPathStore(t *testing.T, dim int) *Store {
 	return st
 }
 
-// TestHNSWPathDoesNotCrowd runs ADR-0007's crowding check on the HNSW path;
-// the shared contract only reaches it for scopes above the exact-search threshold.
+// TestHNSWPathDoesNotCrowd runs the shared crowding check with every scope on
+// the HNSW path. Its team holds fewer facts than the per-scope limit, so the
+// team branch ends in the exact fallback; TestHNSWPathAnswersACrowdedTeam covers
+// a team branch that HNSW answers itself.
 func TestHNSWPathDoesNotCrowd(t *testing.T) {
 	storetest.NoCrowding(t, openHNSWPathStore(t, storetest.Dim))
+}
+
+// TestHNSWPathAnswersACrowdedTeam is ADR-0007's crowding check with a team
+// big enough to fill its per-scope limit, so the HNSW index, not the exact
+// fallback, answers the team branch while 120 closer company facts crowd the
+// graph. Vectors are slightly jittered so repeated runs don't fill the index
+// with identical vectors.
+func TestHNSWPathAnswersACrowdedTeam(t *testing.T) {
+	const dim = 6
+	st := openHNSWPathStore(t, dim)
+	ctx := context.Background()
+	const model = "crowd-check"
+	vec := func(head []float32, jitterAt int, jitter float32) domain.Embedding {
+		v := make([]float32, dim)
+		copy(v, head)
+		v[jitterAt] = jitter
+		e, err := domain.NewEmbedding(model, v, dim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	co, team := newTeam(t, st)
+	for i := range 120 {
+		if _, err := st.InsertFact(ctx, domain.NewFact{CompanyID: co.ID, Scope: domain.CompanyScope(), Content: fmt.Sprintf("company fact %d", i),
+			Confidence: domain.DefaultConfidence, Embedding: vec([]float32{1}, 4, float32(i+1)/1000)}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 12 {
+		if _, err := st.InsertFact(ctx, domain.NewFact{CompanyID: co.ID, Scope: team, Content: fmt.Sprintf("team fact %d", i),
+			Confidence: domain.DefaultConfidence, Embedding: vec([]float32{0.8, 0.6}, 5, float32(i+1)/1000)}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query := vec([]float32{1}, 4, 0)
+	q := store.CascadeSearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: query,
+		MinSimilarity: 0.5, Limit: 5, PerScopeLimit: 5, Weights: domain.DefaultScopeWeights()}
+
+	for iter := range 10 { // past the ~5 executions after which a generic plan can take over
+		res, err := st.SearchCascade(ctx, q)
+		if err != nil || len(res) != 5 {
+			t.Fatalf("iteration %d: team search got %d results (%v), want 5 team facts", iter, len(res), err)
+		}
+		for _, r := range res {
+			if r.Fact.Scope != team {
+				t.Fatalf("iteration %d: got %s from %s, want only team facts", iter, r.Fact.Content, r.Fact.Scope)
+			}
+		}
+	}
+
+	plan := explainAnalyzeCascade(t, st, q)
+	if line := planLine(plan, "CTE Scan on exact_0"); !strings.Contains(line, "never executed") {
+		t.Errorf("the exact fallback ran for a team HNSW could fill (%q):\n%s", line, plan)
+	}
+	// The index scan may read one row past the limit to finish the tie-break sort.
+	if line := planLine(plan, fmt.Sprintf("idx_facts_embedding_hnsw_%d", dim)); planRows(line) < 5 {
+		t.Errorf("the HNSW index did not supply the team's 5 rows (%q):\n%s", line, plan)
+	}
+
+	// With company weighted down to 0.75, the team facts (about 0.8 * 1.0)
+	// outrank company facts (about 1.0 * 0.75) even with both branches on HNSW.
+	both := q
+	both.Scopes = []domain.Scope{team, domain.CompanyScope()}
+	both.Weights = domain.ScopeWeights{Team: 1, Unit: 0.9, Function: 0.85, Company: 0.75}
+	res, err := st.SearchCascade(ctx, both)
+	if err != nil || len(res) != 5 {
+		t.Fatalf("cascade: got %d results (%v), want 5", len(res), err)
+	}
+	for _, r := range res {
+		if r.Fact.Scope != team {
+			t.Fatalf("cascade: got %s from %s first, want the team facts", r.Fact.Content, r.Fact.Scope)
+		}
+	}
+}
+
+// TestHNSWPathFallsBackWhenTheIndexComesUpShort checks the exact fallback
+// without depending on how pgvector builds its graph. 200 noise facts in
+// another company sit right next to the query, and hnsw.max_scan_tuples=1 and
+// hnsw.ef_search=1 stop every HNSW scan almost at once, so the scan only
+// reaches noise and the team's HNSW branch returns fewer rows than the
+// per-scope limit. The cascade query must then run its exact path and return
+// what exact search returns. The noise lives in one fixed company that later
+// runs reuse, like the island test's.
+func TestHNSWPathFallsBackWhenTheIndexComesUpShort(t *testing.T) {
+	const dim = 7
+	st := openHNSWPathStore(t, dim, "hnsw.max_scan_tuples=1", "hnsw.ef_search=1")
+	ctx := context.Background()
+	const model = "short-check"
+	head := make([]float32, dim)
+	head[0] = 1
+	query, err := domain.NewEmbedding(model, head, dim)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const noiseFacts = 200
+	noise, err := st.UpsertCompany(ctx, "storetest-short-noise", "Short noise")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var have int
+	if err := st.pool.QueryRow(ctx, "SELECT count(*) FROM facts WHERE company_id = $1", noise.ID).Scan(&have); err != nil {
+		t.Fatal(err)
+	}
+	for i := have; i < noiseFacts; i++ {
+		v := make([]float32, dim)
+		v[0] = 1
+		v[1+i%(dim-1)] = float32(i+1) / 10000 // distinct, all within a hair of the query
+		e, err := domain.NewEmbedding(model, v, dim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.InsertFact(ctx, domain.NewFact{CompanyID: noise.ID, Scope: domain.CompanyScope(), Content: fmt.Sprintf("noise %d", i),
+			Confidence: domain.DefaultConfidence, Embedding: e}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	co, team := newTeam(t, st)
+	rng := rand.New(rand.NewPCG(3, 4))
+	randomEmb := func() domain.Embedding {
+		for {
+			v := make([]float32, dim)
+			for i := range v {
+				v[i] = float32(rng.NormFloat64())
+			}
+			if e, err := domain.NewEmbedding(model, v, dim); err == nil {
+				return e
+			}
+		}
+	}
+	for i := range 6 {
+		if _, err := st.InsertFact(ctx, domain.NewFact{CompanyID: co.ID, Scope: team, Content: fmt.Sprintf("fact %d", i),
+			Confidence: domain.DefaultConfidence, Embedding: randomEmb()}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := store.CascadeSearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: query,
+		MinSimilarity: -1, Limit: 4, PerScopeLimit: 4, Weights: domain.DefaultScopeWeights()}
+
+	exact, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: co.ID, Scope: team, Query: query, MinSimilarity: -1, Limit: 4})
+	if err != nil || len(exact) != 4 {
+		t.Fatalf("FindSimilarInScope: got %d results (%v), want 4", len(exact), err)
+	}
+	got, err := st.SearchCascade(ctx, q)
+	if err != nil || len(got) != len(exact) {
+		t.Fatalf("SearchCascade: got %d results (%v), want %d", len(got), err, len(exact))
+	}
+	for i := range exact {
+		if got[i].Fact.ID != exact[i].Fact.ID {
+			t.Fatalf("SearchCascade result %d: got %s, want %s (exact order)", i, got[i].Fact.Content, exact[i].Fact.Content)
+		}
+	}
+
+	plan := explainAnalyzeCascade(t, st, q)
+	if line := planLine(plan, fmt.Sprintf("idx_facts_embedding_hnsw_%d", dim)); line == "" || strings.Contains(line, "never executed") {
+		t.Errorf("the HNSW branch did not run (%q):\n%s", line, plan)
+	}
+	if line := planLine(plan, "CTE Scan on exact_0"); line == "" || strings.Contains(line, "never executed") {
+		t.Errorf("the exact fallback did not run after HNSW came up short (%q):\n%s", line, plan)
+	}
+}
+
+// TestExactSearchMaxFactsAtTheInt64Limit checks the largest threshold still
+// works: the query's capped count adds 1 to it, which must not overflow bigint.
+func TestExactSearchMaxFactsAtTheInt64Limit(t *testing.T) {
+	st := openTestStore(t, WithExactSearchMaxFacts(math.MaxInt))
+	ctx := context.Background()
+	co, team := newTeam(t, st)
+	emb, err := domain.NewEmbedding("limit-check", []float32{1, 0, 0, 0}, storetest.Dim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertFact(ctx, domain.NewFact{CompanyID: co.ID, Scope: team, Content: "the one fact",
+		Confidence: domain.DefaultConfidence, Embedding: emb}, nil); err != nil {
+		t.Fatal(err)
+	}
+	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: emb,
+		MinSimilarity: 0.5, Limit: 1, Weights: domain.DefaultScopeWeights()})
+	if err != nil || len(res) != 1 {
+		t.Fatalf("SearchCascade with the largest threshold: got %d results (%v), want 1", len(res), err)
+	}
+}
+
+// newTeam creates a company with one unit and one team, and returns the
+// company and the team's scope.
+func newTeam(t *testing.T, st *Store) (*domain.Company, domain.Scope) {
+	t.Helper()
+	ctx := context.Background()
+	co, err := st.UpsertCompany(ctx, "storetest-"+uuid.NewString(), "Test Co")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit, err := st.UpsertUnit(ctx, co.ID, "payments", "payments")
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := st.UpsertTeam(ctx, co.ID, unit.ID, "checkout", "checkout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return co, domain.TeamScope(team.ID)
+}
+
+// explainAnalyzeCascade runs the store's SearchCascade query for q under
+// EXPLAIN ANALYZE, on the store's own connections and settings, and returns
+// the plan. Nodes PostgreSQL skipped show "(never executed)".
+func explainAnalyzeCascade(t *testing.T, st *Store, q store.CascadeSearchQuery) string {
+	t.Helper()
+	sql, args, err := cascadeSQL(q, st.exactSearchMaxFacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.pool.Query(context.Background(), "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) "+sql, args...)
+	if err != nil {
+		t.Fatalf("EXPLAIN ANALYZE: %v", err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, line)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// planRows returns the "actual rows=N" count on a plan line, or -1 when the
+// node never ran or the line has none.
+func planRows(line string) int {
+	_, after, ok := strings.Cut(line, "actual rows=")
+	if !ok {
+		return -1
+	}
+	n := 0
+	for _, c := range after {
+		if c < '0' || c > '9' {
+			break
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
+// planLine returns the first line of plan containing substr, or "".
+func planLine(plan, substr string) string {
+	for _, line := range strings.Split(plan, "\n") {
+		if strings.Contains(line, substr) {
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
 }
 
 // TestHNSWPathFallsBackWhenTheIndexMissesFacts reproduces the failure behind
