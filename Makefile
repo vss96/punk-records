@@ -1,4 +1,4 @@
-.PHONY: build test test-integration test-e2e test-all vet up down run-punkd run-mcp
+.PHONY: build test test-integration test-e2e test-all vet lint vulncheck up down run-punkd run-mcp
 
 # PostgreSQL used by the integration and end-to-end targets: the docker compose service (`make up`).
 DB_URL ?= postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable
@@ -9,6 +9,12 @@ build:
 
 vet:
 	go vet -tags e2e ./...
+
+lint:
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest run ./...
+
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@latest -tags e2e ./...
 
 # Domain, service, transport, and memory-store contract tests, including rapid property tests. No database needed.
 test:
