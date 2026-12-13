@@ -412,9 +412,13 @@ func (s *Server) recoverPanic(next http.Handler) http.Handler {
 					"panic", v,
 					"stack", string(debug.Stack()),
 				)
-				if !rec.wroteHeader {
-					writeJSON(rec, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				if rec.wroteHeader {
+					// The response has started, so a 500 can no longer be sent.
+					// Abort the connection rather than let net/http finish a
+					// truncated response as if it were complete.
+					panic(http.ErrAbortHandler)
 				}
+				writeJSON(rec, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			}
 		}()
 		next.ServeHTTP(rec, r)

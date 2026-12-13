@@ -35,6 +35,8 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	var st store.Store
 	var closeStore func()
+	// readyCheck backs GET /readyz; nil (the memory store) means always ready.
+	var readyCheck func(context.Context) error
 
 	switch cfg.StorageBackend {
 	case "postgres":
@@ -53,6 +55,7 @@ func main() {
 		}
 		st = pgStore
 		closeStore = pgStore.Close
+		readyCheck = pgStore.Ping
 	case "memory":
 		logger.Warn("running with in-memory store; facts will not persist across restarts (set DATABASE_URL for PostgreSQL)")
 		st = memory.New()
@@ -70,11 +73,6 @@ func main() {
 		ctxDefaults := cfg.DefaultContext.Merge(api.ContextFromHeaders(r))
 		return mcpserver.NewServer(svc, ctxDefaults)
 	}, nil)
-
-	var readyCheck func(context.Context) error
-	if pinger, ok := any(st).(interface{ Ping(context.Context) error }); ok {
-		readyCheck = pinger.Ping
-	}
 
 	// WriteTimeout is intentionally omitted because /mcp serves long-lived Streamable HTTP SSE streams.
 	httpSrv := &http.Server{

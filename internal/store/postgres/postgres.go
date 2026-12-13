@@ -112,6 +112,12 @@ func New(ctx context.Context, databaseURL string, embeddingDim int, opts ...Opti
 	return st, nil
 }
 
+// Ping checks that PostgreSQL is reachable through the pool; punkd uses it
+// for GET /readyz.
+func (s *Store) Ping(ctx context.Context) error {
+	return s.pool.Ping(ctx)
+}
+
 // Close closes the underlying database pool.
 func (s *Store) Close() {
 	if s.pool != nil {

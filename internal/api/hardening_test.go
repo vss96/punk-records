@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -171,6 +172,46 @@ func TestPanicRecoveryAndErrAbortHandler(t *testing.T) {
 	}()
 	abortReq := httptest.NewRequest(http.MethodGet, "/mcp?abort=1", nil)
 	srv.Handler().ServeHTTP(httptest.NewRecorder(), abortReq)
+}
+
+// TestPanicAfterResponseStartedAborts checks that a panic after the handler
+// has written part of a response aborts it (http.ErrAbortHandler) instead of
+// letting net/http finish it as if it were complete, and is still logged.
+func TestPanicAfterResponseStartedAborts(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	svc := service.New(memory.New(), embedder.NewLocalHash(64))
+	partial := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"partial":`))
+		panic("boom mid-response")
+	})
+	srv := NewServer(svc, "", partial, WithLogger(logger))
+
+	func() {
+		defer func() {
+			if v := recover(); v != http.ErrAbortHandler {
+				t.Fatalf("panic after the response started: got %v, want http.ErrAbortHandler", v)
+			}
+		}()
+		srv.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/mcp", nil))
+	}()
+	if !strings.Contains(logBuf.String(), "boom mid-response") {
+		t.Fatalf("expected the original panic to be logged, got %s", logBuf.String())
+	}
+
+	// Over a real connection the client sees the response cut off, not a clean end.
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	resp, err := http.Get(ts.URL + "/mcp")
+	if err == nil {
+		_, err = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("client read a complete response; want the connection aborted")
+	}
 }
 
 func TestReadinessEndpoint(t *testing.T) {
