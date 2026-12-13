@@ -14,5 +14,9 @@ COPY --from=builder /out/punkd /usr/local/bin/punkd
 COPY --from=builder /out/punk-mcp /usr/local/bin/punk-mcp
 USER punk:punk
 EXPOSE 8080
-HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1
+# Probe the address punkd listens on (PUNK_ADDR, default :8080); a wildcard host is probed on loopback.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD addr="${PUNK_ADDR:-:8080}"; port="${addr##*:}"; host="${addr%:*}"; \
+        case "$host" in ""|0.0.0.0|"[::]") host=127.0.0.1 ;; esac; \
+        wget -qO- "http://$host:$port/healthz" >/dev/null || exit 1
 ENTRYPOINT ["punkd"]
