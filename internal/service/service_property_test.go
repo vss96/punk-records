@@ -259,9 +259,11 @@ func TestInvalidStoreRequestsAreRejected(t *testing.T) {
 		if _, err := svc.StoreFact(ctx, in); !errors.Is(err, domain.ErrInvalidInput) {
 			t.Fatalf("StoreFact(%+v): want ErrInvalidInput, got %v", in, err)
 		}
-		listed, err := svc.ListFacts(ctx, domain.ListFactsInput{Context: caller})
-		if err != nil || len(listed) != 0 {
-			t.Fatalf("after a rejected store: %d facts, %v", len(listed), err)
+		for _, sc := range []domain.ScopeType{domain.ScopeTeam, domain.ScopeUnit, domain.ScopeCompany} {
+			listed, err := svc.ListFacts(ctx, domain.ListFactsInput{Context: caller, ScopeType: sc})
+			if err != nil || len(listed) != 0 {
+				t.Fatalf("after a rejected store, %s has %d facts (%v)", sc, len(listed), err)
+			}
 		}
 	})
 }
