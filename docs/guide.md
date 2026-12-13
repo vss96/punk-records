@@ -171,7 +171,7 @@ Other fields:
 
 - To correct a fact, store the corrected version with `supersedes_fact_id`. The old one is marked `superseded` and points at the new one. Give the correction the original's `scope_type` (and its team, unit, or function, if your context differs). Otherwise it lands in your team by default, and everyone else who relied on the original loses it without seeing the correction.
 - To retire a fact that is simply wrong or obsolete, use `archive_fact` with its `id`.
-- `list_facts` shows the active facts in a scope (your team by default over MCP), newest first.
+- `list_facts` shows the active facts in a scope (your team by default), newest first.
 
 ### Suggested agent instructions
 

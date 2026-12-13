@@ -14,7 +14,7 @@
 
 Each field of the caller context comes from the first place that sets it:
 
-- **REST**: request body (or query parameters for `GET /api/v1/facts`), then `X-Punk-*` headers.
+- **REST**: request body (or query parameters on `GET /api/v1/facts`, `GET /api/v1/facts/{id}`, and `POST /api/v1/facts/{id}/archive`), then `X-Punk-*` headers.
 - **MCP over `/mcp`**: tool arguments, then the session's `X-Punk-*` headers, then `punkd`'s `PUNK_*` environment defaults.
 - **MCP over stdio**: tool arguments, then `punk-mcp`'s `PUNK_*` environment defaults.
 

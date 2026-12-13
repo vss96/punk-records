@@ -80,6 +80,10 @@ type model struct {
 func runModel(t *rapid.T, st store.Store) {
 	ctx := context.Background()
 	o := newOrg(t, st)
+	otherCo, err := st.UpsertCompany(ctx, "storetest-other-"+uuid.NewString(), "Other Co")
+	if err != nil {
+		t.Fatalf("seed other company: %v", err)
+	}
 	m := &model{org: o, slugOf: map[domain.Scope]string{}}
 	for _, s := range o.scopes() {
 		m.slugOf[s.scope] = s.slug
@@ -160,6 +164,15 @@ func runModel(t *rapid.T, st store.Store) {
 			if got.Status != want.Status || got.Scope != want.Scope || got.ScopeSlug != m.slugOf[want.Scope] ||
 				got.Content != want.Content || !slices.Equal(got.Tags, want.Tags) || !sameID(got.SupersededBy, want.SupersededBy) {
 				t.Fatalf("GetFact:\n got %+v\nwant %+v", got, want)
+			}
+		},
+		"foreign access": func(t *rapid.T) {
+			f := pickFact(t)
+			if _, err := st.GetFact(ctx, otherCo.ID, f.fact.ID); !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("GetFact from another company: want ErrNotFound, got %v", err)
+			}
+			if err := st.ArchiveFact(ctx, otherCo.ID, f.fact.ID); !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("ArchiveFact from another company: want ErrNotFound, got %v", err)
 			}
 		},
 		"list": func(t *rapid.T) {
