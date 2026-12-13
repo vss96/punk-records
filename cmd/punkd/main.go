@@ -42,7 +42,11 @@ func main() {
 			logger.Error("DATABASE_URL is required when PUNK_STORAGE=postgres")
 			os.Exit(1)
 		}
-		pgStore, err := postgres.New(ctx, cfg.DatabaseURL, emb.Dimensions())
+		var pgOpts []postgres.Option
+		if cfg.ExactSearchMaxFacts >= 0 {
+			pgOpts = append(pgOpts, postgres.WithExactSearchMaxFacts(cfg.ExactSearchMaxFacts))
+		}
+		pgStore, err := postgres.New(ctx, cfg.DatabaseURL, emb.Dimensions(), pgOpts...)
 		if err != nil {
 			logger.Error("failed to initialize postgres store", "error", err)
 			os.Exit(1)
