@@ -41,6 +41,19 @@ func TestStoreContract(t *testing.T) {
 	storetest.Run(t, openTestStore(t))
 }
 
+// TestPingReportsPostgresReachability checks the probe punkd's /readyz uses.
+func TestPingReportsPostgresReachability(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	if err := st.Ping(ctx); err != nil {
+		t.Fatalf("Ping on an open store: %v", err)
+	}
+	st.Close()
+	if err := st.Ping(ctx); err == nil {
+		t.Fatal("Ping on a closed store succeeded; want an error")
+	}
+}
+
 // TestSearchesCanUseHNSWIndexUnderGenericPlans guards ADR-0007's literal
 // dimension predicate and ADR-0011's split between exact and HNSW search. It
 // plans the store's own search SQL generically, as PostgreSQL does for a
