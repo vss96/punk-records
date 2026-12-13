@@ -29,6 +29,7 @@ services:
       PUNK_STORAGE: "postgres"
       DATABASE_URL: "postgres://${POSTGRES_USER:-punkrecords}:${POSTGRES_PASSWORD:-punkrecords}@postgres:5432/${POSTGRES_DB:-punkrecords}?sslmode=disable"
       PUNK_API_KEY: "${PUNK_API_KEY:-}"
+      PUNK_EXACT_SEARCH_MAX_FACTS: "${PUNK_EXACT_SEARCH_MAX_FACTS:-}"
       EMBEDDING_PROVIDER: "${EMBEDDING_PROVIDER:-localhash}"
       EMBEDDING_MODEL: "${EMBEDDING_MODEL:-}"
       EMBEDDING_DIMENSIONS: "${EMBEDDING_DIMENSIONS:-}"

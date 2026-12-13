@@ -22,6 +22,9 @@ type ServerConfig struct {
 	GeminiAPIKey        string
 	GeminiBaseURL       string
 	OllamaURL           string
+	// ExactSearchMaxFacts: PostgreSQL scopes with at most this many matching
+	// facts are searched exactly rather than through HNSW (ADR-0011). -1 means unset.
+	ExactSearchMaxFacts int
 	DefaultContext      domain.CallerContext
 }
 
@@ -44,6 +47,13 @@ func LoadServerConfig() ServerConfig {
 		}
 	}
 
+	exactMax := -1
+	if raw := strings.TrimSpace(os.Getenv("PUNK_EXACT_SEARCH_MAX_FACTS")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
+			exactMax = parsed
+		}
+	}
+
 	return ServerConfig{
 		ListenAddr:          envOrDefault("PUNK_ADDR", ":8080"),
 		DatabaseURL:         dbURL,
@@ -57,6 +67,7 @@ func LoadServerConfig() ServerConfig {
 		GeminiAPIKey:        strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
 		GeminiBaseURL:       envOrDefault("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com"),
 		OllamaURL:           envOrDefault("OLLAMA_URL", "http://localhost:11434"),
+		ExactSearchMaxFacts: exactMax,
 		DefaultContext:      loadDefaultContext(),
 	}
 }

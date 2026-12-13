@@ -82,6 +82,8 @@ Running `LIMIT` inside each branch — combined with `SET hnsw.iterative_scan = 
 1. A large `company` or `function` corpus cannot push relevant `team` facts out of the candidate pool (neither at the SQL `LIMIT` layer nor inside `pgvector`'s `hnsw.ef_search` post-filter) before weights are applied.
 2. Each branch matches the partial HNSW expression index cleanly inside PostgreSQL across both custom and generic cached query plans.
 
+Each branch only uses the HNSW index when its scope holds more than `PUNK_EXACT_SEARCH_MAX_FACTS` matching facts (1,000 by default); smaller scopes are ranked by exact distance, and an HNSW branch that comes back with fewer than `perScopeLimit` rows falls back to exact. Duplicate detection (`FindSimilarInScope`) is always exact. HNSW can split into unreachable islands when many facts share an identical vector, so neither dedup nor small scopes depend on it ([ADR-0011](adr/0011-exact-dedup-and-guarded-hnsw-cascade-search.md)).
+
 ## Security, Configuration & Operations
 
 - **Authentication**: When `PUNK_API_KEY` is non-empty, [`internal/api/server.go`](../internal/api/server.go) protects all `/api/v1/*` routes and `/mcp` with constant-time Bearer token comparison (`subtle.ConstantTimeCompare`), leaving `GET /healthz` unauthenticated for probes.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 
 	"github.com/google/uuid"
@@ -18,15 +19,37 @@ import (
 	"github.com/vss96/punk-records/internal/store"
 )
 
+// DefaultExactSearchMaxFacts is the scope size at or below which SearchCascade
+// ranks a scope by exact distance instead of the HNSW index; see ADR-0011.
+const DefaultExactSearchMaxFacts = 1000
+
 // Store persists organizational hierarchies and fact embeddings in PostgreSQL + pgvector.
 type Store struct {
 	pool *pgxpool.Pool
+	// exactSearchMaxFacts: SearchCascade scopes with at most this many
+	// matching facts are searched exactly; larger ones use HNSW.
+	exactSearchMaxFacts int
+}
+
+// Option configures a Store.
+type Option func(*Store)
+
+// WithExactSearchMaxFacts sets the scope size at or below which SearchCascade
+// searches a scope exactly rather than through the HNSW index. 0 sends every
+// non-empty scope through HNSW (still with the exact fallback when HNSW comes
+// up short). Negative values are ignored.
+func WithExactSearchMaxFacts(n int) Option {
+	return func(s *Store) {
+		if n >= 0 {
+			s.exactSearchMaxFacts = n
+		}
+	}
 }
 
 // New runs migrations on a bootstrap connection (so the vector extension exists first),
 // opens a pgxpool.Pool with pgvector type registration, and ensures an HNSW index when
 // embeddingDim is between 1 and 2000.
-func New(ctx context.Context, databaseURL string, embeddingDim int) (*Store, error) {
+func New(ctx context.Context, databaseURL string, embeddingDim int, opts ...Option) (*Store, error) {
 	if strings.TrimSpace(databaseURL) == "" {
 		return nil, fmt.Errorf("database URL is required")
 	}
@@ -82,7 +105,10 @@ func New(ctx context.Context, databaseURL string, embeddingDim int) (*Store, err
 		return nil, fmt.Errorf("ping postgres pool: %w", err)
 	}
 
-	st := &Store{pool: pool}
+	st := &Store{pool: pool, exactSearchMaxFacts: DefaultExactSearchMaxFacts}
+	for _, opt := range opts {
+		opt(st)
+	}
 	if err := st.EnsureVectorIndex(ctx, embeddingDim); err != nil {
 		pool.Close()
 		return nil, err
@@ -548,7 +574,7 @@ func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQue
 	if len(params.Scopes) == 0 {
 		return []domain.ScoredFact{}, nil
 	}
-	query, args, err := cascadeSQL(params)
+	query, args, err := cascadeSQL(params, s.exactSearchMaxFacts)
 	if err != nil {
 		return nil, err
 	}
@@ -569,8 +595,14 @@ func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQue
 	return out, rows.Err()
 }
 
-// similarSQL builds the FindSimilarInScope query: the scope's nearest
-// candidates, then those at or above the similarity floor.
+// similarSQL builds the FindSimilarInScope query: the scope's most similar
+// visible facts, then those at or above the similarity floor.
+//
+// It is always exact (ADR-0011). Dedup decides whether a write is a duplicate,
+// so it must not miss a match, and the HNSW index can: with many identical
+// vectors the graph splits into islands a search cannot leave. The scope's
+// facts are gathered first through the btree indexes in a MATERIALIZED CTE,
+// which has no ORDER BY the HNSW index could serve, then ranked by exact distance.
 func similarSQL(params store.SimilarScopeQuery) (string, []any, error) {
 	dim, err := queryDim(params.Query)
 	if err != nil {
@@ -582,53 +614,83 @@ func similarSQL(params store.SimilarScopeQuery) (string, []any, error) {
 	}
 
 	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model()}
-	branch, err := nearestInScopeSQL(params.Scope, dim, "", &args)
+	cond, err := visibleInScopeCond(params.Scope, dim, "", &args)
 	if err != nil {
 		return "", nil, err
 	}
 	args = append(args, limit, params.MinSimilarity)
 	query := fmt.Sprintf(`
-		WITH top_k AS (%s LIMIT $%d)
+		WITH scope_facts AS MATERIALIZED (
+			%s
+		),
+		top_k AS (
+			SELECT id, similarity FROM scope_facts
+			ORDER BY similarity DESC, created_at DESC, id
+			LIMIT $%d
+		)
 		SELECT %s, k.similarity
 		FROM top_k k
 		JOIN facts f ON f.id = k.id
 		%s
 		WHERE k.similarity >= $%d
 		ORDER BY k.similarity DESC, f.created_at DESC, f.id
-	`, branch, len(args)-1, factColumns, factJoins, len(args))
+	`, exactCandidatesSQL(dim, cond), len(args)-1, factColumns, factJoins, len(args))
 	return query, args, nil
 }
 
-// cascadeSQL builds the SearchCascade query: one nearest-candidates branch per
-// scope, combined with UNION ALL, weighted, and ranked.
-func cascadeSQL(params store.CascadeSearchQuery) (string, []any, error) {
+// cascadeSQL builds the SearchCascade query: one candidates branch per scope,
+// combined with UNION ALL, weighted, and ranked.
+//
+// Each branch picks its path at run time (ADR-0011):
+//   - a scope with at most $5 matching facts (counted, capped at $5 + 1) is
+//     ranked exactly, as in similarSQL;
+//   - a larger scope takes its top $4 through the HNSW index (ADR-0007);
+//   - if HNSW returns fewer than $4 rows, the scope has more than $5 >= that
+//     many matches, so HNSW missed some: the branch falls back to exact.
+//
+// The path choice is a CASE over uncorrelated subqueries, so PostgreSQL runs it
+// as a one-time filter and never executes the path that is not taken.
+func cascadeSQL(params store.CascadeSearchQuery, exactMax int) (string, []any, error) {
 	dim, err := queryDim(params.Query)
 	if err != nil {
 		return "", nil, err
 	}
 	limit, perScopeLimit := params.Limits()
 
-	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model(), perScopeLimit}
+	// The count cap below adds 1 to $5 in SQL; keep that within bigint.
+	exactCap := min(int64(exactMax), math.MaxInt64-1)
+	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model(), perScopeLimit, exactCap}
 	tagsCond := ""
 	if len(params.Tags) > 0 {
 		args = append(args, params.Tags)
 		tagsCond = fmt.Sprintf("AND f.tags @> $%d", len(args))
 	}
 
+	ctes := make([]string, 0, 3*len(params.Scopes))
 	branches := make([]string, 0, len(params.Scopes))
-	for _, scope := range params.Scopes {
-		branch, err := nearestInScopeSQL(scope, dim, tagsCond, &args)
+	for i, scope := range params.Scopes {
+		cond, err := visibleInScopeCond(scope, dim, tagsCond, &args)
 		if err != nil {
 			return "", nil, err
 		}
-		branches = append(branches, "("+branch+" LIMIT $4)")
+		ctes = append(ctes,
+			fmt.Sprintf("size_%d AS (SELECT count(*) AS n FROM (SELECT 1 FROM facts f WHERE %s LIMIT $5::bigint + 1) s)", i, cond),
+			fmt.Sprintf("ann_%d AS (%s LIMIT $4)", i, nearestSQL(dim, cond)),
+			fmt.Sprintf("exact_%d AS MATERIALIZED (%s)", i, exactCandidatesSQL(dim, cond)),
+		)
+		useANN := fmt.Sprintf("CASE WHEN (SELECT n FROM size_%[1]d) > $5::bigint THEN (SELECT count(*) FROM ann_%[1]d) >= $4::bigint ELSE false END", i)
+		branches = append(branches, fmt.Sprintf(`(SELECT id, scope_type, similarity FROM ann_%[1]d WHERE %[2]s)
+			UNION ALL
+			(SELECT id, scope_type, similarity FROM exact_%[1]d WHERE NOT (%[2]s)
+			 ORDER BY similarity DESC, created_at DESC, id LIMIT $4)`, i, useANN))
 	}
 
 	w := params.Weights
 	args = append(args, w.Team, w.Unit, w.Function, w.Company, params.MinSimilarity, limit)
 	n := len(args)
 	query := fmt.Sprintf(`
-		WITH candidates AS (
+		WITH %s,
+		candidates AS (
 			%s
 		),
 		weighted AS (
@@ -648,35 +710,50 @@ func cascadeSQL(params store.CascadeSearchQuery) (string, []any, error) {
 		%s
 		ORDER BY final_score DESC, f.created_at DESC, f.id
 		LIMIT $%d
-	`, strings.Join(branches, "\n\t\t\tUNION ALL\n\t\t\t"), n-5, n-4, n-3, n-2, n-1, factColumns, factJoins, n)
+	`, strings.Join(ctes, ",\n\t\t"), strings.Join(branches, "\n\t\t\tUNION ALL\n\t\t\t"), n-5, n-4, n-3, n-2, n-1, factColumns, factJoins, n)
 	return query, args, nil
 }
 
-// nearestInScopeSQL returns a SELECT of (id, scope_type, similarity) for the
-// visible facts in exactly scope, nearest to the query vector ($1) first, with
-// ties newest first and then by id, so the caller's LIMIT keeps the same facts
-// the outer ordering would. The HNSW index still supplies the distance order;
-// PostgreSQL adds an incremental sort for the tie-break. The caller appends the LIMIT. It expects $1 = query vector, $2 = company ID,
-// $3 = embedding model, and appends the scope's argument to args.
+// visibleInScopeCond returns the WHERE condition for the visible facts in
+// exactly scope with the query's model and dimension. It expects $2 = company
+// ID and $3 = embedding model, and appends the scope's argument to args.
 //
 // The dimension is inlined as a literal (never a parameter) so the planner can
 // match the partial HNSW index's embedding_dim predicate even under generic
 // cached plans; see ADR-0007.
-func nearestInScopeSQL(scope domain.Scope, dim int, extraCond string, args *[]any) (string, error) {
+func visibleInScopeCond(scope domain.Scope, dim int, extraCond string, args *[]any) (string, error) {
 	scopeCond, err := scopeCondition(scope, args)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf(`SELECT f.id, f.scope_type, 1.0 - (f.embedding::vector(%[1]d) <=> $1::vector(%[1]d)) AS similarity
-			FROM facts f
-			WHERE f.company_id = $2
+	return fmt.Sprintf(`f.company_id = $2
 			  AND f.status = 'active'
 			  AND (f.expires_at IS NULL OR f.expires_at > now())
 			  AND f.embedding_model = $3
-			  AND f.embedding_dim = %[1]d
-			  AND %[2]s
-			  %[3]s
-			ORDER BY f.embedding::vector(%[1]d) <=> $1::vector(%[1]d), f.created_at DESC, f.id`, dim, scopeCond, extraCond), nil
+			  AND f.embedding_dim = %d
+			  AND %s
+			  %s`, dim, scopeCond, extraCond), nil
+}
+
+// nearestSQL returns a SELECT of (id, scope_type, similarity) for the facts
+// matching cond, nearest to the query vector ($1) first, with ties newest first
+// and then by id, so the caller's LIMIT keeps the same facts the outer ordering
+// would. This ORDER BY ... LIMIT is the shape the HNSW index serves; PostgreSQL
+// adds an incremental sort for the tie-break. The caller appends the LIMIT.
+func nearestSQL(dim int, cond string) string {
+	return fmt.Sprintf(`SELECT f.id, f.scope_type, 1.0 - (f.embedding::vector(%[1]d) <=> $1::vector(%[1]d)) AS similarity
+			FROM facts f
+			WHERE %[2]s
+			ORDER BY f.embedding::vector(%[1]d) <=> $1::vector(%[1]d), f.created_at DESC, f.id`, dim, cond)
+}
+
+// exactCandidatesSQL returns a SELECT of (id, scope_type, created_at,
+// similarity) for every fact matching cond, unordered. Callers wrap it in a
+// MATERIALIZED CTE and rank it there, so the HNSW index can never serve it.
+func exactCandidatesSQL(dim int, cond string) string {
+	return fmt.Sprintf(`SELECT f.id, f.scope_type, f.created_at, 1.0 - (f.embedding::vector(%[1]d) <=> $1::vector(%[1]d)) AS similarity
+			FROM facts f
+			WHERE %[2]s`, dim, cond)
 }
 
 // scopeCondition returns the SQL condition selecting facts in exactly scope,
