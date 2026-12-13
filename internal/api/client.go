@@ -37,43 +37,86 @@ func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
 
 func (c *Client) UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error) {
 	var out domain.Company
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/companies", slugNameReq{Slug: slug, Name: name}, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/companies", slugNameReq{Slug: slug, Name: name}, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+func (c *Client) ListCompanies(ctx context.Context) ([]domain.Company, error) {
+	var resp struct {
+		Companies []domain.Company `json:"companies"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/companies", nil, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Companies, nil
 }
 
 func (c *Client) UpsertUnit(ctx context.Context, companySlug, slug, name string) (*domain.Unit, error) {
 	var out domain.Unit
 	path := fmt.Sprintf("/api/v1/companies/%s/units", url.PathEscape(companySlug))
-	if err := c.doJSON(ctx, http.MethodPost, path, slugNameReq{Slug: slug, Name: name}, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, path, slugNameReq{Slug: slug, Name: name}, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+func (c *Client) ListUnits(ctx context.Context, companySlug string) ([]domain.Unit, error) {
+	var resp struct {
+		Units []domain.Unit `json:"units"`
+	}
+	path := fmt.Sprintf("/api/v1/companies/%s/units", url.PathEscape(companySlug))
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Units, nil
 }
 
 func (c *Client) UpsertTeam(ctx context.Context, companySlug, unitSlug, slug, name string) (*domain.Team, error) {
 	var out domain.Team
 	path := fmt.Sprintf("/api/v1/companies/%s/teams", url.PathEscape(companySlug))
-	if err := c.doJSON(ctx, http.MethodPost, path, slugNameReq{Slug: slug, Name: name, UnitSlug: unitSlug}, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, path, slugNameReq{Slug: slug, Name: name, UnitSlug: unitSlug}, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+func (c *Client) ListTeams(ctx context.Context, companySlug string) ([]domain.Team, error) {
+	var resp struct {
+		Teams []domain.Team `json:"teams"`
+	}
+	path := fmt.Sprintf("/api/v1/companies/%s/teams", url.PathEscape(companySlug))
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Teams, nil
 }
 
 func (c *Client) UpsertFunction(ctx context.Context, companySlug, slug, name string) (*domain.Function, error) {
 	var out domain.Function
 	path := fmt.Sprintf("/api/v1/companies/%s/functions", url.PathEscape(companySlug))
-	if err := c.doJSON(ctx, http.MethodPost, path, slugNameReq{Slug: slug, Name: name}, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, path, slugNameReq{Slug: slug, Name: name}, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
+func (c *Client) ListFunctions(ctx context.Context, companySlug string) ([]domain.Function, error) {
+	var resp struct {
+		Functions []domain.Function `json:"functions"`
+	}
+	path := fmt.Sprintf("/api/v1/companies/%s/functions", url.PathEscape(companySlug))
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Functions, nil
+}
+
 func (c *Client) GetOrgHierarchy(ctx context.Context, companySlug string) (*domain.OrgHierarchy, error) {
 	var out domain.OrgHierarchy
 	path := fmt.Sprintf("/api/v1/companies/%s/org", url.PathEscape(companySlug))
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -81,7 +124,7 @@ func (c *Client) GetOrgHierarchy(ctx context.Context, companySlug string) (*doma
 
 func (c *Client) StoreFact(ctx context.Context, input domain.StoreFactInput) (*domain.StoreFactResult, error) {
 	var out domain.StoreFactResult
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/facts", input, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/facts", input, &input.Context, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -91,7 +134,7 @@ func (c *Client) SearchFacts(ctx context.Context, input domain.SearchFactsInput)
 	var resp struct {
 		Results []domain.ScoredFact `json:"results"`
 	}
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/facts/search", input, &resp); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/facts/search", input, &input.Context, &resp); err != nil {
 		return nil, err
 	}
 	return resp.Results, nil
@@ -130,7 +173,7 @@ func (c *Client) ListFacts(ctx context.Context, input domain.ListFactsInput) ([]
 	var resp struct {
 		Facts []domain.Fact `json:"facts"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &input.Context, &resp); err != nil {
 		return nil, err
 	}
 	return resp.Facts, nil
@@ -140,7 +183,7 @@ func (c *Client) ListFacts(ctx context.Context, input domain.ListFactsInput) ([]
 func (c *Client) GetFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error) {
 	var out domain.Fact
 	path := factPath(caller, id, "")
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &caller, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -148,7 +191,7 @@ func (c *Client) GetFact(ctx context.Context, caller domain.CallerContext, id uu
 
 // ArchiveFact archives a fact of the caller's company by UUID.
 func (c *Client) ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error {
-	return c.doJSON(ctx, http.MethodPost, factPath(caller, id, "/archive"), nil, nil)
+	return c.doJSON(ctx, http.MethodPost, factPath(caller, id, "/archive"), nil, &caller, nil)
 }
 
 // factPath is the URL of one fact (plus suffix), naming the caller's company
@@ -161,7 +204,7 @@ func factPath(caller domain.CallerContext, id uuid.UUID, suffix string) string {
 	return path
 }
 
-func (c *Client) doJSON(ctx context.Context, method, path string, body any, out any) error {
+func (c *Client) doJSON(ctx context.Context, method, path string, body any, caller *domain.CallerContext, out any) error {
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -177,6 +220,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if caller != nil {
+		SetContextHeaders(req.Header, *caller)
 	}
 	if c.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)

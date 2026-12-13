@@ -307,6 +307,24 @@ func factCaller(r *http.Request) domain.CallerContext {
 	return ContextFromHeaders(r).Merge(domain.CallerContext{CompanySlug: r.URL.Query().Get("company")})
 }
 
+// SetContextHeaders writes non-empty fields of caller onto h as X-Punk-* HTTP headers.
+// It is the inverse of ContextFromHeaders.
+func SetContextHeaders(h http.Header, caller domain.CallerContext) {
+	for _, kv := range []struct{ key, val string }{
+		{"X-Punk-Company", caller.CompanySlug},
+		{"X-Punk-Team", caller.TeamSlug},
+		{"X-Punk-Unit", caller.UnitSlug},
+		{"X-Punk-Function", caller.FunctionSlug},
+		{"X-Punk-User", caller.User},
+		{"X-Punk-Session-ID", caller.SessionID},
+		{"X-Punk-Agent", caller.Agent},
+	} {
+		if v := strings.TrimSpace(kv.val); v != "" {
+			h.Set(kv.key, v)
+		}
+	}
+}
+
 // ContextFromHeaders extracts optional organizational context from X-Punk-* HTTP headers.
 func ContextFromHeaders(r *http.Request) domain.CallerContext {
 	return domain.CallerContext{

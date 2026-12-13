@@ -50,6 +50,40 @@ func sentinel(err error) string {
 	return "other"
 }
 
+// SetContextHeaders followed by ContextFromHeaders preserves every trimmed field of CallerContext.
+func TestContextHeadersRoundTrip(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		part := rapid.StringMatching(`[ \t]*[a-z0-9_-]{0,12}[ \t]*`)
+		in := domain.CallerContext{
+			CompanySlug:  part.Draw(t, "company"),
+			TeamSlug:     part.Draw(t, "team"),
+			UnitSlug:     part.Draw(t, "unit"),
+			FunctionSlug: part.Draw(t, "function"),
+			User:         part.Draw(t, "user"),
+			SessionID:    part.Draw(t, "session"),
+			Agent:        part.Draw(t, "agent"),
+		}
+		req, err := http.NewRequest(http.MethodGet, "http://punkd.local/api/v1/facts", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		SetContextHeaders(req.Header, in)
+		got := ContextFromHeaders(req)
+		want := domain.CallerContext{
+			CompanySlug:  strings.TrimSpace(in.CompanySlug),
+			TeamSlug:     strings.TrimSpace(in.TeamSlug),
+			UnitSlug:     strings.TrimSpace(in.UnitSlug),
+			FunctionSlug: strings.TrimSpace(in.FunctionSlug),
+			User:         strings.TrimSpace(in.User),
+			SessionID:    strings.TrimSpace(in.SessionID),
+			Agent:        strings.TrimSpace(in.Agent),
+		}
+		if got != want {
+			t.Fatalf("round-trip %+v -> %+v, want %+v", in, got, want)
+		}
+	})
+}
+
 // Every domain error the server writes reaches the client as the same domain error.
 func TestDomainErrorsSurviveTheWire(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {

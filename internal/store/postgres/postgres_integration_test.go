@@ -27,7 +27,7 @@ func openTestStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatalf("New postgres store: %v", err)
 	}
-	t.Cleanup(st.Close)
+	t.Cleanup(func() { _ = st.Close() })
 	return st
 }
 
@@ -60,11 +60,11 @@ func TestSearchesCanUseHNSWIndexUnderGenericPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	scopes := []domain.Scope{domain.TeamScope(uuid.New()), domain.UnitScope(uuid.New()), domain.FunctionScope(uuid.New()), domain.CompanyScope()}
-	similar, _, err := similarSQL(store.SimilarScopeQuery{CompanyID: uuid.New(), Scope: scopes[0], Query: query})
+	similar, _, err := searchSQL(store.SimilarInScopeQuery(uuid.New(), scopes[0], query, 0.9, 5))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cascade, _, err := cascadeSQL(store.CascadeSearchQuery{
+	cascade, _, err := searchSQL(store.SearchQuery{
 		CompanyID: uuid.New(), Scopes: scopes, Query: query, Tags: []string{"db"}, Weights: domain.DefaultScopeWeights(),
 	})
 	if err != nil {
@@ -75,7 +75,7 @@ func TestSearchesCanUseHNSWIndexUnderGenericPlans(t *testing.T) {
 	for _, c := range []struct {
 		name, sql string
 		branches  int
-	}{{"FindSimilarInScope", similar, 1}, {"SearchCascade", cascade, len(scopes)}} {
+	}{{"Search (similar in scope)", similar, 1}, {"Search (cascade)", cascade, len(scopes)}} {
 		plan := explainGeneric(t, st, c.sql)
 		if got := strings.Count(plan, index); got != c.branches {
 			t.Errorf("%s: %d of %d branches use %s under a generic plan:\n%s", c.name, got, c.branches, index, plan)

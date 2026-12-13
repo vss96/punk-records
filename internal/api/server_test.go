@@ -7,10 +7,34 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/vss96/punk-records/internal/domain"
 	"github.com/vss96/punk-records/internal/embedder"
 	"github.com/vss96/punk-records/internal/service"
 	"github.com/vss96/punk-records/internal/store/memory"
+)
+
+// Both the in-process service and the HTTP client must expose the same 14 org and fact operations.
+type fullAPI interface {
+	UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error)
+	ListCompanies(ctx context.Context) ([]domain.Company, error)
+	UpsertUnit(ctx context.Context, companySlug, slug, name string) (*domain.Unit, error)
+	ListUnits(ctx context.Context, companySlug string) ([]domain.Unit, error)
+	UpsertTeam(ctx context.Context, companySlug, unitSlug, slug, name string) (*domain.Team, error)
+	ListTeams(ctx context.Context, companySlug string) ([]domain.Team, error)
+	UpsertFunction(ctx context.Context, companySlug, slug, name string) (*domain.Function, error)
+	ListFunctions(ctx context.Context, companySlug string) ([]domain.Function, error)
+	GetOrgHierarchy(ctx context.Context, companySlug string) (*domain.OrgHierarchy, error)
+	StoreFact(ctx context.Context, input domain.StoreFactInput) (*domain.StoreFactResult, error)
+	SearchFacts(ctx context.Context, input domain.SearchFactsInput) ([]domain.ScoredFact, error)
+	ListFacts(ctx context.Context, input domain.ListFactsInput) ([]domain.Fact, error)
+	GetFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error)
+	ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error
+}
+
+var (
+	_ fullAPI = (*service.Service)(nil)
+	_ fullAPI = (*Client)(nil)
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -70,6 +94,18 @@ func TestHTTPAPILifecycleAndAuth(t *testing.T) {
 	}
 	if len(org.Teams) != 1 || len(org.Units) != 1 || len(org.Functions) != 1 {
 		t.Fatalf("unexpected org hierarchy: %+v", org)
+	}
+	if cos, err := client.ListCompanies(ctx); err != nil || len(cos) != 1 || cos[0].Slug != "acme" {
+		t.Fatalf("ListCompanies: %+v, %v", cos, err)
+	}
+	if units, err := client.ListUnits(ctx, "acme"); err != nil || len(units) != 1 || units[0].Slug != "payments" {
+		t.Fatalf("ListUnits: %+v, %v", units, err)
+	}
+	if teams, err := client.ListTeams(ctx, "acme"); err != nil || len(teams) != 1 || teams[0].Slug != "checkout" {
+		t.Fatalf("ListTeams: %+v, %v", teams, err)
+	}
+	if funcs, err := client.ListFunctions(ctx, "acme"); err != nil || len(funcs) != 1 || funcs[0].Slug != "engineering" {
+		t.Fatalf("ListFunctions: %+v, %v", funcs, err)
 	}
 
 	caller := domain.CallerContext{

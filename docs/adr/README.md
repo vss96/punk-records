@@ -14,6 +14,7 @@ This directory documents the key architectural decisions made when designing **P
 | [0008](0008-typed-domain-values.md) | Typed Domain Values: Parse at the Edge, Trust Inside | Accepted (amends 0004) | 2026-12-12 | `Scope` and `Embedding` values that can't be built invalid, separate `NewFact`/`Fact` write and read models, and request parsing once in the service. |
 | [0009](0009-layered-testing-with-property-based-tests.md) | Layered Testing with Property-Based Tests | Accepted | 2026-12-12 | Five test layers, `rapid` property tests, one store contract with a model-based test run by every adapter, and end-to-end tests over the real binaries. |
 | [0010](0010-company-scoped-fact-access-and-team-default-listing.md) | Company-Scoped Fact Access and Team-Default Listing | Accepted (amends 0001) | 2026-12-13 | Get and archive by ID only within the caller's company (`404` otherwise), enforced in the store query; listings cover one scope, the caller's team by default. |
+| [0011](0011-deepened-store-and-embedder-seams.md) | Deepened Store, Embedder, and HTTP Client Seams | Accepted (amends 0002, 0004, 0008) | 2026-12-13 | Return `domain.Embedding` directly from `embedder.Embedder`, move slug-keyed org + `ResolveContext` + `Close` behind `store.Store`, unify `Store.Search`, and enforce full `api.Client` parity. |
 
 ## Convention
 

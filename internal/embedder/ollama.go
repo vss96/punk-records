@@ -1,11 +1,9 @@
 package embedder
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 )
@@ -15,16 +13,16 @@ const (
 	defaultOllamaDim   = 768
 )
 
-// Ollama embeds text using a local or remote Ollama /api/embed server.
-type Ollama struct {
+// ollama embeds text using a local or remote Ollama /api/embed server.
+type ollama struct {
 	baseURL    string
-	model      string
-	dimensions int
-	client     *http.Client
+	mdl        string
+	dims       int
+	httpClient *http.Client
 }
 
-// NewOllama constructs an Ollama embedding provider.
-func NewOllama(baseURL, model string, dimensions int, client *http.Client) (*Ollama, error) {
+// NewOllama constructs an Ollama embedder.
+func NewOllama(baseURL, model string, dimensions int, client *http.Client) (Embedder, error) {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = "http://localhost:11434"
 	}
@@ -37,17 +35,17 @@ func NewOllama(baseURL, model string, dimensions int, client *http.Client) (*Oll
 	if client == nil {
 		client = http.DefaultClient
 	}
-	return &Ollama{
+	return wrapProvider(&ollama{
 		baseURL:    strings.TrimRight(baseURL, "/"),
-		model:      model,
-		dimensions: dimensions,
-		client:     client,
-	}, nil
+		mdl:        model,
+		dims:       dimensions,
+		httpClient: client,
+	}), nil
 }
 
-func (p *Ollama) Name() string    { return "ollama" }
-func (p *Ollama) Model() string   { return p.model }
-func (p *Ollama) Dimensions() int { return p.dimensions }
+func (p *ollama) name() string    { return "ollama" }
+func (p *ollama) model() string   { return p.mdl }
+func (p *ollama) dimensions() int { return p.dims }
 
 type ollamaEmbedRequest struct {
 	Model string `json:"model"`
@@ -59,46 +57,22 @@ type ollamaEmbedResponse struct {
 	Error      string      `json:"error,omitempty"`
 }
 
-func (p *Ollama) Embed(ctx context.Context, text string, _ TaskType) ([]float32, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return nil, fmt.Errorf("cannot embed empty text")
-	}
-
-	payload, err := json.Marshal(ollamaEmbedRequest{
-		Model: p.model,
-		Input: text,
-	})
+func (p *ollama) embed(ctx context.Context, text string, _ TaskType) ([]float32, error) {
+	status, raw, err := postJSON(ctx, p.httpClient, "ollama", p.baseURL+"/api/embed", nil,
+		ollamaEmbedRequest{Model: p.mdl, Input: text})
 	if err != nil {
 		return nil, err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/api/embed", bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("ollama embed request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("read ollama response: %w", err)
 	}
 
 	var parsed ollamaEmbedResponse
-	if err := json.Unmarshal(raw, &parsed); err != nil && resp.StatusCode < 400 {
+	if err := json.Unmarshal(raw, &parsed); err != nil && status < 400 {
 		return nil, fmt.Errorf("decode ollama response: %w", err)
 	}
-	if resp.StatusCode >= 400 {
+	if status >= 400 {
 		if parsed.Error != "" {
-			return nil, fmt.Errorf("ollama API error (%d): %s", resp.StatusCode, parsed.Error)
+			return nil, fmt.Errorf("ollama API error (%d): %s", status, parsed.Error)
 		}
-		return nil, fmt.Errorf("ollama API error (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, fmt.Errorf("ollama API error (%d): %s", status, strings.TrimSpace(string(raw)))
 	}
 	if len(parsed.Embeddings) == 0 {
 		return nil, fmt.Errorf("ollama API returned empty embeddings")

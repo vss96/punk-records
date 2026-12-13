@@ -86,11 +86,14 @@ func New(ctx context.Context, databaseURL string, embeddingDim int) (*Store, err
 	return st, nil
 }
 
+var _ store.Store = (*Store)(nil)
+
 // Close closes the underlying database pool.
-func (s *Store) Close() {
+func (s *Store) Close() error {
 	if s.pool != nil {
 		s.pool.Close()
 	}
+	return nil
 }
 
 // EnsureVectorIndex creates a partial HNSW cosine index for embeddingDim if 1 <= embeddingDim <= 2000.
@@ -108,243 +111,6 @@ func (s *Store) EnsureVectorIndex(ctx context.Context, embeddingDim int) error {
 		return fmt.Errorf("create HNSW index for dim %d: %w", embeddingDim, err)
 	}
 	return nil
-}
-
-func (s *Store) UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error) {
-	var c domain.Company
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO companies (slug, name)
-		VALUES ($1, $2)
-		ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
-		RETURNING id, slug, name, created_at
-	`, slug, name).Scan(&c.ID, &c.Slug, &c.Name, &c.CreatedAt)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	return &c, nil
-}
-
-func (s *Store) GetCompanyBySlug(ctx context.Context, slug string) (*domain.Company, error) {
-	var c domain.Company
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, slug, name, created_at
-		FROM companies
-		WHERE slug = $1
-	`, slug).Scan(&c.ID, &c.Slug, &c.Name, &c.CreatedAt)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	return &c, nil
-}
-
-func (s *Store) ListCompanies(ctx context.Context) ([]domain.Company, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, slug, name, created_at
-		FROM companies
-		ORDER BY slug ASC
-	`)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	defer rows.Close()
-
-	var out []domain.Company
-	for rows.Next() {
-		var c domain.Company
-		if err := rows.Scan(&c.ID, &c.Slug, &c.Name, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) UpsertUnit(ctx context.Context, companyID uuid.UUID, slug, name string) (*domain.Unit, error) {
-	var u domain.Unit
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO units (company_id, slug, name)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (company_id, slug) DO UPDATE SET name = EXCLUDED.name
-		RETURNING id, company_id, slug, name, created_at
-	`, companyID, slug, name).Scan(&u.ID, &u.CompanyID, &u.Slug, &u.Name, &u.CreatedAt)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	return &u, nil
-}
-
-func (s *Store) GetUnitBySlug(ctx context.Context, companyID uuid.UUID, slug string) (*domain.Unit, error) {
-	var u domain.Unit
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, company_id, slug, name, created_at
-		FROM units
-		WHERE company_id = $1 AND slug = $2
-	`, companyID, slug).Scan(&u.ID, &u.CompanyID, &u.Slug, &u.Name, &u.CreatedAt)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	return &u, nil
-}
-
-func (s *Store) ListUnits(ctx context.Context, companyID uuid.UUID) ([]domain.Unit, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, company_id, slug, name, created_at
-		FROM units
-		WHERE company_id = $1
-		ORDER BY slug ASC
-	`, companyID)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	defer rows.Close()
-
-	var out []domain.Unit
-	for rows.Next() {
-		var u domain.Unit
-		if err := rows.Scan(&u.ID, &u.CompanyID, &u.Slug, &u.Name, &u.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, u)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) UpsertTeam(ctx context.Context, companyID, unitID uuid.UUID, slug, name string) (*domain.Team, error) {
-	var t domain.Team
-	err := s.pool.QueryRow(ctx, `
-		WITH upserted AS (
-			INSERT INTO teams (company_id, unit_id, slug, name)
-			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (company_id, slug) DO UPDATE
-			SET unit_id = EXCLUDED.unit_id, name = EXCLUDED.name
-			RETURNING id, company_id, unit_id, slug, name, created_at
-		)
-		SELECT up.id, up.company_id, up.unit_id, u.slug, up.slug, up.name, up.created_at
-		FROM upserted up
-		JOIN units u ON u.id = up.unit_id
-	`, companyID, unitID, slug, name).Scan(&t.ID, &t.CompanyID, &t.UnitID, &t.UnitSlug, &t.Slug, &t.Name, &t.CreatedAt)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	return &t, nil
-}
-
-func (s *Store) GetTeamBySlug(ctx context.Context, companyID uuid.UUID, slug string) (*domain.Team, error) {
-	var t domain.Team
-	err := s.pool.QueryRow(ctx, `
-		SELECT t.id, t.company_id, t.unit_id, u.slug, t.slug, t.name, t.created_at
-		FROM teams t
-		JOIN units u ON u.id = t.unit_id
-		WHERE t.company_id = $1 AND t.slug = $2
-	`, companyID, slug).Scan(&t.ID, &t.CompanyID, &t.UnitID, &t.UnitSlug, &t.Slug, &t.Name, &t.CreatedAt)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	return &t, nil
-}
-
-func (s *Store) ListTeams(ctx context.Context, companyID uuid.UUID) ([]domain.Team, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT t.id, t.company_id, t.unit_id, u.slug, t.slug, t.name, t.created_at
-		FROM teams t
-		JOIN units u ON u.id = t.unit_id
-		WHERE t.company_id = $1
-		ORDER BY t.slug ASC
-	`, companyID)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	defer rows.Close()
-
-	var out []domain.Team
-	for rows.Next() {
-		var t domain.Team
-		if err := rows.Scan(&t.ID, &t.CompanyID, &t.UnitID, &t.UnitSlug, &t.Slug, &t.Name, &t.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) UpsertFunction(ctx context.Context, companyID uuid.UUID, slug, name string) (*domain.Function, error) {
-	var fn domain.Function
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO functions (company_id, slug, name)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (company_id, slug) DO UPDATE SET name = EXCLUDED.name
-		RETURNING id, company_id, slug, name, created_at
-	`, companyID, slug, name).Scan(&fn.ID, &fn.CompanyID, &fn.Slug, &fn.Name, &fn.CreatedAt)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	return &fn, nil
-}
-
-func (s *Store) GetFunctionBySlug(ctx context.Context, companyID uuid.UUID, slug string) (*domain.Function, error) {
-	var fn domain.Function
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, company_id, slug, name, created_at
-		FROM functions
-		WHERE company_id = $1 AND slug = $2
-	`, companyID, slug).Scan(&fn.ID, &fn.CompanyID, &fn.Slug, &fn.Name, &fn.CreatedAt)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	return &fn, nil
-}
-
-func (s *Store) ListFunctions(ctx context.Context, companyID uuid.UUID) ([]domain.Function, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, company_id, slug, name, created_at
-		FROM functions
-		WHERE company_id = $1
-		ORDER BY slug ASC
-	`, companyID)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	defer rows.Close()
-
-	var out []domain.Function
-	for rows.Next() {
-		var fn domain.Function
-		if err := rows.Scan(&fn.ID, &fn.CompanyID, &fn.Slug, &fn.Name, &fn.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, fn)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) GetOrgHierarchy(ctx context.Context, companyID uuid.UUID) (*domain.OrgHierarchy, error) {
-	var c domain.Company
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, slug, name, created_at
-		FROM companies
-		WHERE id = $1
-	`, companyID).Scan(&c.ID, &c.Slug, &c.Name, &c.CreatedAt)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	units, err := s.ListUnits(ctx, companyID)
-	if err != nil {
-		return nil, err
-	}
-	teams, err := s.ListTeams(ctx, companyID)
-	if err != nil {
-		return nil, err
-	}
-	funcs, err := s.ListFunctions(ctx, companyID)
-	if err != nil {
-		return nil, err
-	}
-	return &domain.OrgHierarchy{
-		Company:   c,
-		Units:     units,
-		Teams:     teams,
-		Functions: funcs,
-	}, nil
 }
 
 // factColumns selects a domain.Fact (without its embedding vector) from facts f
@@ -511,35 +277,11 @@ func (s *Store) ListFacts(ctx context.Context, filter store.ListFilter) ([]domai
 	return out, rows.Err()
 }
 
-func (s *Store) FindSimilarInScope(ctx context.Context, params store.SimilarScopeQuery) ([]domain.ScoredFact, error) {
-	query, args, err := similarSQL(params)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, mapPGError(err)
-	}
-	defer rows.Close()
-
-	var out []domain.ScoredFact
-	for rows.Next() {
-		var sf domain.ScoredFact
-		if err := scanFactInto(rows, &sf.Fact, &sf.Similarity); err != nil {
-			return nil, err
-		}
-		sf.ScopeWeight = 1.0
-		sf.FinalScore = sf.Similarity
-		out = append(out, sf)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQuery) ([]domain.ScoredFact, error) {
+func (s *Store) Search(ctx context.Context, params store.SearchQuery) ([]domain.ScoredFact, error) {
 	if len(params.Scopes) == 0 {
 		return []domain.ScoredFact{}, nil
 	}
-	query, args, err := cascadeSQL(params)
+	query, args, err := searchSQL(params)
 	if err != nil {
 		return nil, err
 	}
@@ -560,39 +302,9 @@ func (s *Store) SearchCascade(ctx context.Context, params store.CascadeSearchQue
 	return out, rows.Err()
 }
 
-// similarSQL builds the FindSimilarInScope query: the scope's nearest
-// candidates, then those at or above the similarity floor.
-func similarSQL(params store.SimilarScopeQuery) (string, []any, error) {
-	dim, err := queryDim(params.Query)
-	if err != nil {
-		return "", nil, err
-	}
-	limit := params.Limit
-	if limit <= 0 {
-		limit = 5
-	}
-
-	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model()}
-	branch, err := nearestInScopeSQL(params.Scope, dim, "", &args)
-	if err != nil {
-		return "", nil, err
-	}
-	args = append(args, limit, params.MinSimilarity)
-	query := fmt.Sprintf(`
-		WITH top_k AS (%s LIMIT $%d)
-		SELECT %s, k.similarity
-		FROM top_k k
-		JOIN facts f ON f.id = k.id
-		%s
-		WHERE k.similarity >= $%d
-		ORDER BY k.similarity DESC, f.created_at DESC, f.id
-	`, branch, len(args)-1, factColumns, factJoins, len(args))
-	return query, args, nil
-}
-
-// cascadeSQL builds the SearchCascade query: one nearest-candidates branch per
+// searchSQL builds the Search query: one nearest-candidates branch per
 // scope, combined with UNION ALL, weighted, and ranked.
-func cascadeSQL(params store.CascadeSearchQuery) (string, []any, error) {
+func searchSQL(params store.SearchQuery) (string, []any, error) {
 	dim, err := queryDim(params.Query)
 	if err != nil {
 		return "", nil, err

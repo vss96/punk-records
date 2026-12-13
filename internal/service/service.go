@@ -25,11 +25,11 @@ const (
 // Service orchestrates org hierarchy resolution, embedding generation, deduplication, and weighted cascade search.
 type Service struct {
 	store    store.Store
-	embedder embedder.Provider
+	embedder embedder.Embedder
 }
 
 // New constructs a Service backed by st and emb.
-func New(st store.Store, emb embedder.Provider) *Service {
+func New(st store.Store, emb embedder.Embedder) *Service {
 	return &Service{
 		store:    st,
 		embedder: emb,
@@ -39,51 +39,11 @@ func New(st store.Store, emb embedder.Provider) *Service {
 // ResolveContext resolves caller org slugs into a ResolvedContext, deriving the
 // parent unit from the team when TeamSlug is provided.
 func (s *Service) ResolveContext(ctx context.Context, caller domain.CallerContext) (domain.ResolvedContext, error) {
-	co, err := s.resolveCompany(ctx, caller)
-	if err != nil {
-		return domain.ResolvedContext{}, err
-	}
-	res := domain.ResolvedContext{CompanyID: co.ID, CompanySlug: co.Slug}
-
-	teamSlug := strings.TrimSpace(caller.TeamSlug)
-	unitSlug := strings.TrimSpace(caller.UnitSlug)
-	funcSlug := strings.TrimSpace(caller.FunctionSlug)
-
-	if teamSlug != "" {
-		team, err := s.store.GetTeamBySlug(ctx, co.ID, teamSlug)
-		if err != nil {
-			return domain.ResolvedContext{}, err
-		}
-		if unitSlug != "" && team.UnitSlug != unitSlug {
-			return domain.ResolvedContext{}, fmt.Errorf("team %q belongs to unit %q, not %q: %w", team.Slug, team.UnitSlug, unitSlug, domain.ErrInvalidInput)
-		}
-		res.Team = &domain.OrgRef{ID: team.ID, Slug: team.Slug}
-		res.Unit = &domain.OrgRef{ID: team.UnitID, Slug: team.UnitSlug}
-	} else if unitSlug != "" {
-		unit, err := s.store.GetUnitBySlug(ctx, co.ID, unitSlug)
-		if err != nil {
-			return domain.ResolvedContext{}, err
-		}
-		res.Unit = &domain.OrgRef{ID: unit.ID, Slug: unit.Slug}
-	}
-
-	if funcSlug != "" {
-		fn, err := s.store.GetFunctionBySlug(ctx, co.ID, funcSlug)
-		if err != nil {
-			return domain.ResolvedContext{}, err
-		}
-		res.Function = &domain.OrgRef{ID: fn.ID, Slug: fn.Slug}
-	}
-	return res, nil
+	return s.store.ResolveContext(ctx, caller)
 }
 
 // UpsertCompany creates or updates a company.
 func (s *Service) UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error) {
-	slug = strings.TrimSpace(slug)
-	name = strings.TrimSpace(name)
-	if slug == "" || name == "" {
-		return nil, fmt.Errorf("company slug and name are required: %w", domain.ErrInvalidInput)
-	}
 	return s.store.UpsertCompany(ctx, slug, name)
 }
 
@@ -94,84 +54,37 @@ func (s *Service) ListCompanies(ctx context.Context) ([]domain.Company, error) {
 
 // UpsertUnit creates or updates a unit within a company.
 func (s *Service) UpsertUnit(ctx context.Context, companySlug, slug, name string) (*domain.Unit, error) {
-	slug = strings.TrimSpace(slug)
-	name = strings.TrimSpace(name)
-	if strings.TrimSpace(companySlug) == "" || slug == "" || name == "" {
-		return nil, fmt.Errorf("company, unit slug, and name are required: %w", domain.ErrInvalidInput)
-	}
-	co, err := s.store.GetCompanyBySlug(ctx, companySlug)
-	if err != nil {
-		return nil, err
-	}
-	return s.store.UpsertUnit(ctx, co.ID, slug, name)
+	return s.store.UpsertUnit(ctx, companySlug, slug, name)
 }
 
 // ListUnits lists units in a company.
 func (s *Service) ListUnits(ctx context.Context, companySlug string) ([]domain.Unit, error) {
-	co, err := s.store.GetCompanyBySlug(ctx, strings.TrimSpace(companySlug))
-	if err != nil {
-		return nil, err
-	}
-	return s.store.ListUnits(ctx, co.ID)
+	return s.store.ListUnits(ctx, companySlug)
 }
 
 // UpsertTeam creates or updates a team under a unit in a company.
 func (s *Service) UpsertTeam(ctx context.Context, companySlug, unitSlug, slug, name string) (*domain.Team, error) {
-	slug = strings.TrimSpace(slug)
-	name = strings.TrimSpace(name)
-	if strings.TrimSpace(companySlug) == "" || strings.TrimSpace(unitSlug) == "" || slug == "" || name == "" {
-		return nil, fmt.Errorf("company, unit, team slug, and name are required: %w", domain.ErrInvalidInput)
-	}
-	co, err := s.store.GetCompanyBySlug(ctx, companySlug)
-	if err != nil {
-		return nil, err
-	}
-	unit, err := s.store.GetUnitBySlug(ctx, co.ID, unitSlug)
-	if err != nil {
-		return nil, err
-	}
-	return s.store.UpsertTeam(ctx, co.ID, unit.ID, slug, name)
+	return s.store.UpsertTeam(ctx, companySlug, unitSlug, slug, name)
 }
 
 // ListTeams lists teams in a company.
 func (s *Service) ListTeams(ctx context.Context, companySlug string) ([]domain.Team, error) {
-	co, err := s.store.GetCompanyBySlug(ctx, strings.TrimSpace(companySlug))
-	if err != nil {
-		return nil, err
-	}
-	return s.store.ListTeams(ctx, co.ID)
+	return s.store.ListTeams(ctx, companySlug)
 }
 
 // UpsertFunction creates or updates a cross-cutting function in a company.
 func (s *Service) UpsertFunction(ctx context.Context, companySlug, slug, name string) (*domain.Function, error) {
-	slug = strings.TrimSpace(slug)
-	name = strings.TrimSpace(name)
-	if strings.TrimSpace(companySlug) == "" || slug == "" || name == "" {
-		return nil, fmt.Errorf("company, function slug, and name are required: %w", domain.ErrInvalidInput)
-	}
-	co, err := s.store.GetCompanyBySlug(ctx, companySlug)
-	if err != nil {
-		return nil, err
-	}
-	return s.store.UpsertFunction(ctx, co.ID, slug, name)
+	return s.store.UpsertFunction(ctx, companySlug, slug, name)
 }
 
 // ListFunctions lists functions in a company.
 func (s *Service) ListFunctions(ctx context.Context, companySlug string) ([]domain.Function, error) {
-	co, err := s.store.GetCompanyBySlug(ctx, strings.TrimSpace(companySlug))
-	if err != nil {
-		return nil, err
-	}
-	return s.store.ListFunctions(ctx, co.ID)
+	return s.store.ListFunctions(ctx, companySlug)
 }
 
 // GetOrgHierarchy returns the complete matrix org hierarchy for a company.
 func (s *Service) GetOrgHierarchy(ctx context.Context, companySlug string) (*domain.OrgHierarchy, error) {
-	co, err := s.store.GetCompanyBySlug(ctx, strings.TrimSpace(companySlug))
-	if err != nil {
-		return nil, err
-	}
-	return s.store.GetOrgHierarchy(ctx, co.ID)
+	return s.store.GetOrgHierarchy(ctx, companySlug)
 }
 
 // StoreFact embeds and stores a fact in the caller's chosen org scope, handling near-duplicate detection and superseding.
@@ -189,18 +102,12 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 		return nil, err
 	}
 
-	emb, err := embedder.Embed(ctx, s.embedder, req.textToEmbed(), embedder.TaskDocument)
+	emb, err := s.embedder.Embed(ctx, req.textToEmbed(), embedder.TaskDocument)
 	if err != nil {
 		return nil, err
 	}
 
-	similar, err := s.store.FindSimilarInScope(ctx, store.SimilarScopeQuery{
-		CompanyID:     resolved.CompanyID,
-		Scope:         scope,
-		Query:         emb,
-		MinSimilarity: similarReportThreshold,
-		Limit:         5,
-	})
+	similar, err := s.store.Search(ctx, store.SimilarInScopeQuery(resolved.CompanyID, scope, emb, similarReportThreshold, 5))
 	if err != nil {
 		return nil, err
 	}
@@ -259,11 +166,11 @@ func (s *Service) SearchFacts(ctx context.Context, input domain.SearchFactsInput
 		return nil, err
 	}
 
-	q, err := embedder.Embed(ctx, s.embedder, req.query, embedder.TaskQuery)
+	q, err := s.embedder.Embed(ctx, req.query, embedder.TaskQuery)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.SearchCascade(ctx, store.CascadeSearchQuery{
+	return s.store.Search(ctx, store.SearchQuery{
 		CompanyID:     resolved.CompanyID,
 		Scopes:        scopes,
 		Query:         q,
@@ -275,61 +182,57 @@ func (s *Service) SearchFacts(ctx context.Context, input domain.SearchFactsInput
 	})
 }
 
-// resolveCompany looks up the caller's company, which every fact operation requires.
-func (s *Service) resolveCompany(ctx context.Context, caller domain.CallerContext) (*domain.Company, error) {
-	companySlug := strings.TrimSpace(caller.CompanySlug)
-	if companySlug == "" {
-		return nil, fmt.Errorf("company slug is required: %w", domain.ErrInvalidInput)
+// resolveCompany looks up the caller's company ID, which every fact operation requires.
+func (s *Service) resolveCompany(ctx context.Context, caller domain.CallerContext) (uuid.UUID, error) {
+	resolved, err := s.store.ResolveContext(ctx, domain.CallerContext{CompanySlug: caller.CompanySlug})
+	if err != nil {
+		return uuid.Nil, err
 	}
-	return s.store.GetCompanyBySlug(ctx, companySlug)
+	return resolved.CompanyID, nil
 }
 
 // GetFact fetches a single fact of the caller's company by UUID. A fact of
 // another company is reported as ErrNotFound, like a missing one. Only the
 // company in the caller context is checked.
 func (s *Service) GetFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error) {
-	co, err := s.resolveCompany(ctx, caller)
+	companyID, err := s.resolveCompany(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetFact(ctx, co.ID, id)
+	return s.store.GetFact(ctx, companyID, id)
 }
 
 // ArchiveFact marks a fact of the caller's company as archived so it no longer
 // appears in searches. A fact of another company is reported as ErrNotFound.
 func (s *Service) ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error {
-	co, err := s.resolveCompany(ctx, caller)
+	companyID, err := s.resolveCompany(ctx, caller)
 	if err != nil {
 		return err
 	}
-	return s.store.ArchiveFact(ctx, co.ID, id)
+	return s.store.ArchiveFact(ctx, companyID, id)
 }
 
 // ListFacts lists active facts for a resolved caller context and optional scope filter.
 func (s *Service) ListFacts(ctx context.Context, input domain.ListFactsInput) ([]domain.Fact, error) {
-	var scopeType domain.ScopeType
-	if strings.TrimSpace(string(input.ScopeType)) != "" {
-		t, err := domain.ParseScopeType(string(input.ScopeType))
-		if err != nil {
-			return nil, err
-		}
-		scopeType = t
+	req, err := parseListFacts(input)
+	if err != nil {
+		return nil, err
 	}
 	resolved, err := s.ResolveContext(ctx, input.Context)
 	if err != nil {
 		return nil, err
 	}
-	scope, err := targetScope(resolved, scopeType)
+	scope, err := targetScope(resolved, req.scopeType)
 	if err != nil {
 		return nil, err
 	}
 	return s.store.ListFacts(ctx, store.ListFilter{
 		CompanyID: resolved.CompanyID,
 		Scope:     scope,
-		Tag:       strings.TrimSpace(input.Tag),
+		Tag:       req.tag,
 		Status:    domain.StatusActive,
-		Limit:     clamp(input.Limit, defaultListLimit, maxListLimit),
-		Offset:    max(input.Offset, 0),
+		Limit:     req.limit,
+		Offset:    req.offset,
 	})
 }
 

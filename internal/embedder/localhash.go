@@ -11,32 +11,27 @@ import (
 
 const defaultLocalHashDim = 256
 
-// LocalHash is a deterministic, dependency-free hashing embedder intended ONLY for local
+// localHash is a deterministic, dependency-free hashing embedder intended ONLY for local
 // development and automated tests. It uses signed FNV-1a projections of word unigrams and
 // character 3-grams and produces unit-normalized vectors.
-type LocalHash struct {
-	dimensions int
+type localHash struct {
+	dims int
 }
 
-// NewLocalHash constructs a LocalHash provider with the requested dimension (defaults to 256).
-func NewLocalHash(dimensions int) *LocalHash {
+// NewLocalHash constructs a localhash Embedder with the requested dimension (defaults to 256).
+func NewLocalHash(dimensions int) Embedder {
 	if dimensions <= 0 {
 		dimensions = defaultLocalHashDim
 	}
-	return &LocalHash{dimensions: dimensions}
+	return wrapProvider(&localHash{dims: dimensions})
 }
 
-func (p *LocalHash) Name() string    { return "localhash" }
-func (p *LocalHash) Model() string   { return fmt.Sprintf("localhash-v1-%d", p.dimensions) }
-func (p *LocalHash) Dimensions() int { return p.dimensions }
+func (p *localHash) name() string    { return "localhash" }
+func (p *localHash) model() string   { return fmt.Sprintf("localhash-v1-%d", p.dims) }
+func (p *localHash) dimensions() int { return p.dims }
 
-func (p *LocalHash) Embed(_ context.Context, text string, _ TaskType) ([]float32, error) {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return nil, fmt.Errorf("cannot embed empty text")
-	}
-
-	vec := make([]float64, p.dimensions)
+func (p *localHash) embed(_ context.Context, trimmed string, _ TaskType) ([]float32, error) {
+	vec := make([]float64, p.dims)
 	words := tokenizeWords(trimmed)
 	for _, w := range words {
 		addHashedFeature(vec, "w:"+w, 2.0)
@@ -52,13 +47,13 @@ func (p *LocalHash) Embed(_ context.Context, text string, _ TaskType) ([]float32
 	}
 	if normSq == 0 {
 		// Deterministic fallback unit vector for punctuation-only inputs.
-		out := make([]float32, p.dimensions)
+		out := make([]float32, p.dims)
 		out[0] = 1.0
 		return out, nil
 	}
 
 	invNorm := 1.0 / math.Sqrt(normSq)
-	out := make([]float32, p.dimensions)
+	out := make([]float32, p.dims)
 	for i, v := range vec {
 		out[i] = float32(v * invNorm)
 	}

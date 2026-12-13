@@ -198,19 +198,19 @@ func runModel(t *rapid.T, st store.Store) {
 			}
 		},
 		"similar": func(t *rapid.T) {
-			q := store.SimilarScopeQuery{
-				CompanyID:     o.company.ID,
-				Scope:         scopeGen.Draw(t, "scope").scope,
-				Query:         drawEmbedding(t, "query", mainModel),
-				MinSimilarity: rapid.SampledFrom(thresholds).Draw(t, "min similarity"),
-				Limit:         rapid.IntRange(1, 6).Draw(t, "limit"),
-			}
-			got, err := st.FindSimilarInScope(ctx, q)
+			q := store.SimilarInScopeQuery(
+				o.company.ID,
+				scopeGen.Draw(t, "scope").scope,
+				drawEmbedding(t, "query", mainModel),
+				rapid.SampledFrom(thresholds).Draw(t, "min similarity"),
+				rapid.IntRange(1, 6).Draw(t, "limit"),
+			)
+			got, err := st.Search(ctx, q)
 			if err != nil {
-				t.Fatalf("FindSimilarInScope: %v", err)
+				t.Fatalf("Search (similar in scope): %v", err)
 			}
 			one := func(domain.ScopeType) float64 { return 1 }
-			m.checkRanked(t, got, []domain.Scope{q.Scope}, one, q.Query, nil, q.MinSimilarity, q.Limit, q.Limit)
+			m.checkRanked(t, got, q.Scopes, one, q.Query, nil, q.MinSimilarity, q.PerScopeLimit, q.Limit)
 		},
 		"search": func(t *rapid.T) {
 			all := make([]domain.Scope, 0, len(o.scopes()))
@@ -219,7 +219,7 @@ func runModel(t *rapid.T, st store.Store) {
 			}
 			scopes := rapid.Permutation(all).Draw(t, "scope order")[:rapid.IntRange(1, len(all)).Draw(t, "scope count")]
 			w := rapid.SampledFrom(weights)
-			q := store.CascadeSearchQuery{
+			q := store.SearchQuery{
 				CompanyID:     o.company.ID,
 				Scopes:        scopes,
 				Query:         drawEmbedding(t, "query", mainModel),
@@ -229,7 +229,7 @@ func runModel(t *rapid.T, st store.Store) {
 				Limit:         rapid.IntRange(1, 8).Draw(t, "limit"),
 				Weights:       domain.ScopeWeights{Team: w.Draw(t, "team w"), Unit: w.Draw(t, "unit w"), Function: w.Draw(t, "function w"), Company: w.Draw(t, "company w")},
 			}
-			got, err := st.SearchCascade(ctx, q)
+			got, err := st.Search(ctx, q)
 			if err != nil {
 				t.Fatalf("SearchCascade: %v", err)
 			}

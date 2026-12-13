@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/vss96/punk-records/internal/domain"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -25,16 +26,6 @@ func newHandlerClient(h http.HandlerFunc) *http.Client {
 			return rec.Result(), nil
 		}),
 	}
-}
-
-func cosineSim(a, b []float32) float64 {
-	var dot, na, nb float64
-	for i := range a {
-		dot += float64(a[i]) * float64(b[i])
-		na += float64(a[i]) * float64(a[i])
-		nb += float64(b[i]) * float64(b[i])
-	}
-	return dot / (math.Sqrt(na) * math.Sqrt(nb))
 }
 
 func TestLocalHashSimilarity(t *testing.T) {
@@ -54,14 +45,26 @@ func TestLocalHashSimilarity(t *testing.T) {
 		t.Fatalf("embed v3: %v", err)
 	}
 
-	simRelated := cosineSim(v1, v2)
-	simUnrelated := cosineSim(v1, v3)
+	simRelated := v1.CosineSimilarity(v2)
+	simUnrelated := v1.CosineSimilarity(v3)
 	if simRelated <= simUnrelated {
 		t.Fatalf("expected related similarity (%f) > unrelated similarity (%f)", simRelated, simUnrelated)
 	}
+	if v1.Model() != "localhash-v1-256" || v1.Dim() != 256 {
+		t.Fatalf("got model %q dim %d", v1.Model(), v1.Dim())
+	}
+}
 
-	if _, err := p.Embed(ctx, "   ", TaskQuery); err == nil {
-		t.Fatal("expected error for blank input")
+func TestBlankTextIsInvalidInput(t *testing.T) {
+	for name, e := range map[string]Embedder{
+		"localhash": NewLocalHash(8),
+		"fixed":     wrapProvider(fixedProvider{vec: []float32{1, 2, 3}}),
+	} {
+		for _, text := range []string{"", "   ", "\n\t"} {
+			if _, err := e.Embed(context.Background(), text, TaskQuery); !errors.Is(err, domain.ErrInvalidInput) {
+				t.Errorf("%s: Embed(%q) = %v, want ErrInvalidInput", name, text, err)
+			}
+		}
 	}
 }
 
@@ -92,15 +95,15 @@ func TestOpenAIProvider(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewOpenAI: %v", err)
 	}
-	vec, err := p.Embed(context.Background(), "hello world", TaskDocument)
+	emb, err := p.Embed(context.Background(), "hello world", TaskDocument)
 	if err != nil {
 		t.Fatalf("Embed: %v", err)
 	}
 	if gotAuth != "Bearer sk-test" || gotModel != "text-embedding-3-small" || gotDim != 3 {
 		t.Fatalf("unexpected request params: auth=%q model=%q dim=%d", gotAuth, gotModel, gotDim)
 	}
-	if len(vec) != 3 {
-		t.Fatalf("got len %d, want 3", len(vec))
+	if emb.Dim() != 3 || emb.Model() != "text-embedding-3-small" {
+		t.Fatalf("got dim %d model %q, want 3 text-embedding-3-small", emb.Dim(), emb.Model())
 	}
 }
 
@@ -169,21 +172,21 @@ func TestOllamaProvider(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewOllama: %v", err)
 	}
-	vec, err := p.Embed(context.Background(), "local fact", TaskDocument)
+	emb, err := p.Embed(context.Background(), "local fact", TaskDocument)
 	if err != nil {
 		t.Fatalf("Embed: %v", err)
 	}
-	if len(vec) != 2 {
-		t.Fatalf("got len %d, want 2", len(vec))
+	if emb.Dim() != 2 {
+		t.Fatalf("got dim %d, want 2", emb.Dim())
 	}
 }
 
 type fixedProvider struct{ vec []float32 }
 
-func (fixedProvider) Name() string    { return "fixed" }
-func (fixedProvider) Model() string   { return "fixed-v1" }
-func (fixedProvider) Dimensions() int { return 3 }
-func (p fixedProvider) Embed(context.Context, string, TaskType) ([]float32, error) {
+func (fixedProvider) name() string    { return "fixed" }
+func (fixedProvider) model() string   { return "fixed-v1" }
+func (fixedProvider) dimensions() int { return 3 }
+func (p fixedProvider) embed(context.Context, string, TaskType) ([]float32, error) {
 	return p.vec, nil
 }
 
@@ -193,15 +196,40 @@ func TestEmbedRejectsInvalidProviderOutput(t *testing.T) {
 		"empty":     {},
 		"wrong dim": {1, 0},
 	} {
-		if _, err := Embed(context.Background(), fixedProvider{vec}, "x", TaskQuery); err == nil {
+		if _, err := wrapProvider(fixedProvider{vec}).Embed(context.Background(), "x", TaskQuery); err == nil {
 			t.Errorf("%s vector: expected error", name)
 		}
 	}
-	emb, err := Embed(context.Background(), fixedProvider{[]float32{1, 2, 3}}, "x", TaskQuery)
+	emb, err := wrapProvider(fixedProvider{[]float32{1, 2, 3}}).Embed(context.Background(), "x", TaskQuery)
 	if err != nil {
 		t.Fatalf("valid vector: %v", err)
 	}
 	if emb.Model() != "fixed-v1" || emb.Dim() != 3 {
 		t.Fatalf("got model %q dim %d", emb.Model(), emb.Dim())
+	}
+}
+
+func TestNewSelectsProvider(t *testing.T) {
+	cases := []struct {
+		cfg  Config
+		name string
+	}{
+		{Config{}, "localhash"},
+		{Config{Provider: " LocalHash ", Dimensions: 16}, "localhash"},
+		{Config{Provider: "openai", OpenAIAPIKey: "sk-x"}, "openai"},
+		{Config{Provider: "gemini", GeminiAPIKey: "gm-x"}, "gemini"},
+		{Config{Provider: "ollama"}, "ollama"},
+	}
+	for _, c := range cases {
+		e, err := New(c.cfg)
+		if err != nil || e.Name() != c.name {
+			t.Errorf("New(%+v) = %v, %v; want a %s embedder", c.cfg, e, err, c.name)
+		}
+	}
+	if _, err := New(Config{Provider: "openai"}); err == nil {
+		t.Error("openai without an API key: expected error")
+	}
+	if _, err := New(Config{Provider: "carrier-pigeon"}); err == nil {
+		t.Error("unknown provider: expected error")
 	}
 }
