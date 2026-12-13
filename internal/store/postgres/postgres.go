@@ -77,6 +77,10 @@ func New(ctx context.Context, databaseURL string, embeddingDim int) (*Store, err
 	if err != nil {
 		return nil, fmt.Errorf("create pgx pool: %w", err)
 	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("ping postgres pool: %w", err)
+	}
 
 	st := &Store{pool: pool}
 	if err := st.EnsureVectorIndex(ctx, embeddingDim); err != nil {
@@ -91,6 +95,11 @@ func (s *Store) Close() {
 	if s.pool != nil {
 		s.pool.Close()
 	}
+}
+
+// Ping verifies connectivity to the underlying PostgreSQL pool.
+func (s *Store) Ping(ctx context.Context) error {
+	return s.pool.Ping(ctx)
 }
 
 // EnsureVectorIndex creates a partial HNSW cosine index for embeddingDim if 1 <= embeddingDim <= 2000.
