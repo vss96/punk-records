@@ -39,11 +39,7 @@ func New(st store.Store, emb embedder.Provider) *Service {
 // ResolveContext resolves caller org slugs into a ResolvedContext, deriving the
 // parent unit from the team when TeamSlug is provided.
 func (s *Service) ResolveContext(ctx context.Context, caller domain.CallerContext) (domain.ResolvedContext, error) {
-	companySlug := strings.TrimSpace(caller.CompanySlug)
-	if companySlug == "" {
-		return domain.ResolvedContext{}, fmt.Errorf("company slug is required: %w", domain.ErrInvalidInput)
-	}
-	co, err := s.store.GetCompanyBySlug(ctx, companySlug)
+	co, err := s.resolveCompany(ctx, caller)
 	if err != nil {
 		return domain.ResolvedContext{}, err
 	}
@@ -188,14 +184,7 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 	if err != nil {
 		return nil, err
 	}
-	scopeType := req.scopeType
-	if scopeType == "" {
-		if resolved.Team == nil {
-			return nil, fmt.Errorf("scope_type is required when no team is in context: %w", domain.ErrInvalidInput)
-		}
-		scopeType = domain.ScopeTeam
-	}
-	scope, err := resolved.Scope(scopeType)
+	scope, err := targetScope(resolved, req.scopeType)
 	if err != nil {
 		return nil, err
 	}
@@ -286,14 +275,34 @@ func (s *Service) SearchFacts(ctx context.Context, input domain.SearchFactsInput
 	})
 }
 
-// GetFact fetches a single fact by UUID.
-func (s *Service) GetFact(ctx context.Context, id uuid.UUID) (*domain.Fact, error) {
-	return s.store.GetFact(ctx, id)
+// resolveCompany looks up the caller's company, which every fact operation requires.
+func (s *Service) resolveCompany(ctx context.Context, caller domain.CallerContext) (*domain.Company, error) {
+	companySlug := strings.TrimSpace(caller.CompanySlug)
+	if companySlug == "" {
+		return nil, fmt.Errorf("company slug is required: %w", domain.ErrInvalidInput)
+	}
+	return s.store.GetCompanyBySlug(ctx, companySlug)
 }
 
-// ArchiveFact marks a fact as archived so it no longer appears in searches.
-func (s *Service) ArchiveFact(ctx context.Context, id uuid.UUID) error {
-	return s.store.ArchiveFact(ctx, id)
+// GetFact fetches a single fact of the caller's company by UUID. A fact of
+// another company is reported as ErrNotFound, like a missing one. Only the
+// company in the caller context is checked.
+func (s *Service) GetFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error) {
+	co, err := s.resolveCompany(ctx, caller)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.GetFact(ctx, co.ID, id)
+}
+
+// ArchiveFact marks a fact of the caller's company as archived so it no longer
+// appears in searches. A fact of another company is reported as ErrNotFound.
+func (s *Service) ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error {
+	co, err := s.resolveCompany(ctx, caller)
+	if err != nil {
+		return err
+	}
+	return s.store.ArchiveFact(ctx, co.ID, id)
 }
 
 // ListFacts lists active facts for a resolved caller context and optional scope filter.
@@ -310,21 +319,31 @@ func (s *Service) ListFacts(ctx context.Context, input domain.ListFactsInput) ([
 	if err != nil {
 		return nil, err
 	}
-	filter := store.ListFilter{
+	scope, err := targetScope(resolved, scopeType)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.ListFacts(ctx, store.ListFilter{
 		CompanyID: resolved.CompanyID,
+		Scope:     scope,
 		Tag:       strings.TrimSpace(input.Tag),
 		Status:    domain.StatusActive,
 		Limit:     clamp(input.Limit, defaultListLimit, maxListLimit),
 		Offset:    max(input.Offset, 0),
-	}
-	if scopeType != "" {
-		scope, err := resolved.Scope(scopeType)
-		if err != nil {
-			return nil, err
+	})
+}
+
+// targetScope is the one scope a store or a listing acts on: the caller's
+// scope at level t, or the caller's team when t is empty. With no t and no
+// team in context it is ErrInvalidInput, never "every scope".
+func targetScope(resolved domain.ResolvedContext, t domain.ScopeType) (domain.Scope, error) {
+	if t == "" {
+		if resolved.Team == nil {
+			return domain.Scope{}, fmt.Errorf("scope_type is required when no team is in context: %w", domain.ErrInvalidInput)
 		}
-		filter.Scope = &scope
+		t = domain.ScopeTeam
 	}
-	return s.store.ListFacts(ctx, filter)
+	return resolved.Scope(t)
 }
 
 // cascadeScopes picks the scopes a search covers: the caller's team alone when

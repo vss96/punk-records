@@ -17,7 +17,7 @@ type Backend interface {
 	StoreFact(ctx context.Context, input domain.StoreFactInput) (*domain.StoreFactResult, error)
 	SearchFacts(ctx context.Context, input domain.SearchFactsInput) ([]domain.ScoredFact, error)
 	ListFacts(ctx context.Context, input domain.ListFactsInput) ([]domain.Fact, error)
-	ArchiveFact(ctx context.Context, id uuid.UUID) error
+	ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error
 	GetOrgHierarchy(ctx context.Context, companySlug string) (*domain.OrgHierarchy, error)
 }
 
@@ -31,7 +31,7 @@ func NewServer(backend Backend, defaults domain.CallerContext) *mcp.Server {
 	registerSearchFacts(server, backend, defaults)
 	registerStoreFact(server, backend, defaults)
 	registerListFacts(server, backend, defaults)
-	registerArchiveFact(server, backend)
+	registerArchiveFact(server, backend, defaults)
 	registerGetOrgHierarchy(server, backend, defaults)
 
 	return server
@@ -342,14 +342,9 @@ func registerListFacts(server *mcp.Server, backend Backend, defaults domain.Call
 			UnitSlug:     args.Unit,
 			FunctionSlug: args.Function,
 		})
-		scope := domain.ScopeType(strings.TrimSpace(args.ScopeType))
-		if scope == "" && caller.TeamSlug != "" {
-			scope = domain.ScopeTeam
-		}
-
 		facts, err := backend.ListFacts(ctx, domain.ListFactsInput{
 			Context:   caller,
-			ScopeType: scope,
+			ScopeType: domain.ScopeType(args.ScopeType),
 			Tag:       args.Tag,
 			Limit:     args.Limit,
 			Offset:    args.Offset,
@@ -377,7 +372,8 @@ func registerListFacts(server *mcp.Server, backend Backend, defaults domain.Call
 }
 
 type archiveFactArgs struct {
-	ID string `json:"id" jsonschema:"UUID of the fact to archive"`
+	ID      string `json:"id" jsonschema:"UUID of the fact to archive"`
+	Company string `json:"company,omitempty" jsonschema:"Company slug override"`
 }
 
 type archiveFactOut struct {
@@ -385,7 +381,7 @@ type archiveFactOut struct {
 	Status string `json:"status"`
 }
 
-func registerArchiveFact(server *mcp.Server, backend Backend) {
+func registerArchiveFact(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "archive_fact",
 		Description: "Archive an outdated or incorrect fact by its UUID so it no longer appears in search results.",
@@ -394,7 +390,8 @@ func registerArchiveFact(server *mcp.Server, backend Backend) {
 		if err != nil {
 			return nil, archiveFactOut{}, fmt.Errorf("invalid fact id: %w", err)
 		}
-		if err := backend.ArchiveFact(ctx, id); err != nil {
+		caller := defaults.Merge(domain.CallerContext{CompanySlug: args.Company})
+		if err := backend.ArchiveFact(ctx, caller, id); err != nil {
 			return nil, archiveFactOut{}, err
 		}
 		return &mcp.CallToolResult{

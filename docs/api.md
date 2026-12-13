@@ -144,14 +144,18 @@ Response:
 ```
 
 #### `GET /api/v1/facts`
-List active facts in a scope (`200 OK`).
+List active facts in one scope (`200 OK`).
 - Query params: `company`, `team`, `unit`, `function`, `scope_type`, `tag`, `limit` (default `50`, max `200`), `offset`.
+- `scope_type` defaults to `team`, the caller's own team. With no `scope_type` and no team in context the request is `400` (`scope_type is required when no team is in context`); there is no listing across every scope of a company.
 
 #### `GET /api/v1/facts/{id}`
-Fetch a single fact by UUID (`200 OK`).
+Fetch a single fact of the caller's company by UUID (`200 OK`).
+- The company comes from the `company` query parameter, else `X-Punk-Company`; with neither the request is `400`.
+- A fact of another company is `404`, exactly like a missing one.
 
 #### `POST /api/v1/facts/{id}/archive`
-Mark a fact `archived` (`200 OK`, `{"status": "archived"}`).
+Mark a fact of the caller's company `archived` (`200 OK`, `{"status": "archived"}`).
+- The company is named as for `GET /api/v1/facts/{id}`; a fact of another company is `404` and is left unchanged.
 
 ---
 
@@ -164,7 +168,7 @@ Available both over **Streamable HTTP** (`POST/GET /mcp` on `punkd`) and **stdio
 | `search_facts` | Weighted upward cascade search (`team > unit > function > company`). | `query` (required), `team_only`, `scopes`, `tags`, `limit`, `min_similarity`, org overrides (`company`, `team`, `unit`, `function`) |
 | `store_fact` | Store and embed a fact (defaults to `team` scope). | `content` (required), `scope_type`, `summary`, `tags`, `metadata`, `confidence`, `ttl_hours`, `supersedes_fact_id`, `dedup_mode`, context overrides |
 | `list_facts` | List active facts in a scope (defaults to `team`). | `scope_type`, `tag`, `limit`, `offset`, org overrides |
-| `archive_fact` | Archive an outdated or incorrect fact. | `id` (required UUID) |
+| `archive_fact` | Archive an outdated or incorrect fact of the session's company. | `id` (required UUID), `company` (optional override) |
 | `get_org_hierarchy` | Inspect available units, teams, functions, and active session defaults. | `company` (optional override) |
 
 Note: All MCP tool responses populate both human-readable `TextContent` and schema-validated `StructuredContent` using string-encoded UUIDs.

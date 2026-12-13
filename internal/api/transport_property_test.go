@@ -56,7 +56,7 @@ func TestDomainErrorsSurviveTheWire(t *testing.T) {
 		sent := fmt.Errorf("%s: %w", msg, kind)
 
 		h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeError(w, sent) })
-		got := NewClient("http://punkd.local", "", newHandlerHTTPClient(h)).ArchiveFact(context.Background(), [16]byte{})
+		got := NewClient("http://punkd.local", "", newHandlerHTTPClient(h)).ArchiveFact(context.Background(), domain.CallerContext{CompanySlug: "acme"}, [16]byte{})
 		if sentinel(got) != sentinel(sent) {
 			t.Fatalf("server sent %q (%s), client got %q (%s)", sent, sentinel(sent), got, sentinel(got))
 		}

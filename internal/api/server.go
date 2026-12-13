@@ -280,7 +280,7 @@ func (s *Server) handleGetFact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, domain.ErrInvalidInput)
 		return
 	}
-	fact, err := s.svc.GetFact(r.Context(), id)
+	fact, err := s.svc.GetFact(r.Context(), factCaller(r), id)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -294,11 +294,17 @@ func (s *Server) handleArchiveFact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, domain.ErrInvalidInput)
 		return
 	}
-	if err := s.svc.ArchiveFact(r.Context(), id); err != nil {
+	if err := s.svc.ArchiveFact(r.Context(), factCaller(r), id); err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "archived"})
+}
+
+// factCaller is the caller context of a request for one fact by ID: the
+// company comes from the `company` query parameter, else X-Punk-Company.
+func factCaller(r *http.Request) domain.CallerContext {
+	return ContextFromHeaders(r).Merge(domain.CallerContext{CompanySlug: r.URL.Query().Get("company")})
 }
 
 // ContextFromHeaders extracts optional organizational context from X-Punk-* HTTP headers.

@@ -322,22 +322,22 @@ func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uu
 	return &out, nil
 }
 
-func (s *Store) GetFact(_ context.Context, id uuid.UUID) (*domain.Fact, error) {
+func (s *Store) GetFact(_ context.Context, companyID, id uuid.UUID) (*domain.Fact, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	rec, ok := s.facts[id]
-	if !ok {
+	if !ok || rec.fact.CompanyID != companyID {
 		return nil, fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
 	}
 	out := s.readLocked(rec.fact)
 	return &out, nil
 }
 
-func (s *Store) ArchiveFact(_ context.Context, id uuid.UUID) error {
+func (s *Store) ArchiveFact(_ context.Context, companyID, id uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.facts[id]
-	if !ok {
+	if !ok || rec.fact.CompanyID != companyID {
 		return fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
 	}
 	rec.fact.Status = domain.StatusArchived
@@ -347,7 +347,7 @@ func (s *Store) ArchiveFact(_ context.Context, id uuid.UUID) error {
 }
 
 func (s *Store) ListFacts(_ context.Context, filter store.ListFilter) ([]domain.Fact, error) {
-	if filter.Scope != nil && filter.Scope.IsZero() {
+	if filter.Scope.IsZero() {
 		return nil, fmt.Errorf("query needs a scope: %w", domain.ErrInvalidInput)
 	}
 	s.mu.RLock()
@@ -368,7 +368,7 @@ func (s *Store) ListFacts(_ context.Context, filter store.ListFilter) ([]domain.
 		if f.CompanyID != filter.CompanyID || f.Status != status || expired(f, now) {
 			continue
 		}
-		if filter.Scope != nil && f.Scope != *filter.Scope {
+		if f.Scope != filter.Scope {
 			continue
 		}
 		if filter.Tag != "" && !hasAllTags(f.Tags, []string{filter.Tag}) {

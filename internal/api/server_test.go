@@ -134,7 +134,47 @@ func TestHTTPAPILifecycleAndAuth(t *testing.T) {
 		t.Fatalf("expected 1 listed team fact, got %d", len(listed))
 	}
 
-	if err := client.ArchiveFact(ctx, storedTeam.Fact.ID); err != nil {
+	// With no scope_type the listing is the caller's team, not the whole company.
+	defaultListed, err := client.ListFacts(ctx, domain.ListFactsInput{Context: caller})
+	if err != nil || len(defaultListed) != 1 || defaultListed[0].ID != storedTeam.Fact.ID {
+		t.Fatalf("ListFacts with no scope_type: got %v, %v; want only the team fact", defaultListed, err)
+	}
+	if _, err := client.ListFacts(ctx, domain.ListFactsInput{Context: domain.CallerContext{CompanySlug: "acme"}}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("ListFacts with no scope_type and no team: want ErrInvalidInput, got %v", err)
+	}
+
+	// Fact reads and archives are confined to the caller's company.
+	if _, err := client.UpsertCompany(ctx, "globex", "Globex"); err != nil {
+		t.Fatalf("UpsertCompany globex: %v", err)
+	}
+	globex := domain.CallerContext{CompanySlug: "globex"}
+	if _, err := client.GetFact(ctx, globex, storedTeam.Fact.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("GetFact from another company: want ErrNotFound, got %v", err)
+	}
+	if err := client.ArchiveFact(ctx, globex, storedTeam.Fact.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("ArchiveFact from another company: want ErrNotFound, got %v", err)
+	}
+	if _, err := client.GetFact(ctx, domain.CallerContext{}, storedTeam.Fact.ID); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("GetFact with no company: want ErrInvalidInput, got %v", err)
+	}
+	// The X-Punk-Company header names the company too.
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://punkd.local/api/v1/facts/"+storedTeam.Fact.ID.String(), nil)
+	req.Header.Set("Authorization", "Bearer secret-token")
+	req.Header.Set("X-Punk-Company", "acme")
+	resp, err = httpCli.Do(req)
+	if err != nil {
+		t.Fatalf("GET fact with header: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET fact with X-Punk-Company: status %d, want 200", resp.StatusCode)
+	}
+	got, err := client.GetFact(ctx, caller, storedTeam.Fact.ID)
+	if err != nil || got.Status != domain.StatusActive {
+		t.Fatalf("GetFact from owner: got %+v, %v; want active", got, err)
+	}
+
+	if err := client.ArchiveFact(ctx, caller, storedTeam.Fact.ID); err != nil {
 		t.Fatalf("ArchiveFact: %v", err)
 	}
 	afterArchive, err := client.ListFacts(ctx, domain.ListFactsInput{

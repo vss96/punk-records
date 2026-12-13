@@ -146,14 +146,14 @@ func runModel(t *rapid.T, st store.Store) {
 		},
 		"archive": func(t *rapid.T) {
 			f := pickFact(t)
-			if err := st.ArchiveFact(ctx, f.fact.ID); err != nil {
+			if err := st.ArchiveFact(ctx, o.company.ID, f.fact.ID); err != nil {
 				t.Fatalf("ArchiveFact: %v", err)
 			}
 			f.fact.Status = domain.StatusArchived
 		},
 		"get": func(t *rapid.T) {
 			want := pickFact(t).fact
-			got, err := st.GetFact(ctx, want.ID)
+			got, err := st.GetFact(ctx, o.company.ID, want.ID)
 			if err != nil {
 				t.Fatalf("GetFact: %v", err)
 			}
@@ -165,13 +165,10 @@ func runModel(t *rapid.T, st store.Store) {
 		"list": func(t *rapid.T) {
 			filter := store.ListFilter{
 				CompanyID: o.company.ID,
+				Scope:     scopeGen.Draw(t, "scope").scope,
 				Tag:       rapid.SampledFrom(append([]string{""}, allTags...)).Draw(t, "tag"),
 				Limit:     rapid.IntRange(0, 8).Draw(t, "limit"),
 				Offset:    rapid.IntRange(0, 3).Draw(t, "offset"),
-			}
-			if rapid.Bool().Draw(t, "filter by scope") {
-				s := scopeGen.Draw(t, "scope").scope
-				filter.Scope = &s
 			}
 			got, err := st.ListFacts(ctx, filter)
 			if err != nil {
@@ -242,7 +239,7 @@ func (m *model) list(filter store.ListFilter) []domain.Fact {
 	var out []domain.Fact
 	for _, mf := range m.facts {
 		f := mf.fact
-		if !m.visible(f, now) || (filter.Scope != nil && f.Scope != *filter.Scope) || (filter.Tag != "" && !slices.Contains(f.Tags, filter.Tag)) {
+		if !m.visible(f, now) || f.Scope != filter.Scope || (filter.Tag != "" && !slices.Contains(f.Tags, filter.Tag)) {
 			continue
 		}
 		out = append(out, f)

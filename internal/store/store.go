@@ -11,8 +11,9 @@ import (
 // ListFilter selects facts in one company for ListFacts.
 type ListFilter struct {
 	CompanyID uuid.UUID
-	// Scope restricts the listing to facts in exactly that scope. Nil lists every scope in the company.
-	Scope  *domain.Scope
+	// Scope restricts the listing to facts in exactly that scope. It is
+	// required: a zero Scope is ErrInvalidInput.
+	Scope  domain.Scope
 	Tag    string
 	Status domain.FactStatus
 	Limit  int
@@ -84,8 +85,10 @@ type Store interface {
 	// InsertFact stores fact as active and, when supersedeID is set, marks that
 	// fact of the same company superseded by the new one in the same transaction.
 	InsertFact(ctx context.Context, fact domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error)
-	GetFact(ctx context.Context, id uuid.UUID) (*domain.Fact, error)
-	ArchiveFact(ctx context.Context, id uuid.UUID) error
+	// GetFact and ArchiveFact see only facts of companyID: a fact of another
+	// company is reported as ErrNotFound, exactly like a missing one.
+	GetFact(ctx context.Context, companyID, id uuid.UUID) (*domain.Fact, error)
+	ArchiveFact(ctx context.Context, companyID, id uuid.UUID) error
 	ListFacts(ctx context.Context, filter ListFilter) ([]domain.Fact, error)
 	FindSimilarInScope(ctx context.Context, params SimilarScopeQuery) ([]domain.ScoredFact, error)
 	SearchCascade(ctx context.Context, params CascadeSearchQuery) ([]domain.ScoredFact, error)

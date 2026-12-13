@@ -225,7 +225,7 @@ func testInsertAndGet(t *testing.T, st store.Store) {
 		inserted := insert(t, st, nf, nil)
 		nested["attempt"] = 99
 		inserted.Metadata["nested"].(map[string]any)["attempt"] = 77
-		got, err := st.GetFact(ctx, inserted.ID)
+		got, err := st.GetFact(ctx, o.company.ID, inserted.ID)
 		if err != nil {
 			t.Fatalf("GetFact: %v", err)
 		}
@@ -282,7 +282,7 @@ func testSupersede(t *testing.T, st store.Store) {
 	old := insert(t, st, newFact(o, scope, "pool size is 10", emb), nil)
 	replacement := insert(t, st, newFact(o, scope, "pool size is 20", emb), &old.ID)
 
-	got, err := st.GetFact(ctx, old.ID)
+	got, err := st.GetFact(ctx, o.company.ID, old.ID)
 	if err != nil || got.Status != domain.StatusSuperseded || got.SupersededBy == nil || *got.SupersededBy != replacement.ID {
 		t.Fatalf("superseded fact: got %+v, %v", got, err)
 	}
@@ -295,7 +295,7 @@ func testSupersede(t *testing.T, st store.Store) {
 	if _, err := st.InsertFact(ctx, newFact(o, scope, "hijack", emb), &foreign.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("supersede another company's fact: want ErrNotFound, got %v", err)
 	}
-	listed, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: &scope})
+	listed, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: scope})
 	if err != nil || len(listed) != 1 || listed[0].ID != replacement.ID {
 		t.Fatalf("after failed supersede, active facts = %v, %v; want only the replacement", ids(listed), err)
 	}
@@ -303,14 +303,25 @@ func testSupersede(t *testing.T, st store.Store) {
 
 func testArchive(t *testing.T, st store.Store) {
 	ctx := context.Background()
-	o := newOrg(t, st)
+	o, other := newOrg(t, st), newOrg(t, st)
 	emb := embedding(t, mainModel, 1, 0, 0, 0)
 	f := insert(t, st, newFact(o, domain.CompanyScope(), "to archive", emb), nil)
 
-	if err := st.ArchiveFact(ctx, f.ID); err != nil {
+	// Another company sees the fact as missing and cannot archive it.
+	if _, err := st.GetFact(ctx, other.company.ID, f.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("get another company's fact: want ErrNotFound, got %v", err)
+	}
+	if err := st.ArchiveFact(ctx, other.company.ID, f.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("archive another company's fact: want ErrNotFound, got %v", err)
+	}
+	if got, err := st.GetFact(ctx, o.company.ID, f.ID); err != nil || got.Status != domain.StatusActive {
+		t.Fatalf("after a foreign archive: got %+v, %v; want it still active", got, err)
+	}
+
+	if err := st.ArchiveFact(ctx, o.company.ID, f.ID); err != nil {
 		t.Fatalf("ArchiveFact: %v", err)
 	}
-	got, err := st.GetFact(ctx, f.ID)
+	got, err := st.GetFact(ctx, o.company.ID, f.ID)
 	if err != nil || got.Status != domain.StatusArchived {
 		t.Fatalf("archived fact: got %+v, %v", got, err)
 	}
@@ -323,10 +334,10 @@ func testArchive(t *testing.T, st store.Store) {
 	}
 
 	missing := uuid.New()
-	if err := st.ArchiveFact(ctx, missing); !errors.Is(err, domain.ErrNotFound) {
+	if err := st.ArchiveFact(ctx, o.company.ID, missing); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("archive unknown fact: want ErrNotFound, got %v", err)
 	}
-	if _, err := st.GetFact(ctx, missing); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := st.GetFact(ctx, o.company.ID, missing); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("get unknown fact: want ErrNotFound, got %v", err)
 	}
 }
@@ -346,7 +357,7 @@ func testTieBreak(t *testing.T, st store.Store) {
 	if err != nil || len(res) != 2 || res[0].Fact.ID != second.ID || res[1].Fact.ID != first.ID {
 		t.Fatalf("equal scores: got %v, %v; want newest first", scoredIDs(res), err)
 	}
-	listed, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID})
+	listed, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: domain.CompanyScope()})
 	if err != nil || len(listed) != 2 || listed[0].ID != second.ID {
 		t.Fatalf("list: got %v, %v; want newest first", ids(listed), err)
 	}
@@ -382,7 +393,7 @@ func testQueryEdgeCases(t *testing.T, st store.Store) {
 	company := []domain.Scope{domain.CompanyScope()}
 
 	var zeroScope domain.Scope
-	if _, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: &zeroScope}); !errors.Is(err, domain.ErrInvalidInput) {
+	if _, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: zeroScope}); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("ListFacts with zero scope: want ErrInvalidInput, got %v", err)
 	}
 	if _, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: o.company.ID, Scope: domain.CompanyScope()}); !errors.Is(err, domain.ErrInvalidInput) {

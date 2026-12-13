@@ -438,11 +438,11 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.GetFact(ctx, id)
+	return s.GetFact(ctx, nf.CompanyID, id)
 }
 
-func (s *Store) GetFact(ctx context.Context, id uuid.UUID) (*domain.Fact, error) {
-	row := s.pool.QueryRow(ctx, `SELECT `+factColumns+` FROM facts f `+factJoins+` WHERE f.id = $1`, id)
+func (s *Store) GetFact(ctx context.Context, companyID, id uuid.UUID) (*domain.Fact, error) {
+	row := s.pool.QueryRow(ctx, `SELECT `+factColumns+` FROM facts f `+factJoins+` WHERE f.id = $1 AND f.company_id = $2`, id, companyID)
 	f, err := scanFact(row)
 	if err != nil {
 		return nil, mapPGError(err)
@@ -450,12 +450,12 @@ func (s *Store) GetFact(ctx context.Context, id uuid.UUID) (*domain.Fact, error)
 	return &f, nil
 }
 
-func (s *Store) ArchiveFact(ctx context.Context, id uuid.UUID) error {
+func (s *Store) ArchiveFact(ctx context.Context, companyID, id uuid.UUID) error {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE facts
 		SET status = 'archived', updated_at = now()
-		WHERE id = $1
-	`, id)
+		WHERE id = $1 AND company_id = $2
+	`, id, companyID)
 	if err != nil {
 		return mapPGError(err)
 	}
@@ -478,13 +478,11 @@ func (s *Store) ListFacts(ctx context.Context, filter store.ListFilter) ([]domai
 
 	args := []any{filter.CompanyID, string(status)}
 	conds := []string{"f.company_id = $1", "f.status = $2", "(f.expires_at IS NULL OR f.expires_at > now())"}
-	if filter.Scope != nil {
-		cond, err := scopeCondition(*filter.Scope, &args)
-		if err != nil {
-			return nil, err
-		}
-		conds = append(conds, cond)
+	cond, err := scopeCondition(filter.Scope, &args)
+	if err != nil {
+		return nil, err
 	}
+	conds = append(conds, cond)
 	if filter.Tag != "" {
 		args = append(args, []string{filter.Tag})
 		conds = append(conds, fmt.Sprintf("f.tags @> $%d", len(args)))

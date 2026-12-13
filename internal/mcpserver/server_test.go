@@ -107,7 +107,19 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		t.Fatalf("list_facts failed: err=%v res=%+v", err, listRes)
 	}
 
-	// 5. archive_fact
+	// 5. archive_fact from another company fails and leaves the fact alone.
+	if _, err := svc.UpsertCompany(ctx, "globex", "Globex"); err != nil {
+		t.Fatalf("UpsertCompany globex: %v", err)
+	}
+	foreignRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "archive_fact",
+		Arguments: map[string]any{"id": stored.Fact.ID, "company": "globex"},
+	})
+	if err != nil || !foreignRes.IsError {
+		t.Fatalf("archive_fact from another company: want a tool error, got err=%v res=%+v", err, foreignRes)
+	}
+
+	// 6. archive_fact
 	archRes, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "archive_fact",
 		Arguments: map[string]any{
