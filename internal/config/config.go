@@ -29,6 +29,9 @@ type ServerConfig struct {
 	GeminiAPIKey        string
 	GeminiBaseURL       string
 	OllamaURL           string
+	// ExactSearchMaxFacts: PostgreSQL scopes with at most this many matching
+	// facts are searched exactly rather than through HNSW (ADR-0011). -1 means unset.
+	ExactSearchMaxFacts int
 	DefaultContext      domain.CallerContext
 }
 
@@ -102,6 +105,15 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 		return ServerConfig{}, err
 	}
 
+	exactMax := -1
+	if raw := strings.TrimSpace(getenv("PUNK_EXACT_SEARCH_MAX_FACTS")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			return ServerConfig{}, fmt.Errorf("invalid PUNK_EXACT_SEARCH_MAX_FACTS %q: must be a non-negative integer", raw)
+		}
+		exactMax = parsed
+	}
+
 	return ServerConfig{
 		ListenAddr:          listenAddr,
 		DatabaseURL:         dbURL,
@@ -115,6 +127,7 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 		GeminiAPIKey:        geminiKey,
 		GeminiBaseURL:       geminiBaseURL,
 		OllamaURL:           ollamaURL,
+		ExactSearchMaxFacts: exactMax,
 		DefaultContext:      loadDefaultContextFrom(getenv),
 	}, nil
 }

@@ -23,6 +23,7 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
 	cfg, err := config.LoadServerConfig()
 	if err != nil {
 		logger.Error("invalid server configuration", "error", err)
@@ -38,6 +39,8 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	var st store.Store
 	var closeStore func()
+	// readyCheck backs GET /readyz; nil (the memory store) means always ready.
+	var readyCheck func(context.Context) error
 
 	switch cfg.StorageBackend {
 	case "postgres":
@@ -45,13 +48,18 @@ func main() {
 			logger.Error("DATABASE_URL is required when PUNK_STORAGE=postgres")
 			os.Exit(1)
 		}
-		pgStore, err := postgres.New(ctx, cfg.DatabaseURL, emb.Dimensions())
+		var pgOpts []postgres.Option
+		if cfg.ExactSearchMaxFacts >= 0 {
+			pgOpts = append(pgOpts, postgres.WithExactSearchMaxFacts(cfg.ExactSearchMaxFacts))
+		}
+		pgStore, err := postgres.New(ctx, cfg.DatabaseURL, emb.Dimensions(), pgOpts...)
 		if err != nil {
 			logger.Error("failed to initialize postgres store", "error", err)
 			os.Exit(1)
 		}
 		st = pgStore
 		closeStore = pgStore.Close
+		readyCheck = pgStore.Ping
 	case "memory":
 		logger.Warn("running with in-memory store; facts will not persist across restarts (set DATABASE_URL for PostgreSQL)")
 		st = memory.New()
@@ -70,10 +78,13 @@ func main() {
 		return mcpserver.NewServer(svc, ctxDefaults)
 	}, nil)
 
+	// WriteTimeout is intentionally omitted because /mcp serves long-lived Streamable HTTP SSE streams.
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           api.NewServer(svc, cfg.APIKey, mcpHandler).Handler(),
+		Handler:           api.NewServer(svc, cfg.APIKey, mcpHandler, api.WithLogger(logger), api.WithReadinessCheck(readyCheck)).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

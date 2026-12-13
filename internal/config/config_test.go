@@ -16,7 +16,8 @@ func TestParseServerConfigDefaultsAndValidOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("empty env: %v", err)
 	}
-	if cfg.ListenAddr != ":8080" || cfg.StorageBackend != "memory" || cfg.EmbeddingProvider != "localhash" || cfg.EmbeddingDimensions != 0 {
+	if cfg.ListenAddr != ":8080" || cfg.StorageBackend != "memory" || cfg.EmbeddingProvider != "localhash" || cfg.EmbeddingDimensions != 0 ||
+		cfg.ExactSearchMaxFacts != -1 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 
@@ -31,19 +32,20 @@ func TestParseServerConfigDefaultsAndValidOverrides(t *testing.T) {
 	}
 
 	fullCfg, err := ParseServerConfig(envFromMap(map[string]string{
-		"PUNK_ADDR":            "127.0.0.1:9090",
-		"PUNK_STORAGE":         "memory",
-		"EMBEDDING_PROVIDER":   "OpenAI",
-		"OPENAI_API_KEY":       "sk-test",
-		"OPENAI_BASE_URL":      "https://proxy.example.com",
-		"EMBEDDING_DIMENSIONS": "1536",
-		"PUNK_COMPANY":         " acme ",
-		"PUNK_TEAM":            " checkout ",
+		"PUNK_ADDR":                   "127.0.0.1:9090",
+		"PUNK_STORAGE":                "memory",
+		"EMBEDDING_PROVIDER":          "OpenAI",
+		"OPENAI_API_KEY":              "sk-test",
+		"OPENAI_BASE_URL":             "https://proxy.example.com",
+		"EMBEDDING_DIMENSIONS":        "1536",
+		"PUNK_COMPANY":                " acme ",
+		"PUNK_TEAM":                   " checkout ",
+		"PUNK_EXACT_SEARCH_MAX_FACTS": " 250 ",
 	}))
 	if err != nil {
 		t.Fatalf("valid overrides: %v", err)
 	}
-	if fullCfg.ListenAddr != "127.0.0.1:9090" || fullCfg.EmbeddingProvider != "openai" || fullCfg.EmbeddingDimensions != 1536 ||
+	if fullCfg.ListenAddr != "127.0.0.1:9090" || fullCfg.EmbeddingProvider != "openai" || fullCfg.EmbeddingDimensions != 1536 || fullCfg.ExactSearchMaxFacts != 250 ||
 		fullCfg.DefaultContext.CompanySlug != "acme" || fullCfg.DefaultContext.TeamSlug != "checkout" {
 		t.Fatalf("unexpected parsed config: %+v", fullCfg)
 	}
@@ -67,6 +69,8 @@ func TestParseServerConfigRejectsInvalidInput(t *testing.T) {
 		{"openai url missing scheme", map[string]string{"OPENAI_BASE_URL": "api.openai.com"}},
 		{"gemini url ftp scheme", map[string]string{"GEMINI_BASE_URL": "ftp://example.com"}},
 		{"ollama malformed url", map[string]string{"OLLAMA_URL": "://bad"}},
+		{"non-numeric exact search max", map[string]string{"PUNK_EXACT_SEARCH_MAX_FACTS": "lots"}},
+		{"negative exact search max", map[string]string{"PUNK_EXACT_SEARCH_MAX_FACTS": "-1"}},
 	}
 
 	for _, tc := range cases {
@@ -127,5 +131,16 @@ func TestParseMCPClientConfig(t *testing.T) {
 		if _, err := ParseMCPClientConfig(envFromMap(map[string]string{"PUNK_URL": bad})); err == nil {
 			t.Fatalf("expected error for PUNK_URL=%q", bad)
 		}
+	}
+}
+
+func TestParseServerConfigExactSearchMaxFactsZero(t *testing.T) {
+	// 0 is a deliberate setting (always use HNSW), distinct from unset (-1).
+	cfg, err := ParseServerConfig(envFromMap(map[string]string{"PUNK_EXACT_SEARCH_MAX_FACTS": "0"}))
+	if err != nil {
+		t.Fatalf("PUNK_EXACT_SEARCH_MAX_FACTS=0: %v", err)
+	}
+	if cfg.ExactSearchMaxFacts != 0 {
+		t.Fatalf("ExactSearchMaxFacts = %d, want 0", cfg.ExactSearchMaxFacts)
 	}
 }
