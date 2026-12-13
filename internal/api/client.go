@@ -203,7 +203,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 			msg = strings.TrimSpace(string(raw))
 		}
 		switch resp.StatusCode {
-		case http.StatusBadRequest:
+		case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 			return fmt.Errorf("%w: %s", domain.ErrInvalidInput, msg)
 		case http.StatusUnauthorized:
 			return fmt.Errorf("%w: %s", domain.ErrUnauthorized, msg)

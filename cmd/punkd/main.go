@@ -23,6 +23,7 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
 	cfg := config.LoadServerConfig()
 
 	emb, err := embedder.NewFromConfig(cfg)
@@ -66,10 +67,18 @@ func main() {
 		return mcpserver.NewServer(svc, ctxDefaults)
 	}, nil)
 
+	var readyCheck func(context.Context) error
+	if pinger, ok := any(st).(interface{ Ping(context.Context) error }); ok {
+		readyCheck = pinger.Ping
+	}
+
+	// WriteTimeout is intentionally omitted because /mcp serves long-lived Streamable HTTP SSE streams.
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           api.NewServer(svc, cfg.APIKey, mcpHandler).Handler(),
+		Handler:           api.NewServer(svc, cfg.APIKey, mcpHandler, api.WithLogger(logger), api.WithReadinessCheck(readyCheck)).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
