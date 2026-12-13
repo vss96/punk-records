@@ -16,7 +16,11 @@ import (
 func main() {
 	// Stdio transport uses stdout strictly for JSON-RPC frames; log only to stderr.
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	cfg := config.LoadMCPClientConfig()
+	cfg, err := config.LoadMCPClientConfig()
+	if err != nil {
+		logger.Error("invalid mcp client configuration", "error", err)
+		os.Exit(1)
+	}
 
 	client := api.NewClient(cfg.ServerURL, cfg.APIKey, nil)
 	server := mcpserver.NewServer(client, cfg.DefaultContext)

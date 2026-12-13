@@ -1,0 +1,131 @@
+package config
+
+import (
+	"strconv"
+	"testing"
+
+	"pgregory.net/rapid"
+)
+
+func envFromMap(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func TestParseServerConfigDefaultsAndValidOverrides(t *testing.T) {
+	cfg, err := ParseServerConfig(envFromMap(nil))
+	if err != nil {
+		t.Fatalf("empty env: %v", err)
+	}
+	if cfg.ListenAddr != ":8080" || cfg.StorageBackend != "memory" || cfg.EmbeddingProvider != "localhash" || cfg.EmbeddingDimensions != 0 {
+		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+
+	pgCfg, err := ParseServerConfig(envFromMap(map[string]string{
+		"DATABASE_URL": "postgres://localhost:5432/punk",
+	}))
+	if err != nil {
+		t.Fatalf("postgres auto-select: %v", err)
+	}
+	if pgCfg.StorageBackend != "postgres" {
+		t.Fatalf("StorageBackend = %q, want postgres", pgCfg.StorageBackend)
+	}
+
+	fullCfg, err := ParseServerConfig(envFromMap(map[string]string{
+		"PUNK_ADDR":            "127.0.0.1:9090",
+		"PUNK_STORAGE":         "memory",
+		"EMBEDDING_PROVIDER":   "OpenAI",
+		"OPENAI_API_KEY":       "sk-test",
+		"OPENAI_BASE_URL":      "https://proxy.example.com",
+		"EMBEDDING_DIMENSIONS": "1536",
+		"PUNK_COMPANY":         " acme ",
+		"PUNK_TEAM":            " checkout ",
+	}))
+	if err != nil {
+		t.Fatalf("valid overrides: %v", err)
+	}
+	if fullCfg.ListenAddr != "127.0.0.1:9090" || fullCfg.EmbeddingProvider != "openai" || fullCfg.EmbeddingDimensions != 1536 ||
+		fullCfg.DefaultContext.CompanySlug != "acme" || fullCfg.DefaultContext.TeamSlug != "checkout" {
+		t.Fatalf("unexpected parsed config: %+v", fullCfg)
+	}
+}
+
+func TestParseServerConfigRejectsInvalidInput(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{"invalid addr missing port", map[string]string{"PUNK_ADDR": "8080"}},
+		{"postgres without DATABASE_URL", map[string]string{"PUNK_STORAGE": "postgres"}},
+		{"unknown storage backend", map[string]string{"PUNK_STORAGE": "sqlite"}},
+		{"unknown embedding provider", map[string]string{"EMBEDDING_PROVIDER": "cohere"}},
+		{"openai missing key", map[string]string{"EMBEDDING_PROVIDER": "openai"}},
+		{"gemini missing key", map[string]string{"EMBEDDING_PROVIDER": "gemini"}},
+		{"non-numeric dimensions", map[string]string{"EMBEDDING_DIMENSIONS": "abc"}},
+		{"zero dimensions", map[string]string{"EMBEDDING_DIMENSIONS": "0"}},
+		{"negative dimensions", map[string]string{"EMBEDDING_DIMENSIONS": "-5"}},
+		{"over-max dimensions", map[string]string{"EMBEDDING_DIMENSIONS": strconv.Itoa(MaxEmbeddingDimensions + 1)}},
+		{"openai url missing scheme", map[string]string{"OPENAI_BASE_URL": "api.openai.com"}},
+		{"gemini url ftp scheme", map[string]string{"GEMINI_BASE_URL": "ftp://example.com"}},
+		{"ollama malformed url", map[string]string{"OLLAMA_URL": "://bad"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseServerConfig(envFromMap(tc.env)); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestParseServerConfigDimensionsProperty(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		dim := rapid.IntRange(1, MaxEmbeddingDimensions).Draw(rt, "valid dim")
+		cfg, err := ParseServerConfig(envFromMap(map[string]string{
+			"EMBEDDING_DIMENSIONS": strconv.Itoa(dim),
+		}))
+		if err != nil || cfg.EmbeddingDimensions != dim {
+			rt.Fatalf("valid dim %d: got %d, %v", dim, cfg.EmbeddingDimensions, err)
+		}
+
+		bad := rapid.OneOf(
+			rapid.StringMatching(`[a-zA-Z!@#]{1,8}`),
+			rapid.Just("0"),
+			rapid.Just(strconv.Itoa(rapid.IntRange(-1000, 0).Draw(rt, "non-positive"))),
+			rapid.Just(strconv.Itoa(rapid.IntRange(MaxEmbeddingDimensions+1, MaxEmbeddingDimensions+10000).Draw(rt, "too big"))),
+		).Draw(rt, "invalid dim")
+		if _, err := ParseServerConfig(envFromMap(map[string]string{
+			"EMBEDDING_DIMENSIONS": bad,
+		})); err == nil {
+			rt.Fatalf("expected error for EMBEDDING_DIMENSIONS=%q", bad)
+		}
+	})
+}
+
+func TestParseMCPClientConfig(t *testing.T) {
+	cfg, err := ParseMCPClientConfig(envFromMap(nil))
+	if err != nil {
+		t.Fatalf("default MCP client config: %v", err)
+	}
+	if cfg.ServerURL != "http://localhost:8080" {
+		t.Fatalf("ServerURL = %q, want http://localhost:8080", cfg.ServerURL)
+	}
+
+	cfg, err = ParseMCPClientConfig(envFromMap(map[string]string{
+		"PUNK_URL":     "https://punk.internal:8443///",
+		"PUNK_API_KEY": " tok ",
+		"PUNK_USER":    " alice ",
+	}))
+	if err != nil {
+		t.Fatalf("valid MCP client config: %v", err)
+	}
+	if cfg.ServerURL != "https://punk.internal:8443" || cfg.APIKey != "tok" || cfg.DefaultContext.User != "alice" {
+		t.Fatalf("unexpected MCP config: %+v", cfg)
+	}
+
+	for _, bad := range []string{"localhost:8080", "ftp://localhost:8080", "://bad", "http://"} {
+		if _, err := ParseMCPClientConfig(envFromMap(map[string]string{"PUNK_URL": bad})); err == nil {
+			t.Fatalf("expected error for PUNK_URL=%q", bad)
+		}
+	}
+}
