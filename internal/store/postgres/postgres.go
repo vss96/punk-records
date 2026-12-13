@@ -100,6 +100,10 @@ func New(ctx context.Context, databaseURL string, embeddingDim int, opts ...Opti
 	if err != nil {
 		return nil, fmt.Errorf("create pgx pool: %w", err)
 	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("ping postgres pool: %w", err)
+	}
 
 	st := &Store{pool: pool, exactSearchMaxFacts: DefaultExactSearchMaxFacts}
 	for _, opt := range opts {
@@ -119,6 +123,11 @@ func (s *Store) Close() {
 	}
 }
 
+// Ping verifies connectivity to the underlying PostgreSQL pool.
+func (s *Store) Ping(ctx context.Context) error {
+	return s.pool.Ping(ctx)
+}
+
 // EnsureVectorIndex creates a partial HNSW cosine index for embeddingDim if 1 <= embeddingDim <= 2000.
 func (s *Store) EnsureVectorIndex(ctx context.Context, embeddingDim int) error {
 	if embeddingDim <= 0 || embeddingDim > 2000 {
@@ -130,10 +139,19 @@ func (s *Store) EnsureVectorIndex(ctx context.Context, embeddingDim int) error {
 		 WHERE embedding_dim = %d AND status = 'active'`,
 		embeddingDim, embeddingDim, embeddingDim,
 	)
-	if _, err := s.pool.Exec(ctx, query); err != nil {
-		return fmt.Errorf("create HNSW index for dim %d: %w", embeddingDim, err)
+	// Under the migration lock: concurrent CREATE INDEX IF NOT EXISTS calls on
+	// the same name can still fail with a duplicate key in pg_class.
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire connection for HNSW index: %w", err)
 	}
-	return nil
+	defer conn.Release()
+	return withMigrationLock(ctx, conn.Conn(), func() error {
+		if _, err := conn.Exec(ctx, query); err != nil {
+			return fmt.Errorf("create HNSW index for dim %d: %w", embeddingDim, err)
+		}
+		return nil
+	})
 }
 
 func (s *Store) UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error) {
