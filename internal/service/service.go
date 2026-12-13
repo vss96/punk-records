@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,7 +40,11 @@ func New(st store.Store, emb embedder.Provider) *Service {
 // ResolveContext resolves caller org slugs into a ResolvedContext, deriving the
 // parent unit from the team when TeamSlug is provided.
 func (s *Service) ResolveContext(ctx context.Context, caller domain.CallerContext) (domain.ResolvedContext, error) {
-	co, err := s.resolveCompany(ctx, caller)
+	companySlug := strings.TrimSpace(caller.CompanySlug)
+	if companySlug == "" {
+		return domain.ResolvedContext{}, fmt.Errorf("company slug is required: %w", domain.ErrInvalidInput)
+	}
+	co, err := s.store.GetCompanyBySlug(ctx, companySlug)
 	if err != nil {
 		return domain.ResolvedContext{}, err
 	}
@@ -188,6 +193,13 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 	if err != nil {
 		return nil, err
 	}
+	// Superseding retires the old fact, so it must be on the caller's path,
+	// like an archive. (A dedup supersede picks a fact in scope, which is.)
+	if input.SupersedesFactID != nil {
+		if _, err := s.factOnPath(ctx, resolved, *input.SupersedesFactID); err != nil {
+			return nil, err
+		}
+	}
 
 	emb, err := embedder.Embed(ctx, s.embedder, req.textToEmbed(), embedder.TaskDocument)
 	if err != nil {
@@ -275,34 +287,42 @@ func (s *Service) SearchFacts(ctx context.Context, input domain.SearchFactsInput
 	})
 }
 
-// resolveCompany looks up the caller's company, which every fact operation requires.
-func (s *Service) resolveCompany(ctx context.Context, caller domain.CallerContext) (*domain.Company, error) {
-	companySlug := strings.TrimSpace(caller.CompanySlug)
-	if companySlug == "" {
-		return nil, fmt.Errorf("company slug is required: %w", domain.ErrInvalidInput)
-	}
-	return s.store.GetCompanyBySlug(ctx, companySlug)
-}
-
-// GetFact fetches a single fact of the caller's company by UUID. A fact of
-// another company is reported as ErrNotFound, like a missing one. Only the
-// company in the caller context is checked.
-func (s *Service) GetFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error) {
-	co, err := s.resolveCompany(ctx, caller)
+// factOnPath fetches fact id if it is on the caller's path: in the caller's
+// company and in one of the scopes of resolved.Path(). Any other fact is
+// ErrNotFound, exactly like a missing one (ADR-0011).
+func (s *Service) factOnPath(ctx context.Context, resolved domain.ResolvedContext, id uuid.UUID) (*domain.Fact, error) {
+	f, err := s.store.GetFact(ctx, resolved.CompanyID, id)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetFact(ctx, co.ID, id)
+	if !slices.Contains(resolved.Path(), f.Scope) {
+		return nil, fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
+	}
+	return f, nil
 }
 
-// ArchiveFact marks a fact of the caller's company as archived so it no longer
-// appears in searches. A fact of another company is reported as ErrNotFound.
+// GetFact fetches a single fact on the caller's path by UUID. Any other fact,
+// in another company or in an off-path scope, is reported as ErrNotFound.
+func (s *Service) GetFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error) {
+	resolved, err := s.ResolveContext(ctx, caller)
+	if err != nil {
+		return nil, err
+	}
+	return s.factOnPath(ctx, resolved, id)
+}
+
+// ArchiveFact marks a fact on the caller's path as archived so it no longer
+// appears in searches. Any other fact is reported as ErrNotFound.
 func (s *Service) ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error {
-	co, err := s.resolveCompany(ctx, caller)
+	resolved, err := s.ResolveContext(ctx, caller)
 	if err != nil {
 		return err
 	}
-	return s.store.ArchiveFact(ctx, co.ID, id)
+	// Checking before archiving is race-free: a fact's company and scope never change.
+	if _, err := s.factOnPath(ctx, resolved, id); err != nil {
+		return err
+	}
+	return s.store.ArchiveFact(ctx, resolved.CompanyID, id)
 }
 
 // ListFacts lists active facts for a resolved caller context and optional scope filter.

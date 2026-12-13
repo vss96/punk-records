@@ -234,12 +234,7 @@ func (s *Server) handleSearchFacts(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListFacts(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	caller := ContextFromHeaders(r).Merge(domain.CallerContext{
-		CompanySlug:  q.Get("company"),
-		TeamSlug:     q.Get("team"),
-		UnitSlug:     q.Get("unit"),
-		FunctionSlug: q.Get("function"),
-	})
+	caller := queryCaller(r)
 
 	limit := 0
 	if raw := q.Get("limit"); raw != "" {
@@ -280,7 +275,7 @@ func (s *Server) handleGetFact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, domain.ErrInvalidInput)
 		return
 	}
-	fact, err := s.svc.GetFact(r.Context(), factCaller(r), id)
+	fact, err := s.svc.GetFact(r.Context(), queryCaller(r), id)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -294,17 +289,23 @@ func (s *Server) handleArchiveFact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, domain.ErrInvalidInput)
 		return
 	}
-	if err := s.svc.ArchiveFact(r.Context(), factCaller(r), id); err != nil {
+	if err := s.svc.ArchiveFact(r.Context(), queryCaller(r), id); err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "archived"})
 }
 
-// factCaller is the caller context of a request for one fact by ID: the
-// company comes from the `company` query parameter, else X-Punk-Company.
-func factCaller(r *http.Request) domain.CallerContext {
-	return ContextFromHeaders(r).Merge(domain.CallerContext{CompanySlug: r.URL.Query().Get("company")})
+// queryCaller is the caller context of a GET-style request: the `company`,
+// `team`, `unit`, and `function` query parameters, else the X-Punk-* headers.
+func queryCaller(r *http.Request) domain.CallerContext {
+	q := r.URL.Query()
+	return ContextFromHeaders(r).Merge(domain.CallerContext{
+		CompanySlug:  q.Get("company"),
+		TeamSlug:     q.Get("team"),
+		UnitSlug:     q.Get("unit"),
+		FunctionSlug: q.Get("function"),
+	})
 }
 
 // ContextFromHeaders extracts optional organizational context from X-Punk-* HTTP headers.

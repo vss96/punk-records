@@ -171,6 +171,7 @@ Other fields:
 
 - To correct a fact, store the corrected version with `supersedes_fact_id`. The old one is marked `superseded` and points at the new one. Give the correction the original's `scope_type` (and its team, unit, or function, if your context differs). Otherwise it lands in your team by default, and everyone else who relied on the original loses it without seeing the correction.
 - To retire a fact that is simply wrong or obsolete, use `archive_fact` with its `id`.
+- You can only archive or supersede a fact on your own path (your team, unit, function, or company). To retire another team's fact, ask that team, or act from a context that includes it.
 - `list_facts` shows the active facts in a scope (your team by default over MCP), newest first.
 
 ### Suggested agent instructions
@@ -190,7 +191,7 @@ If a fact you found is wrong, store the correction with supersedes_fact_id set t
 | --- | --- |
 | `401 Unauthorized` | `PUNK_API_KEY` is set on `punkd`; send `Authorization: Bearer <key>` (or set `PUNK_API_KEY` for `punk-mcp`). |
 | `404 not found` when storing or searching | A company, team, unit, or function in the caller context doesn't exist: the org isn't seeded, or a slug is misspelled. See [Model your org](#model-your-org). |
-| `404 not found` when getting or archiving a fact by `id` | The fact doesn't exist, or it belongs to a different company than the one in your context. Check `company` / `X-Punk-Company`. |
+| `404 not found` when getting, archiving, or superseding a fact by `id` | The fact doesn't exist, or it isn't on your path: another company, a sibling team, or a function you're not in. Check your `company`, `team`, and `function` context. |
 | `400` with `company slug is required` | The call has no company. Set `PUNK_COMPANY` / `X-Punk-Company`, or pass `company`. |
 | `400` with `scope_type is required when no team is in context` or `scope needs a team` | The call (a store or a listing) has no team. Set `PUNK_TEAM` / `X-Punk-Team`, pass `team`, or pick another `scope_type`. |
 | `400` with `team "x" belongs to unit "a", not "b"` | The context names both a team and a unit that disagree. Drop the unit; it is derived from the team. |

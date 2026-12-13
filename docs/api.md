@@ -26,7 +26,7 @@ Each field of the caller context comes from the first place that sets it:
 | --- | --- | --- |
 | `domain.ErrInvalidInput` | `400 Bad Request` | Missing required fields, an invalid UUID or `scope_type`, a scope the caller context can't fill, a team/unit mismatch, or a value out of range (see below). |
 | `domain.ErrUnauthorized` | `401 Unauthorized` | Missing or invalid Bearer token when `PUNK_API_KEY` is configured. |
-| `domain.ErrNotFound` | `404 Not Found` | Company, unit, team, function, fact, or `supersedes_fact_id` does not exist. |
+| `domain.ErrNotFound` | `404 Not Found` | Company, unit, team, function, fact, or `supersedes_fact_id` does not exist, or the fact is not on the caller's path. |
 | `domain.ErrConflict` | `409 Conflict` | Database uniqueness constraint violation. |
 | Unexpected errors | `500 Internal Server Error` | Unhandled storage or embedding failure. |
 
@@ -149,13 +149,13 @@ List active facts in one scope (`200 OK`).
 - `scope_type` defaults to `team`, the caller's own team. With no `scope_type` and no team in context the request is `400` (`scope_type is required when no team is in context`); there is no listing across every scope of a company.
 
 #### `GET /api/v1/facts/{id}`
-Fetch a single fact of the caller's company by UUID (`200 OK`).
-- The company comes from the `company` query parameter, else `X-Punk-Company`; with neither the request is `400`.
-- A fact of another company is `404`, exactly like a missing one.
+Fetch a single fact on the caller's path by UUID (`200 OK`): a fact of the caller's team, unit, function, or company.
+- Query params: `company`, `team`, `unit`, `function`, each falling back to its `X-Punk-*` header. With no company the request is `400`.
+- A fact of another company, or of a scope off the caller's path (a sibling team, another function), is `404`, exactly like a missing one.
 
 #### `POST /api/v1/facts/{id}/archive`
-Mark a fact of the caller's company `archived` (`200 OK`, `{"status": "archived"}`).
-- The company is named as for `GET /api/v1/facts/{id}`; a fact of another company is `404` and is left unchanged.
+Mark a fact on the caller's path `archived` (`200 OK`, `{"status": "archived"}`).
+- The context is named as for `GET /api/v1/facts/{id}`; a fact off the caller's path is `404` and is left unchanged.
 
 ---
 
@@ -168,7 +168,7 @@ Available both over **Streamable HTTP** (`POST/GET /mcp` on `punkd`) and **stdio
 | `search_facts` | Weighted upward cascade search (`team > unit > function > company`). | `query` (required), `team_only`, `scopes`, `tags`, `limit`, `min_similarity`, org overrides (`company`, `team`, `unit`, `function`) |
 | `store_fact` | Store and embed a fact (defaults to `team` scope). | `content` (required), `scope_type`, `summary`, `tags`, `metadata`, `confidence`, `ttl_hours`, `supersedes_fact_id`, `dedup_mode`, context overrides |
 | `list_facts` | List active facts in a scope (defaults to `team`). | `scope_type`, `tag`, `limit`, `offset`, org overrides |
-| `archive_fact` | Archive an outdated or incorrect fact of the session's company. | `id` (required UUID), `company` (optional override) |
+| `archive_fact` | Archive an outdated or incorrect fact on the caller's path. | `id` (required UUID), context overrides |
 | `get_org_hierarchy` | Inspect available units, teams, functions, and active session defaults. | `company` (optional override) |
 
 Note: All MCP tool responses populate both human-readable `TextContent` and schema-validated `StructuredContent` using string-encoded UUIDs.

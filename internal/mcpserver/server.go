@@ -372,8 +372,11 @@ func registerListFacts(server *mcp.Server, backend Backend, defaults domain.Call
 }
 
 type archiveFactArgs struct {
-	ID      string `json:"id" jsonschema:"UUID of the fact to archive"`
-	Company string `json:"company,omitempty" jsonschema:"Company slug override"`
+	ID       string `json:"id" jsonschema:"UUID of the fact to archive"`
+	Company  string `json:"company,omitempty" jsonschema:"Company slug override"`
+	Team     string `json:"team,omitempty" jsonschema:"Team slug override"`
+	Unit     string `json:"unit,omitempty" jsonschema:"Unit slug override"`
+	Function string `json:"function,omitempty" jsonschema:"Function slug override"`
 }
 
 type archiveFactOut struct {
@@ -384,13 +387,18 @@ type archiveFactOut struct {
 func registerArchiveFact(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "archive_fact",
-		Description: "Archive an outdated or incorrect fact by its UUID so it no longer appears in search results.",
+		Description: "Archive an outdated or incorrect fact on your org path (your team, unit, function, or company) by its UUID so it no longer appears in search results.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args archiveFactArgs) (*mcp.CallToolResult, archiveFactOut, error) {
 		id, err := uuid.Parse(strings.TrimSpace(args.ID))
 		if err != nil {
 			return nil, archiveFactOut{}, fmt.Errorf("invalid fact id: %w", err)
 		}
-		caller := defaults.Merge(domain.CallerContext{CompanySlug: args.Company})
+		caller := defaults.Merge(domain.CallerContext{
+			CompanySlug:  args.Company,
+			TeamSlug:     args.Team,
+			UnitSlug:     args.Unit,
+			FunctionSlug: args.Function,
+		})
 		if err := backend.ArchiveFact(ctx, caller, id); err != nil {
 			return nil, archiveFactOut{}, err
 		}

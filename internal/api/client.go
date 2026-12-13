@@ -98,19 +98,7 @@ func (c *Client) SearchFacts(ctx context.Context, input domain.SearchFactsInput)
 }
 
 func (c *Client) ListFacts(ctx context.Context, input domain.ListFactsInput) ([]domain.Fact, error) {
-	q := url.Values{}
-	if input.Context.CompanySlug != "" {
-		q.Set("company", input.Context.CompanySlug)
-	}
-	if input.Context.TeamSlug != "" {
-		q.Set("team", input.Context.TeamSlug)
-	}
-	if input.Context.UnitSlug != "" {
-		q.Set("unit", input.Context.UnitSlug)
-	}
-	if input.Context.FunctionSlug != "" {
-		q.Set("function", input.Context.FunctionSlug)
-	}
+	q := callerQuery(input.Context)
 	if input.ScopeType != "" {
 		q.Set("scope_type", string(input.ScopeType))
 	}
@@ -136,7 +124,7 @@ func (c *Client) ListFacts(ctx context.Context, input domain.ListFactsInput) ([]
 	return resp.Facts, nil
 }
 
-// GetFact fetches a fact of the caller's company by UUID.
+// GetFact fetches a fact on the caller's path by UUID.
 func (c *Client) GetFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error) {
 	var out domain.Fact
 	path := factPath(caller, id, "")
@@ -146,19 +134,36 @@ func (c *Client) GetFact(ctx context.Context, caller domain.CallerContext, id uu
 	return &out, nil
 }
 
-// ArchiveFact archives a fact of the caller's company by UUID.
+// ArchiveFact archives a fact on the caller's path by UUID.
 func (c *Client) ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error {
 	return c.doJSON(ctx, http.MethodPost, factPath(caller, id, "/archive"), nil, nil)
 }
 
-// factPath is the URL of one fact (plus suffix), naming the caller's company
-// in the query so the server can confine the lookup to it.
+// factPath is the URL of one fact (plus suffix), naming the caller's org
+// context in the query so the server can confine the lookup to its path.
 func factPath(caller domain.CallerContext, id uuid.UUID, suffix string) string {
 	path := "/api/v1/facts/" + id.String() + suffix
-	if company := strings.TrimSpace(caller.CompanySlug); company != "" {
-		path += "?" + url.Values{"company": {company}}.Encode()
+	if q := callerQuery(caller).Encode(); q != "" {
+		path += "?" + q
 	}
 	return path
+}
+
+// callerQuery encodes the org slugs of caller as query parameters, the form
+// the server's queryCaller reads.
+func callerQuery(caller domain.CallerContext) url.Values {
+	q := url.Values{}
+	for key, v := range map[string]string{
+		"company":  caller.CompanySlug,
+		"team":     caller.TeamSlug,
+		"unit":     caller.UnitSlug,
+		"function": caller.FunctionSlug,
+	} {
+		if v = strings.TrimSpace(v); v != "" {
+			q.Set(key, v)
+		}
+	}
+	return q
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, body any, out any) error {

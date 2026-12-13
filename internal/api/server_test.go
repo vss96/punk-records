@@ -157,17 +157,22 @@ func TestHTTPAPILifecycleAndAuth(t *testing.T) {
 	if _, err := client.GetFact(ctx, domain.CallerContext{}, storedTeam.Fact.ID); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("GetFact with no company: want ErrInvalidInput, got %v", err)
 	}
-	// The X-Punk-Company header names the company too.
+	// The X-Punk-* headers name the context too.
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://punkd.local/api/v1/facts/"+storedTeam.Fact.ID.String(), nil)
 	req.Header.Set("Authorization", "Bearer secret-token")
 	req.Header.Set("X-Punk-Company", "acme")
+	req.Header.Set("X-Punk-Team", "checkout")
 	resp, err = httpCli.Do(req)
 	if err != nil {
 		t.Fatalf("GET fact with header: %v", err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET fact with X-Punk-Company: status %d, want 200", resp.StatusCode)
+		t.Fatalf("GET fact with X-Punk-Company and X-Punk-Team: status %d, want 200", resp.StatusCode)
+	}
+	// Without the team, the team fact is off the caller's path.
+	if _, err := client.GetFact(ctx, domain.CallerContext{CompanySlug: "acme"}, storedTeam.Fact.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("GetFact of a team fact with company-only context: want ErrNotFound, got %v", err)
 	}
 	got, err := client.GetFact(ctx, caller, storedTeam.Fact.ID)
 	if err != nil || got.Status != domain.StatusActive {

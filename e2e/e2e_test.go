@@ -166,7 +166,7 @@ func runScenario(t *testing.T, storageEnv []string) {
 	if replaced.SupersededID != teamFact.Fact.ID {
 		t.Fatalf("supersede = %+v, want it to replace %s", replaced, teamFact.Fact.ID)
 	}
-	old, err := admin.GetFact(ctx, domain.CallerContext{CompanySlug: company}, uuid.MustParse(teamFact.Fact.ID))
+	old, err := admin.GetFact(ctx, domain.CallerContext{CompanySlug: company, TeamSlug: "checkout"}, uuid.MustParse(teamFact.Fact.ID))
 	if err != nil || old.Status != domain.StatusSuperseded {
 		t.Fatalf("superseded fact over REST: %+v, %v", old, err)
 	}

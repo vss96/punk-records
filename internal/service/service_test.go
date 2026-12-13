@@ -368,9 +368,8 @@ func TestFactAccessIsCompanyScoped(t *testing.T) {
 		}
 	}
 
-	// The owning company still sees it active; a stale team in its context
-	// does not matter, because only the company is checked.
-	got, err := svc.GetFact(ctx, domain.CallerContext{CompanySlug: "acme", TeamSlug: "no-such-team"}, id)
+	// The owning team still sees it active.
+	got, err := svc.GetFact(ctx, acme, id)
 	if err != nil || got.Status != domain.StatusActive {
 		t.Fatalf("GetFact from owner: got %+v, %v; want active", got, err)
 	}
@@ -407,5 +406,56 @@ func TestListFactsDefaultsToCallerTeam(t *testing.T) {
 	company, err := svc.ListFacts(ctx, domain.ListFactsInput{Context: domain.CallerContext{CompanySlug: "acme"}, ScopeType: domain.ScopeCompany})
 	if err != nil || len(company) != 1 {
 		t.Fatalf("ListFacts company scope: got %v, %v; want the one company fact", company, err)
+	}
+}
+
+// Get, archive, and supersede by ID reach only facts on the caller's path
+// (ADR-0011): a sibling team's or another function's fact is ErrNotFound,
+// like a missing one, and is left unchanged.
+func TestFactAccessByIDIsPathScoped(t *testing.T) {
+	ctx := context.Background()
+	svc := setupTestService(t)
+	checkoutEng := domain.CallerContext{CompanySlug: "acme", TeamSlug: "checkout", FunctionSlug: "engineering"}
+	ledgerProduct := domain.CallerContext{CompanySlug: "acme", TeamSlug: "ledger", FunctionSlug: "product"}
+	store := func(caller domain.CallerContext, scope domain.ScopeType, content string) domain.Fact {
+		t.Helper()
+		res, err := svc.StoreFact(ctx, domain.StoreFactInput{Context: caller, ScopeType: scope, Content: content})
+		if err != nil {
+			t.Fatalf("StoreFact %q: %v", content, err)
+		}
+		return res.Fact
+	}
+	ledgerFact := store(ledgerProduct, domain.ScopeTeam, "ledger closes books at midnight")
+	productFact := store(ledgerProduct, domain.ScopeFunction, "product reviews specs on fridays")
+	unitFact := store(ledgerProduct, domain.ScopeUnit, "payments on-call rotates weekly")
+	companyFact := store(ledgerProduct, domain.ScopeCompany, "acme ships from main")
+
+	for _, off := range []domain.Fact{ledgerFact, productFact} {
+		if _, err := svc.GetFact(ctx, checkoutEng, off.ID); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("GetFact of off-path %s fact: want ErrNotFound, got %v", off.Scope.Type(), err)
+		}
+		if err := svc.ArchiveFact(ctx, checkoutEng, off.ID); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("ArchiveFact of off-path %s fact: want ErrNotFound, got %v", off.Scope.Type(), err)
+		}
+		id := off.ID
+		if _, err := svc.StoreFact(ctx, domain.StoreFactInput{Context: checkoutEng, Content: "takeover " + off.Content, SupersedesFactID: &id}); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("superseding off-path %s fact: want ErrNotFound, got %v", off.Scope.Type(), err)
+		}
+		if got, err := svc.GetFact(ctx, ledgerProduct, off.ID); err != nil || got.Status != domain.StatusActive {
+			t.Errorf("off-path %s fact after foreign attempts: got %+v, %v; want active", off.Scope.Type(), got, err)
+		}
+	}
+	// A caller naming only the company reaches only company-wide facts.
+	if _, err := svc.GetFact(ctx, domain.CallerContext{CompanySlug: "acme"}, ledgerFact.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("GetFact of a team fact with company-only context: want ErrNotFound, got %v", err)
+	}
+	// Facts on the caller's path stay reachable: the shared unit and the company.
+	for _, on := range []domain.Fact{unitFact, companyFact} {
+		if _, err := svc.GetFact(ctx, checkoutEng, on.ID); err != nil {
+			t.Errorf("GetFact of on-path %s fact: %v", on.Scope.Type(), err)
+		}
+	}
+	if err := svc.ArchiveFact(ctx, checkoutEng, unitFact.ID); err != nil {
+		t.Errorf("ArchiveFact of the caller's unit fact: %v", err)
 	}
 }
