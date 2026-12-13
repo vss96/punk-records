@@ -75,6 +75,7 @@ go run ./cmd/punkd
 | `PUNK_ADDR` | `:8080` | Listen address. |
 | `DATABASE_URL` | unset | PostgreSQL URL. Unset means the in-memory store. |
 | `PUNK_STORAGE` | `postgres` if `DATABASE_URL` is set, else `memory` | Force a storage backend. |
+| `PUNK_EXACT_SEARCH_MAX_FACTS` | `1000` | PostgreSQL only. Searches rank a scope with at most this many matching facts by exact distance, and larger scopes through the HNSW index. Duplicate checks are always exact. See [ADR-0011](adr/0011-exact-dedup-and-guarded-hnsw-cascade-search.md). |
 | `PUNK_API_KEY` | unset | When set, every `/api/v1/*` and `/mcp` request needs `Authorization: Bearer <key>`. Set it anywhere other than your laptop. |
 | `EMBEDDING_PROVIDER` | `localhash` | `localhash` (tests and demos only), `openai`, `gemini`, or `ollama`. |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | per provider | Override the model and vector size. Changing either hides facts stored under the old ones. |
