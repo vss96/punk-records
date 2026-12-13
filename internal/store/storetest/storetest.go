@@ -334,8 +334,8 @@ func testArchive(t *testing.T, st store.Store) {
 		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
 		Limit: 10, Weights: domain.DefaultScopeWeights(),
 	})
-	if err != nil || len(res) != 0 {
-		t.Fatalf("search after archive: %v, %v; want nothing", res, err)
+	if err != nil || res == nil || len(res) != 0 {
+		t.Fatalf("search after archive: %v (nil=%v), %v; want empty non-nil slice", res, res == nil, err)
 	}
 
 	missing := uuid.New()
@@ -406,19 +406,19 @@ func testQueryEdgeCases(t *testing.T, st store.Store) {
 		t.Fatalf("similar search with zero scope: want ErrInvalidInput, got %v", err)
 	}
 	if _, err := st.Search(ctx, store.SearchQuery{CompanyID: o.company.ID, Scopes: company, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
-		t.Fatalf("SearchCascade without a query: want ErrInvalidInput, got %v", err)
+		t.Fatalf("Search without a query: want ErrInvalidInput, got %v", err)
 	}
 	if _, err := st.Search(ctx, store.SearchQuery{CompanyID: o.company.ID, Scopes: []domain.Scope{zeroScope}, Query: emb, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
-		t.Fatalf("SearchCascade with zero scope: want ErrInvalidInput, got %v", err)
+		t.Fatalf("Search with zero scope: want ErrInvalidInput, got %v", err)
 	}
-	if res, err := st.Search(ctx, store.SearchQuery{CompanyID: o.company.ID, Query: emb}); err != nil || len(res) != 0 {
-		t.Fatalf("SearchCascade with no scopes: got %v, %v; want no results", scoredIDs(res), err)
+	if res, err := st.Search(ctx, store.SearchQuery{CompanyID: o.company.ID, Query: emb}); err != nil || res == nil || len(res) != 0 {
+		t.Fatalf("Search with no scopes: got %v (nil=%v), %v; want empty non-nil slice", scoredIDs(res), res == nil, err)
 	}
 	res, err := st.Search(ctx, store.SearchQuery{
 		CompanyID: o.company.ID, Scopes: company, Query: emb, Limit: math.MaxInt/2 + 1, Weights: domain.DefaultScopeWeights(),
 	})
 	if err != nil || len(res) != 1 {
-		t.Fatalf("SearchCascade with a huge limit: got %v, %v; want the one fact", scoredIDs(res), err)
+		t.Fatalf("Search with a huge limit: got %v, %v; want the one fact", scoredIDs(res), err)
 	}
 }
 

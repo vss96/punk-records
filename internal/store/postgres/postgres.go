@@ -291,7 +291,7 @@ func (s *Store) Search(ctx context.Context, params store.SearchQuery) ([]domain.
 	}
 	defer rows.Close()
 
-	var out []domain.ScoredFact
+	out := []domain.ScoredFact{}
 	for rows.Next() {
 		var sf domain.ScoredFact
 		if err := scanFactInto(rows, &sf.Fact, &sf.Similarity, &sf.ScopeWeight, &sf.FinalScore); err != nil {

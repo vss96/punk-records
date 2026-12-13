@@ -36,12 +36,6 @@ func New(st store.Store, emb embedder.Embedder) *Service {
 	}
 }
 
-// ResolveContext resolves caller org slugs into a ResolvedContext, deriving the
-// parent unit from the team when TeamSlug is provided.
-func (s *Service) ResolveContext(ctx context.Context, caller domain.CallerContext) (domain.ResolvedContext, error) {
-	return s.store.ResolveContext(ctx, caller)
-}
-
 // UpsertCompany creates or updates a company.
 func (s *Service) UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error) {
 	return s.store.UpsertCompany(ctx, slug, name)
@@ -93,7 +87,7 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := s.ResolveContext(ctx, input.Context)
+	resolved, err := s.store.ResolveContext(ctx, input.Context)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +151,7 @@ func (s *Service) SearchFacts(ctx context.Context, input domain.SearchFactsInput
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := s.ResolveContext(ctx, input.Context)
+	resolved, err := s.store.ResolveContext(ctx, input.Context)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +212,7 @@ func (s *Service) ListFacts(ctx context.Context, input domain.ListFactsInput) ([
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := s.ResolveContext(ctx, input.Context)
+	resolved, err := s.store.ResolveContext(ctx, input.Context)
 	if err != nil {
 		return nil, err
 	}

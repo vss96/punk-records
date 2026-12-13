@@ -182,7 +182,7 @@ func (s *Store) Search(_ context.Context, params store.SearchQuery) ([]domain.Sc
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var combined []domain.ScoredFact
+	combined := []domain.ScoredFact{}
 	for _, scope := range params.Scopes {
 		weight := params.Weights.WeightFor(scope.Type())
 		combined = append(combined, s.nearestInScopeLocked(params.CompanyID, scope, params.Query, params.Tags, params.MinSimilarity, perScopeLimit, weight)...)

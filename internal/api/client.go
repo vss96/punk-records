@@ -54,8 +54,11 @@ func (c *Client) ListCompanies(ctx context.Context) ([]domain.Company, error) {
 }
 
 func (c *Client) UpsertUnit(ctx context.Context, companySlug, slug, name string) (*domain.Unit, error) {
+	path, err := companyPath(companySlug, "/units")
+	if err != nil {
+		return nil, err
+	}
 	var out domain.Unit
-	path := fmt.Sprintf("/api/v1/companies/%s/units", url.PathEscape(companySlug))
 	if err := c.doJSON(ctx, http.MethodPost, path, slugNameReq{Slug: slug, Name: name}, nil, &out); err != nil {
 		return nil, err
 	}
@@ -63,10 +66,13 @@ func (c *Client) UpsertUnit(ctx context.Context, companySlug, slug, name string)
 }
 
 func (c *Client) ListUnits(ctx context.Context, companySlug string) ([]domain.Unit, error) {
+	path, err := companyPath(companySlug, "/units")
+	if err != nil {
+		return nil, err
+	}
 	var resp struct {
 		Units []domain.Unit `json:"units"`
 	}
-	path := fmt.Sprintf("/api/v1/companies/%s/units", url.PathEscape(companySlug))
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &resp); err != nil {
 		return nil, err
 	}
@@ -74,8 +80,11 @@ func (c *Client) ListUnits(ctx context.Context, companySlug string) ([]domain.Un
 }
 
 func (c *Client) UpsertTeam(ctx context.Context, companySlug, unitSlug, slug, name string) (*domain.Team, error) {
+	path, err := companyPath(companySlug, "/teams")
+	if err != nil {
+		return nil, err
+	}
 	var out domain.Team
-	path := fmt.Sprintf("/api/v1/companies/%s/teams", url.PathEscape(companySlug))
 	if err := c.doJSON(ctx, http.MethodPost, path, slugNameReq{Slug: slug, Name: name, UnitSlug: unitSlug}, nil, &out); err != nil {
 		return nil, err
 	}
@@ -83,10 +92,13 @@ func (c *Client) UpsertTeam(ctx context.Context, companySlug, unitSlug, slug, na
 }
 
 func (c *Client) ListTeams(ctx context.Context, companySlug string) ([]domain.Team, error) {
+	path, err := companyPath(companySlug, "/teams")
+	if err != nil {
+		return nil, err
+	}
 	var resp struct {
 		Teams []domain.Team `json:"teams"`
 	}
-	path := fmt.Sprintf("/api/v1/companies/%s/teams", url.PathEscape(companySlug))
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &resp); err != nil {
 		return nil, err
 	}
@@ -94,8 +106,11 @@ func (c *Client) ListTeams(ctx context.Context, companySlug string) ([]domain.Te
 }
 
 func (c *Client) UpsertFunction(ctx context.Context, companySlug, slug, name string) (*domain.Function, error) {
+	path, err := companyPath(companySlug, "/functions")
+	if err != nil {
+		return nil, err
+	}
 	var out domain.Function
-	path := fmt.Sprintf("/api/v1/companies/%s/functions", url.PathEscape(companySlug))
 	if err := c.doJSON(ctx, http.MethodPost, path, slugNameReq{Slug: slug, Name: name}, nil, &out); err != nil {
 		return nil, err
 	}
@@ -103,10 +118,13 @@ func (c *Client) UpsertFunction(ctx context.Context, companySlug, slug, name str
 }
 
 func (c *Client) ListFunctions(ctx context.Context, companySlug string) ([]domain.Function, error) {
+	path, err := companyPath(companySlug, "/functions")
+	if err != nil {
+		return nil, err
+	}
 	var resp struct {
 		Functions []domain.Function `json:"functions"`
 	}
-	path := fmt.Sprintf("/api/v1/companies/%s/functions", url.PathEscape(companySlug))
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &resp); err != nil {
 		return nil, err
 	}
@@ -114,8 +132,11 @@ func (c *Client) ListFunctions(ctx context.Context, companySlug string) ([]domai
 }
 
 func (c *Client) GetOrgHierarchy(ctx context.Context, companySlug string) (*domain.OrgHierarchy, error) {
+	path, err := companyPath(companySlug, "/org")
+	if err != nil {
+		return nil, err
+	}
 	var out domain.OrgHierarchy
-	path := fmt.Sprintf("/api/v1/companies/%s/org", url.PathEscape(companySlug))
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
 		return nil, err
 	}
@@ -192,6 +213,17 @@ func (c *Client) GetFact(ctx context.Context, caller domain.CallerContext, id uu
 // ArchiveFact archives a fact of the caller's company by UUID.
 func (c *Client) ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error {
 	return c.doJSON(ctx, http.MethodPost, factPath(caller, id, "/archive"), nil, &caller, nil)
+}
+
+// companyPath builds /api/v1/companies/{company}<suffix>, rejecting a blank
+// company slug as ErrInvalidInput so Client matches Service instead of sending
+// /api/v1/companies//... (which ServeMux turns into a 404).
+func companyPath(companySlug, suffix string) (string, error) {
+	slug := strings.TrimSpace(companySlug)
+	if slug == "" {
+		return "", fmt.Errorf("company slug is required: %w", domain.ErrInvalidInput)
+	}
+	return "/api/v1/companies/" + url.PathEscape(slug) + suffix, nil
 }
 
 // factPath is the URL of one fact (plus suffix), naming the caller's company

@@ -130,7 +130,9 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 		for i := range rapid.IntRange(1, 15).Draw(t, "steps") {
 			label := fmt.Sprintf("step %d", i)
 			var a, b string
-			switch rapid.SampledFrom([]string{"store", "store", "search", "list", "get", "archive"}).Draw(t, label) {
+			switch rapid.SampledFrom([]string{"org", "store", "store", "search", "list", "get", "archive"}).Draw(t, label) {
+			case "org":
+				a, b = runOrgStep(ctx, t, direct, viaHTTP)
 			case "store":
 				in := domain.StoreFactInput{
 					Context:    caller.Draw(t, "caller"),
@@ -199,6 +201,92 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 	})
 }
 
+func runOrgStep(ctx context.Context, t *rapid.T, a, b fullAPI) (string, string) {
+	co := rapid.SampledFrom([]string{"acme", " acme ", "globex", "initech", "unknown", "", "  "}).Draw(t, "company")
+	unit := rapid.SampledFrom([]string{"payments", "growth", "", "  "}).Draw(t, "unit")
+	team := rapid.SampledFrom([]string{"checkout", "ledger", "billing", "", "  "}).Draw(t, "team")
+	fn := rapid.SampledFrom([]string{"engineering", "security", "", "  "}).Draw(t, "function")
+	name := rapid.SampledFrom([]string{"Display Name", " Trimmed ", "", "  "}).Draw(t, "name")
+
+	switch rapid.SampledFrom([]string{
+		"upsert_company", "list_companies",
+		"upsert_unit", "list_units",
+		"upsert_team", "list_teams",
+		"upsert_function", "list_functions",
+		"hierarchy",
+	}).Draw(t, "org op") {
+	case "upsert_company":
+		r1, e1 := a.UpsertCompany(ctx, co, name)
+		r2, e2 := b.UpsertCompany(ctx, co, name)
+		return describePtr(r1, e1, fmtCompany), describePtr(r2, e2, fmtCompany)
+	case "list_companies":
+		r1, e1 := a.ListCompanies(ctx)
+		r2, e2 := b.ListCompanies(ctx)
+		return describeSlice(r1, e1, fmtCompany), describeSlice(r2, e2, fmtCompany)
+	case "upsert_unit":
+		r1, e1 := a.UpsertUnit(ctx, co, unit, name)
+		r2, e2 := b.UpsertUnit(ctx, co, unit, name)
+		return describePtr(r1, e1, fmtUnit), describePtr(r2, e2, fmtUnit)
+	case "list_units":
+		r1, e1 := a.ListUnits(ctx, co)
+		r2, e2 := b.ListUnits(ctx, co)
+		return describeSlice(r1, e1, fmtUnit), describeSlice(r2, e2, fmtUnit)
+	case "upsert_team":
+		r1, e1 := a.UpsertTeam(ctx, co, unit, team, name)
+		r2, e2 := b.UpsertTeam(ctx, co, unit, team, name)
+		return describePtr(r1, e1, fmtTeam), describePtr(r2, e2, fmtTeam)
+	case "list_teams":
+		r1, e1 := a.ListTeams(ctx, co)
+		r2, e2 := b.ListTeams(ctx, co)
+		return describeSlice(r1, e1, fmtTeam), describeSlice(r2, e2, fmtTeam)
+	case "upsert_function":
+		r1, e1 := a.UpsertFunction(ctx, co, fn, name)
+		r2, e2 := b.UpsertFunction(ctx, co, fn, name)
+		return describePtr(r1, e1, fmtFunction), describePtr(r2, e2, fmtFunction)
+	case "list_functions":
+		r1, e1 := a.ListFunctions(ctx, co)
+		r2, e2 := b.ListFunctions(ctx, co)
+		return describeSlice(r1, e1, fmtFunction), describeSlice(r2, e2, fmtFunction)
+	default:
+		r1, e1 := a.GetOrgHierarchy(ctx, co)
+		r2, e2 := b.GetOrgHierarchy(ctx, co)
+		return describePtr(r1, e1, fmtHierarchy), describePtr(r2, e2, fmtHierarchy)
+	}
+}
+
+func fmtCompany(c domain.Company) string   { return c.Slug + ":" + c.Name }
+func fmtUnit(u domain.Unit) string         { return u.Slug + ":" + u.Name }
+func fmtTeam(t domain.Team) string         { return t.UnitSlug + "/" + t.Slug + ":" + t.Name }
+func fmtFunction(f domain.Function) string { return f.Slug + ":" + f.Name }
+func fmtHierarchy(h domain.OrgHierarchy) string {
+	return fmt.Sprintf("co=%s units=%s teams=%s funcs=%s",
+		fmtCompany(h.Company),
+		describeSlice(h.Units, nil, fmtUnit),
+		describeSlice(h.Teams, nil, fmtTeam),
+		describeSlice(h.Functions, nil, fmtFunction))
+}
+
+func describePtr[T any](v *T, err error, format func(T) string) string {
+	if err != nil {
+		return "error " + sentinel(err)
+	}
+	return format(*v)
+}
+
+func describeSlice[T any](items []T, err error, format func(T) string) string {
+	if err != nil {
+		return "error " + sentinel(err)
+	}
+	if items == nil {
+		return "nil"
+	}
+	parts := make([]string, len(items))
+	for i, it := range items {
+		parts[i] = format(it)
+	}
+	return "[" + strings.Join(parts, "; ") + "]"
+}
+
 func describeFact(f domain.Fact) string {
 	return fmt.Sprintf("%s:%s %q tags=%v conf=%v status=%s superseded=%v expires=%v by=%s",
 		f.Scope.Type(), f.ScopeSlug, f.Content, f.Tags, f.Confidence, f.Status, f.SupersededBy != nil, f.ExpiresAt != nil, f.CreatedBy)
@@ -219,23 +307,11 @@ func describeStore(r *domain.StoreFactResult, err error) string {
 }
 
 func describeSearch(res []domain.ScoredFact, err error) string {
-	if err != nil {
-		return "error " + sentinel(err)
-	}
-	parts := make([]string, len(res))
-	for i, r := range res {
-		parts[i] = fmt.Sprintf("%s score=%.9f", describeFact(r.Fact), r.FinalScore)
-	}
-	return "[" + strings.Join(parts, "; ") + "]"
+	return describeSlice(res, err, func(r domain.ScoredFact) string {
+		return fmt.Sprintf("%s score=%.9f", describeFact(r.Fact), r.FinalScore)
+	})
 }
 
 func describeList(facts []domain.Fact, err error) string {
-	if err != nil {
-		return "error " + sentinel(err)
-	}
-	parts := make([]string, len(facts))
-	for i, f := range facts {
-		parts[i] = describeFact(f)
-	}
-	return "[" + strings.Join(parts, "; ") + "]"
+	return describeSlice(facts, err, describeFact)
 }

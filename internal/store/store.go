@@ -76,7 +76,7 @@ func (q SearchQuery) Limits() (limit, perScope int) {
 //
 // Org operations are keyed by slug. Slugs are trimmed; a blank required slug
 // or name is ErrInvalidInput, and an unknown company, unit, team, or function
-// is ErrNotFound. Lists of an existing company are never nil.
+// is ErrNotFound. Returned slices are never nil on success.
 type Store interface {
 	// Org hierarchy
 	UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error)

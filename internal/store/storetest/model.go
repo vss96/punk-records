@@ -231,7 +231,7 @@ func runModel(t *rapid.T, st store.Store) {
 			}
 			got, err := st.Search(ctx, q)
 			if err != nil {
-				t.Fatalf("SearchCascade: %v", err)
+				t.Fatalf("Search: %v", err)
 			}
 			m.checkRanked(t, got, q.Scopes, q.Weights.WeightFor, q.Query, q.Tags, q.MinSimilarity, q.PerScopeLimit, q.Limit)
 		},
