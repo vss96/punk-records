@@ -181,14 +181,21 @@ func envOrDefaultFrom(getenv func(string) string, key, fallback string) string {
 	return fallback
 }
 
+// validateHTTPURL checks that raw is an http(s) base URL. Its errors never
+// echo a password: URLs can carry credentials (https://user:pass@proxy), and
+// punkd logs configuration errors at startup.
 func validateHTTPURL(name, raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.RawQuery != "" || u.Fragment != "" {
-		return fmt.Errorf("invalid %s %q: must be a valid http or https base URL without query or fragment", name, raw)
+	if err != nil {
+		// url.Parse's own error quotes the input, so report the name alone.
+		return fmt.Errorf("invalid %s: not a parseable URL", name)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("invalid %s %q: must be a valid http or https base URL without query or fragment", name, u.Redacted())
 	}
 	if portStr := u.Port(); portStr != "" {
 		if port, err := strconv.Atoi(portStr); err != nil || port <= 0 || port > 65535 {
-			return fmt.Errorf("invalid %s %q: invalid port %q", name, raw, portStr)
+			return fmt.Errorf("invalid %s %q: invalid port %q", name, u.Redacted(), portStr)
 		}
 	}
 	return nil

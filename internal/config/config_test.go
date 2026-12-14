@@ -2,6 +2,7 @@ package config
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"pgregory.net/rapid"
@@ -151,6 +152,33 @@ func TestParseMCPClientConfig(t *testing.T) {
 	for _, bad := range []string{"localhost:8080", "ftp://localhost:8080", "://bad", "http://", "http://:8080", "http://localhost:99999", "http://localhost:8080?x=1", "http://localhost:8080#frag"} {
 		if _, err := ParseMCPClientConfig(envFromMap(map[string]string{"PUNK_URL": bad})); err == nil {
 			t.Fatalf("expected error for PUNK_URL=%q", bad)
+		}
+	}
+}
+
+// URLs can carry credentials, and punkd logs configuration errors, so a
+// validation error must never contain the URL's password.
+func TestURLValidationErrorsDoNotLeakPasswords(t *testing.T) {
+	const secret = "s3cr3t-pw"
+	for _, raw := range []string{
+		"htp://alice:" + secret + "@proxy.internal",         // bad scheme
+		"https://alice:" + secret + "@proxy.internal/?x=1",  // query
+		"https://alice:" + secret + "@proxy.internal:99999", // port out of range
+		"https://alice:" + secret + "@proxy.internal:abc",   // unparseable port
+		"https://alice:" + secret + "@[::1",                 // unparseable host
+	} {
+		_, err := ParseServerConfig(envFromMap(map[string]string{
+			"EMBEDDING_PROVIDER": "openai", "OPENAI_API_KEY": "sk-test", "OPENAI_BASE_URL": raw,
+		}))
+		if err == nil {
+			t.Errorf("OPENAI_BASE_URL=%q: expected an error", raw)
+			continue
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("OPENAI_BASE_URL=%q: error leaks the password: %v", raw, err)
+		}
+		if !strings.Contains(err.Error(), "OPENAI_BASE_URL") {
+			t.Errorf("OPENAI_BASE_URL=%q: error should name the variable: %v", raw, err)
 		}
 	}
 }
