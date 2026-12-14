@@ -245,7 +245,7 @@ type storeFactArgs struct {
 	Metadata         map[string]any `json:"metadata,omitempty" jsonschema:"Optional structured metadata"`
 	Confidence       float32        `json:"confidence,omitempty" jsonschema:"Confidence score in (0, 1] (default 1.0)"`
 	TTLHours         *int           `json:"ttl_hours,omitempty" jsonschema:"Optional expiration time in hours"`
-	SupersedesFactID string         `json:"supersedes_fact_id,omitempty" jsonschema:"Optional UUID of an older fact superseded by this one"`
+	SupersedesFactID string         `json:"supersedes_fact_id,omitempty" jsonschema:"Optional UUID of an older, still active fact superseded by this one; a fact already superseded or archived is a conflict"`
 	DedupMode        string         `json:"dedup_mode,omitempty" jsonschema:"Near-duplicate handling: allow (default), skip, or supersede"`
 	Company          string         `json:"company,omitempty" jsonschema:"Company slug override"`
 	Team             string         `json:"team,omitempty" jsonschema:"Team slug override"`

@@ -27,7 +27,7 @@ Each field of the caller context comes from the first place that sets it:
 | `domain.ErrInvalidInput` | `400 Bad Request` | Missing required fields, malformed/trailing JSON or unknown JSON fields, an invalid UUID or `scope_type`, a scope the caller context can't fill, a team/unit mismatch, or a value out of range (see below). |
 | `domain.ErrUnauthorized` | `401 Unauthorized` | Missing or invalid Bearer token when `PUNK_API_KEY` is configured. |
 | `domain.ErrNotFound` | `404 Not Found` | Company, unit, team, function, fact, or `supersedes_fact_id` does not exist. |
-| `domain.ErrConflict` | `409 Conflict` | Database uniqueness constraint violation. |
+| `domain.ErrConflict` | `409 Conflict` | Database uniqueness constraint violation, or the fact being superseded (`supersedes_fact_id`, or the match `dedup_mode: supersede` picked) is no longer `active`: it was already superseded or archived, possibly by a concurrent write. |
 | Request too large | `413 Request Entity Too Large` | Request body exceeds the 2 MiB JSON limit. |
 | Unexpected errors | `500 Internal Server Error` | Unhandled storage or embedding failure (details are logged server-side; response returns `{"error": "internal server error"}`). |
 
