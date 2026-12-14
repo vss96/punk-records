@@ -426,6 +426,10 @@ func testQueryEdgeCases(t *testing.T, st store.Store) {
 // closer to the query. PostgreSQL's HNSW index covers every scope, so this
 // guards ADR-0007 (iterative scan, literal dimension predicate). The search
 // repeats past the point where PostgreSQL switches to a generic cached plan.
+// NoCrowding runs the crowding check on its own, for adapters that have more
+// than one search path and need to run it on each (see ADR-0011).
+func NoCrowding(t *testing.T, st store.Store) { testNoCrowding(t, st) }
+
 func testNoCrowding(t *testing.T, st store.Store) {
 	ctx := context.Background()
 	o := newOrg(t, st)

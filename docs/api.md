@@ -2,7 +2,7 @@
 
 ## Authentication & Context Headers
 
-- **Auth**: Set `PUNK_API_KEY` on `punkd` to require `Authorization: Bearer <token>` on all `/api/v1/*` endpoints and `/mcp`. `GET /healthz` is always unauthenticated.
+- **Auth**: Set `PUNK_API_KEY` on `punkd` to require `Authorization: Bearer <token>` on all `/api/v1/*` endpoints and `/mcp`. `GET /healthz` and `GET /readyz` are always unauthenticated.
 - **Org Context Headers**: `punkd` accepts optional `X-Punk-*` headers on REST fact endpoints and `/mcp` sessions:
   - `X-Punk-Company`
   - `X-Punk-Team`
@@ -24,11 +24,12 @@ Each field of the caller context comes from the first place that sets it:
 
 | Domain Error | HTTP Status | Description |
 | --- | --- | --- |
-| `domain.ErrInvalidInput` | `400 Bad Request` | Missing required fields, an invalid UUID or `scope_type`, a scope the caller context can't fill, a team/unit mismatch, or a value out of range (see below). |
+| `domain.ErrInvalidInput` | `400 Bad Request` | Missing required fields, malformed/trailing JSON or unknown JSON fields, an invalid UUID or `scope_type`, a scope the caller context can't fill, a team/unit mismatch, or a value out of range (see below). |
 | `domain.ErrUnauthorized` | `401 Unauthorized` | Missing or invalid Bearer token when `PUNK_API_KEY` is configured. |
 | `domain.ErrNotFound` | `404 Not Found` | Company, unit, team, function, fact, or `supersedes_fact_id` does not exist. |
 | `domain.ErrConflict` | `409 Conflict` | Database uniqueness constraint violation. |
-| Unexpected errors | `500 Internal Server Error` | Unhandled storage or embedding failure. |
+| Request too large | `413 Request Entity Too Large` | Request body exceeds the 2 MiB JSON limit. |
+| Unexpected errors | `500 Internal Server Error` | Unhandled storage or embedding failure (details are logged server-side; response returns `{"error": "internal server error"}`). |
 
 Value ranges checked on every request:
 
@@ -46,9 +47,13 @@ Value ranges checked on every request:
 
 ## HTTP REST Endpoints
 
-### Health
+### Health & Readiness
 
 - **`GET /healthz`** → `200 OK`
+  ```json
+  {"status": "ok"}
+  ```
+- **`GET /readyz`** → `200 OK` (or `503 Service Unavailable` `{"status": "unavailable"}` when the configured store dependency probe fails)
   ```json
   {"status": "ok"}
   ```

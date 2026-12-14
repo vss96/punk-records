@@ -145,7 +145,7 @@ func (c *Client) GetOrgHierarchy(ctx context.Context, companySlug string) (*doma
 
 func (c *Client) StoreFact(ctx context.Context, input domain.StoreFactInput) (*domain.StoreFactResult, error) {
 	var out domain.StoreFactResult
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/facts", input, &input.Context, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/facts", input, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -155,7 +155,7 @@ func (c *Client) SearchFacts(ctx context.Context, input domain.SearchFactsInput)
 	var resp struct {
 		Results []domain.ScoredFact `json:"results"`
 	}
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/facts/search", input, &input.Context, &resp); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/facts/search", input, nil, &resp); err != nil {
 		return nil, err
 	}
 	return resp.Results, nil
@@ -236,6 +236,10 @@ func factPath(caller domain.CallerContext, id uuid.UUID, suffix string) string {
 	return path
 }
 
+// doJSON sends a request and decodes the JSON response into out. caller, when
+// set, goes in X-Punk-* headers; requests whose JSON body already carries the
+// caller context pass nil, since the server prefers the body's fields anyway
+// and headers cannot carry every value the body can.
 func (c *Client) doJSON(ctx context.Context, method, path string, body any, caller *domain.CallerContext, out any) error {
 	var bodyReader io.Reader
 	if body != nil {
@@ -281,7 +285,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, call
 			msg = strings.TrimSpace(string(raw))
 		}
 		switch resp.StatusCode {
-		case http.StatusBadRequest:
+		case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 			return fmt.Errorf("%w: %s", domain.ErrInvalidInput, msg)
 		case http.StatusUnauthorized:
 			return fmt.Errorf("%w: %s", domain.ErrUnauthorized, msg)

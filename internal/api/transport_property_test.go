@@ -50,10 +50,14 @@ func sentinel(err error) string {
 	return "other"
 }
 
-// SetContextHeaders followed by ContextFromHeaders preserves every trimmed field of CallerContext.
+// SetContextHeaders followed by ContextFromHeaders preserves every trimmed
+// field of CallerContext that is a valid header value, and drops the rest.
 func TestContextHeadersRoundTrip(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		part := rapid.StringMatching(`[ \t]*[a-z0-9_-]{0,12}[ \t]*`)
+		part := rapid.OneOf(
+			rapid.StringMatching(`[ \t]*[a-z0-9_-]{0,12}[ \t]*`),
+			rapid.StringMatching(`[ \t]*[a-z]{1,4}[\n\r\x00\x7f\t][a-z]{1,4}[ \t]*`),
+		)
 		in := domain.CallerContext{
 			CompanySlug:  part.Draw(t, "company"),
 			TeamSlug:     part.Draw(t, "team"),
@@ -69,14 +73,21 @@ func TestContextHeadersRoundTrip(t *testing.T) {
 		}
 		SetContextHeaders(req.Header, in)
 		got := ContextFromHeaders(req)
+		sendable := func(v string) string {
+			v = strings.TrimSpace(v)
+			if strings.ContainsAny(v, "\n\r\x00\x7f") {
+				return ""
+			}
+			return v
+		}
 		want := domain.CallerContext{
-			CompanySlug:  strings.TrimSpace(in.CompanySlug),
-			TeamSlug:     strings.TrimSpace(in.TeamSlug),
-			UnitSlug:     strings.TrimSpace(in.UnitSlug),
-			FunctionSlug: strings.TrimSpace(in.FunctionSlug),
-			User:         strings.TrimSpace(in.User),
-			SessionID:    strings.TrimSpace(in.SessionID),
-			Agent:        strings.TrimSpace(in.Agent),
+			CompanySlug:  sendable(in.CompanySlug),
+			TeamSlug:     sendable(in.TeamSlug),
+			UnitSlug:     sendable(in.UnitSlug),
+			FunctionSlug: sendable(in.FunctionSlug),
+			User:         sendable(in.User),
+			SessionID:    sendable(in.SessionID),
+			Agent:        sendable(in.Agent),
 		}
 		if got != want {
 			t.Fatalf("round-trip %+v -> %+v, want %+v", in, got, want)

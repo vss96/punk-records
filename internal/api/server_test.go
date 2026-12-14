@@ -224,3 +224,38 @@ func TestHTTPAPILifecycleAndAuth(t *testing.T) {
 		t.Fatalf("expected 0 active team facts after archive, got %d", len(afterArchive))
 	}
 }
+
+// Free-text context fields may hold characters a header cannot (a newline,
+// say). Over a real transport, which rejects such headers before sending,
+// every fact call must still work, and the body keeps the value intact.
+func TestClientSendsContextThatIsNotAValidHeaderValue(t *testing.T) {
+	ctx := context.Background()
+	svc := service.New(memory.New(), embedder.NewLocalHash(64))
+	if _, err := svc.UpsertCompany(ctx, "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(NewServer(svc, "", nil).Handler())
+	defer ts.Close()
+	client := NewClient(ts.URL, "", ts.Client())
+
+	caller := domain.CallerContext{CompanySlug: "acme", User: "alice\nbob", SessionID: "s\r1", Agent: "claude\ncode"}
+	fact, err := client.StoreFact(ctx, domain.StoreFactInput{Context: caller, ScopeType: domain.ScopeCompany, Content: "postgres pool size is 20"})
+	if err != nil {
+		t.Fatalf("StoreFact: %v", err)
+	}
+	if fact.Fact.CreatedBy != "alice\nbob" {
+		t.Fatalf("CreatedBy = %q, want %q", fact.Fact.CreatedBy, "alice\nbob")
+	}
+	if _, err := client.SearchFacts(ctx, domain.SearchFactsInput{Context: caller, Query: "postgres pool"}); err != nil {
+		t.Fatalf("SearchFacts: %v", err)
+	}
+	if _, err := client.ListFacts(ctx, domain.ListFactsInput{Context: caller, ScopeType: domain.ScopeCompany}); err != nil {
+		t.Fatalf("ListFacts: %v", err)
+	}
+	if _, err := client.GetFact(ctx, caller, fact.Fact.ID); err != nil {
+		t.Fatalf("GetFact: %v", err)
+	}
+	if err := client.ArchiveFact(ctx, caller, fact.Fact.ID); err != nil {
+		t.Fatalf("ArchiveFact: %v", err)
+	}
+}

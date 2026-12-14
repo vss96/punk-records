@@ -26,6 +26,11 @@ type ListFilter struct {
 //
 // Weights are used exactly as given: a zero weight scores that scope's facts
 // zero rather than defaulting to anything.
+//
+// Exact ranks every matching fact by exact distance, never through an
+// approximate index. SimilarInScopeQuery sets it: dedup decides whether a
+// write is a duplicate, so it must not miss a match (ADR-0011). Without it a
+// store may use an approximate index for large scopes.
 type SearchQuery struct {
 	CompanyID     uuid.UUID
 	Scopes        []domain.Scope
@@ -35,10 +40,12 @@ type SearchQuery struct {
 	PerScopeLimit int
 	Limit         int
 	Weights       domain.ScopeWeights
+	Exact         bool
 }
 
 // SimilarInScopeQuery builds the SearchQuery for the active facts most
-// similar to query inside one exact scope, scored by plain similarity.
+// similar to query inside one exact scope, scored by plain similarity. It is
+// always exact.
 func SimilarInScopeQuery(companyID uuid.UUID, scope domain.Scope, query domain.Embedding, minSimilarity float64, limit int) SearchQuery {
 	if limit <= 0 {
 		limit = 5
@@ -51,6 +58,7 @@ func SimilarInScopeQuery(companyID uuid.UUID, scope domain.Scope, query domain.E
 		PerScopeLimit: limit,
 		Limit:         limit,
 		Weights:       domain.UniformScopeWeights(),
+		Exact:         true,
 	}
 }
 

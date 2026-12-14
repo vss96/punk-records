@@ -1,4 +1,4 @@
-# ADR-0011: Deepened Store, Embedder, and HTTP Client Seams
+# ADR-0012: Deepened Store, Embedder, and HTTP Client Seams
 
 - **Status**: Accepted (amends [ADR-0002](0002-weighted-upward-cascade-per-scope-retrieval.md), [ADR-0004](0004-pluggable-embedding-providers.md), [ADR-0008](0008-typed-domain-values.md))
 - **Date**: 2026-12-13
@@ -19,7 +19,7 @@ Even after introducing typed domain values ([ADR-0008](0008-typed-domain-values.
    - Hide the raw float-slice contract behind an unexported `rawProvider` interface and `wrapProvider` wrapper, which trims input text, rejects blank text as `domain.ErrInvalidInput`, and constructs/validates `domain.Embedding` in one place.
    - Share an unexported `postJSON` helper across HTTP providers (preserving `x-goog-api-key` header auth on Gemini) and replace `NewFromConfig(config.ServerConfig)` with `embedder.New(embedder.Config)` so `internal/embedder` has zero dependency on `internal/config`.
 2. **Deepen `store.Store` around canonical slugs, unified search, and lifecycle**:
-   - Unify `FindSimilarInScope` and `SearchCascade` into `Store.Search(ctx, store.SearchQuery)` plus a `store.SimilarInScopeQuery(...)` builder using `domain.UniformScopeWeights()`.
+   - Unify `FindSimilarInScope` and `SearchCascade` into `Store.Search(ctx, store.SearchQuery)` plus a `store.SimilarInScopeQuery(...)` builder using `domain.UniformScopeWeights()`. The builder sets `SearchQuery.Exact`, so dedup stays exact and never goes through HNSW ([ADR-0011](0011-exact-dedup-and-guarded-hnsw-cascade-search.md)); other searches keep ADR-0011's size-guarded HNSW path with its exact fallback.
    - Key org operations (`UpsertUnit`, `ListUnits`, `UpsertTeam`, `ListTeams`, `UpsertFunction`, `ListFunctions`, `GetOrgHierarchy`) by canonical slug, and move `ResolveContext(ctx, domain.CallerContext)` behind `store.Store` (one `LEFT JOIN` SQL query in `postgres.Store`, one `RLock` in `memory.Store`), removing the four `Get*BySlug` methods from `Store`.
    - Enforce identical trimmed-slug validation (`store.RequireTrimmed`, `store.CheckTeamUnit`) and non-nil empty list returns in both adapters, verified by the shared `storetest` contract.
    - Add `Close() error` to `store.Store` so `cmd/punkd` manages lifecycle uniformly through the seam.
