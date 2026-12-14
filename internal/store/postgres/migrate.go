@@ -27,7 +27,8 @@ const (
 // in lexical order.
 //
 // Each migration runs inside a transaction unless its first non-blank line is
-// `-- no-transaction` (for statements such as CREATE INDEX CONCURRENTLY).
+// `-- no-transaction` (for statements such as CREATE INDEX CONCURRENTLY). Such
+// a file must hold exactly one statement; put each in its own file.
 // Because RunMigrations uses a session-level advisory lock, conn must be a
 // direct or session-pooled PostgreSQL connection (not PgBouncer transaction pooling),
 // and should be called on a plain connection before pgxpool registers pgvector
@@ -150,8 +151,12 @@ func loadAppliedMigrations(ctx context.Context, conn *pgx.Conn) (map[string]stri
 
 func applyMigration(ctx context.Context, conn *pgx.Conn, name string, sqlBytes []byte, checksum string) error {
 	if hasNoTransactionDirective(sqlBytes) {
-		if _, err := conn.Exec(ctx, string(sqlBytes)); err != nil {
-			return fmt.Errorf("execute migration %s: %w", name, err)
+		// The extended protocol takes exactly one statement. The simple
+		// protocol (which pgx's Exec uses whenever there are no arguments)
+		// would run several in one implicit transaction, which is what this
+		// directive avoids.
+		if _, err := conn.PgConn().ExecParams(ctx, string(sqlBytes), nil, nil, nil, nil).Close(); err != nil {
+			return fmt.Errorf("execute migration %s (a -- no-transaction migration must hold exactly one statement): %w", name, err)
 		}
 		if _, err := conn.Exec(ctx, "INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)", name, checksum); err != nil {
 			return fmt.Errorf("record migration %s: %w", name, err)

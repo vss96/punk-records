@@ -30,7 +30,7 @@ type infoAwareWriter struct {
 
 func (w *infoAwareWriter) Header() http.Header { return w.header }
 func (w *infoAwareWriter) WriteHeader(code int) {
-	if code >= 200 && w.finalStatus == 0 {
+	if (code >= 200 || code == http.StatusSwitchingProtocols) && w.finalStatus == 0 {
 		w.finalStatus = code
 	}
 }

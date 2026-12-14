@@ -87,10 +87,11 @@ func TestRunMigrationsIdempotencyChecksumAndRollback(t *testing.T) {
 	v1 := "zz_test_" + suffix + "_001.sql"
 	v2 := "zz_test_" + suffix + "_002.sql"
 	v3 := "zz_test_" + suffix + "_003.sql"
+	v4 := "zz_test_" + suffix + "_004.sql"
 	t.Cleanup(func() {
 		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cleanCancel()
-		if _, err := conn.Exec(cleanCtx, "DELETE FROM schema_migrations WHERE version = ANY($1)", []string{v1, v2, v3}); err != nil {
+		if _, err := conn.Exec(cleanCtx, "DELETE FROM schema_migrations WHERE version = ANY($1)", []string{v1, v2, v3, v4}); err != nil {
 			t.Errorf("cleanup schema_migrations: %v", err)
 		}
 		if _, err := conn.Exec(cleanCtx, fmt.Sprintf("DROP TABLE IF EXISTS %s", table)); err != nil {
@@ -156,6 +157,27 @@ func TestRunMigrationsIdempotencyChecksumAndRollback(t *testing.T) {
 	}
 	if err := runMigrationsFS(ctx, conn, fs3); err != nil {
 		t.Fatalf("no-transaction VACUUM migration: %v", err)
+	}
+
+	// Several statements in one no-transaction file would run as one implicit
+	// transaction, so the runner refuses them and records nothing.
+	fs4 := fstest.MapFS{
+		v1: fs1[v1],
+		v3: fs3[v3],
+		// Statements that would succeed together in an implicit transaction,
+		// so only the one-statement rule can reject the file.
+		v4: {Data: []byte("-- no-transaction\nSELECT 1; SELECT 2;")},
+	}
+	err = runMigrationsFS(ctx, conn, fs4)
+	if err == nil || !strings.Contains(err.Error(), "exactly one statement") {
+		t.Fatalf("multi-statement no-transaction migration: got %v, want an exactly-one-statement error", err)
+	}
+	var v4Recorded int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM schema_migrations WHERE version = $1", v4).Scan(&v4Recorded); err != nil {
+		t.Fatalf("query v4 record: %v", err)
+	}
+	if v4Recorded != 0 {
+		t.Fatalf("rejected migration %s was recorded in schema_migrations", v4)
 	}
 }
 

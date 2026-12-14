@@ -166,6 +166,8 @@ func TestURLValidationErrorsDoNotLeakPasswords(t *testing.T) {
 		"https://alice:" + secret + "@proxy.internal:99999", // port out of range
 		"https://alice:" + secret + "@proxy.internal:abc",   // unparseable port
 		"https://alice:" + secret + "@[::1",                 // unparseable host
+		"https:alice:" + secret + "@proxy.internal",         // opaque: url.Redacted keeps it
+		"https:/alice:" + secret + "@proxy.internal",        // single slash: no host
 	} {
 		_, err := ParseServerConfig(envFromMap(map[string]string{
 			"EMBEDDING_PROVIDER": "openai", "OPENAI_API_KEY": "sk-test", "OPENAI_BASE_URL": raw,
@@ -180,5 +182,19 @@ func TestURLValidationErrorsDoNotLeakPasswords(t *testing.T) {
 		if !strings.Contains(err.Error(), "OPENAI_BASE_URL") {
 			t.Errorf("OPENAI_BASE_URL=%q: error should name the variable: %v", raw, err)
 		}
+	}
+}
+
+// The embedders append paths to a base URL, so an empty query or fragment
+// delimiter would end up in front of them.
+func TestBaseURLRejectsEmptyQueryAndFragment(t *testing.T) {
+	for _, raw := range []string{"https://proxy.internal?", "https://proxy.internal#", "https://proxy.internal/v1?#"} {
+		if _, err := ParseMCPClientConfig(envFromMap(map[string]string{"PUNK_URL": raw})); err == nil {
+			t.Errorf("PUNK_URL=%q: expected an error", raw)
+		}
+	}
+	// A percent-encoded delimiter in the path is not a query or fragment.
+	if _, err := ParseMCPClientConfig(envFromMap(map[string]string{"PUNK_URL": "https://proxy.internal/a%3Fb%23c"})); err != nil {
+		t.Errorf("percent-encoded delimiters in the path: %v", err)
 	}
 }

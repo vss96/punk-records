@@ -409,7 +409,10 @@ type responseRecorder struct {
 }
 
 func (rw *responseRecorder) WriteHeader(code int) {
-	if code >= 200 {
+	// 1xx informational responses (such as 103 Early Hints) do not commit the
+	// response, except 101 Switching Protocols, after which the connection
+	// belongs to another protocol.
+	if code >= 200 || code == http.StatusSwitchingProtocols {
 		rw.wroteHeader = true
 	}
 	rw.ResponseWriter.WriteHeader(code)

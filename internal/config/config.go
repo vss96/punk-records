@@ -181,21 +181,28 @@ func envOrDefaultFrom(getenv func(string) string, key, fallback string) string {
 	return fallback
 }
 
-// validateHTTPURL checks that raw is an http(s) base URL. Its errors never
-// echo a password: URLs can carry credentials (https://user:pass@proxy), and
-// punkd logs configuration errors at startup.
+// validateHTTPURL checks that raw is an http(s) base URL with a host and no
+// query or fragment. Its errors name the variable and the reason but never
+// the value: URLs can carry credentials, which url.Redacted does not catch in
+// every malformed form (https:user:pass@host keeps them in Opaque), and punkd
+// logs configuration errors at startup.
 func validateHTTPURL(name, raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil {
-		// url.Parse's own error quotes the input, so report the name alone.
+	switch {
+	case err != nil:
 		return fmt.Errorf("invalid %s: not a parseable URL", name)
-	}
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.RawQuery != "" || u.Fragment != "" {
-		return fmt.Errorf("invalid %s %q: must be a valid http or https base URL without query or fragment", name, u.Redacted())
+	case u.Scheme != "http" && u.Scheme != "https":
+		return fmt.Errorf("invalid %s: scheme must be http or https", name)
+	case u.Hostname() == "":
+		return fmt.Errorf("invalid %s: must name a host", name)
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#"):
+		// ForceQuery and a literal '#' catch an empty "?" or "#", which the
+		// embedders would otherwise keep in front of the paths they append.
+		return fmt.Errorf("invalid %s: a base URL must not have a query or fragment", name)
 	}
 	if portStr := u.Port(); portStr != "" {
 		if port, err := strconv.Atoi(portStr); err != nil || port <= 0 || port > 65535 {
-			return fmt.Errorf("invalid %s %q: invalid port %q", name, u.Redacted(), portStr)
+			return fmt.Errorf("invalid %s: port must be between 1 and 65535", name)
 		}
 	}
 	return nil
