@@ -232,16 +232,32 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 	}
 
 	if supersedeID != nil {
+		// Lock the old fact, so concurrent supersedes of it queue here and only
+		// the first finds it still active. This comes after the INSERT, like
+		// the memory store's order: a bad scope is reported before the target.
+		var status domain.FactStatus
+		err := tx.QueryRow(ctx, `SELECT status FROM facts WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+			*supersedeID, nf.CompanyID).Scan(&status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("supersedes_fact_id %s: %w", *supersedeID, domain.ErrNotFound)
+		}
+		if err != nil {
+			return nil, mapPGError(err)
+		}
+		if err := store.CheckSupersedable(*supersedeID, status); err != nil {
+			return nil, err
+		}
+		// The row is locked and active; the status guard is a backstop.
 		tag, err := tx.Exec(ctx, `
 			UPDATE facts
 			SET status = 'superseded', superseded_by = $1, updated_at = now()
-			WHERE id = $2 AND company_id = $3
+			WHERE id = $2 AND company_id = $3 AND status = 'active'
 		`, id, *supersedeID, nf.CompanyID)
 		if err != nil {
 			return nil, mapPGError(err)
 		}
 		if tag.RowsAffected() == 0 {
-			return nil, fmt.Errorf("supersedes_fact_id %s: %w", *supersedeID, domain.ErrNotFound)
+			return nil, fmt.Errorf("supersedes_fact_id %s is not active: %w", *supersedeID, domain.ErrConflict)
 		}
 	}
 

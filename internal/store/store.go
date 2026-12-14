@@ -110,6 +110,9 @@ type Store interface {
 	// Facts
 	// InsertFact stores fact as active and, when supersedeID is set, marks that
 	// fact of the same company superseded by the new one in the same transaction.
+	// Only an active fact can be superseded: a superseded or archived one is
+	// ErrConflict (see CheckSupersedable), and of concurrent supersedes of one
+	// fact exactly one succeeds. A failed supersede stores nothing.
 	InsertFact(ctx context.Context, fact domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error)
 	// GetFact and ArchiveFact see only facts of companyID: a fact of another
 	// company is reported as ErrNotFound, exactly like a missing one.

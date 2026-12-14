@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/vss96/punk-records/internal/domain"
 )
 
@@ -60,6 +61,17 @@ func TrimOptional(fields ...Field) error {
 func CheckTeamUnit(teamSlug, teamUnitSlug, unitSlug string) error {
 	if unitSlug != "" && teamUnitSlug != unitSlug {
 		return fmt.Errorf("team %q belongs to unit %q, not %q: %w", teamSlug, teamUnitSlug, unitSlug, domain.ErrInvalidInput)
+	}
+	return nil
+}
+
+// CheckSupersedable returns the ErrConflict that InsertFact reports when the
+// fact named by supersedes_fact_id is not active. Only an active fact can be
+// superseded: a superseded fact already points at its replacement, and an
+// archived one was retired on purpose, so neither may be rewritten.
+func CheckSupersedable(id uuid.UUID, status domain.FactStatus) error {
+	if status != domain.StatusActive {
+		return fmt.Errorf("supersedes_fact_id %s is %s, not active: %w", id, status, domain.ErrConflict)
 	}
 	return nil
 }
