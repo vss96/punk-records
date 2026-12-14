@@ -1,12 +1,19 @@
 package config
 
 import (
+	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
 	"github.com/vss96/punk-records/internal/domain"
 )
+
+// MaxEmbeddingDimensions bounds configured embedding dimensions to the maximum
+// supported by PostgreSQL pgvector (16000 for vector/halfvec).
+const MaxEmbeddingDimensions = 16000
 
 // ServerConfig configures the punkd HTTP + Streamable MCP daemon.
 type ServerConfig struct {
@@ -28,10 +35,20 @@ type ServerConfig struct {
 	DefaultContext      domain.CallerContext
 }
 
-// LoadServerConfig reads server configuration from environment variables with sensible defaults.
-func LoadServerConfig() ServerConfig {
-	dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
-	storage := strings.ToLower(strings.TrimSpace(os.Getenv("PUNK_STORAGE")))
+// LoadServerConfig reads and validates server configuration from environment variables.
+func LoadServerConfig() (ServerConfig, error) {
+	return ParseServerConfig(os.Getenv)
+}
+
+// ParseServerConfig reads and validates server configuration using getenv.
+func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
+	listenAddr := envOrDefaultFrom(getenv, "PUNK_ADDR", ":8080")
+	if _, _, err := net.SplitHostPort(listenAddr); err != nil {
+		return ServerConfig{}, fmt.Errorf("invalid PUNK_ADDR %q: %w", listenAddr, err)
+	}
+
+	dbURL := strings.TrimSpace(getenv("DATABASE_URL"))
+	storage := strings.ToLower(strings.TrimSpace(getenv("PUNK_STORAGE")))
 	if storage == "" {
 		if dbURL != "" {
 			storage = "postgres"
@@ -39,37 +56,80 @@ func LoadServerConfig() ServerConfig {
 			storage = "memory"
 		}
 	}
+	switch storage {
+	case "postgres":
+		if dbURL == "" {
+			return ServerConfig{}, fmt.Errorf("DATABASE_URL is required when PUNK_STORAGE=postgres")
+		}
+	case "memory":
+	default:
+		return ServerConfig{}, fmt.Errorf("unknown PUNK_STORAGE %q (supported: postgres, memory)", storage)
+	}
+
+	provider := strings.ToLower(envOrDefaultFrom(getenv, "EMBEDDING_PROVIDER", "localhash"))
+	openAIKey := strings.TrimSpace(getenv("OPENAI_API_KEY"))
+	geminiKey := strings.TrimSpace(getenv("GEMINI_API_KEY"))
+	switch provider {
+	case "localhash", "ollama":
+	case "openai":
+		if openAIKey == "" {
+			return ServerConfig{}, fmt.Errorf("OPENAI_API_KEY is required when EMBEDDING_PROVIDER=openai")
+		}
+	case "gemini":
+		if geminiKey == "" {
+			return ServerConfig{}, fmt.Errorf("GEMINI_API_KEY is required when EMBEDDING_PROVIDER=gemini")
+		}
+	default:
+		return ServerConfig{}, fmt.Errorf("unknown EMBEDDING_PROVIDER %q (supported: localhash, openai, gemini, ollama)", provider)
+	}
 
 	dim := 0
-	if raw := strings.TrimSpace(os.Getenv("EMBEDDING_DIMENSIONS")); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
-			dim = parsed
+	if raw := strings.TrimSpace(getenv("EMBEDDING_DIMENSIONS")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 || parsed > MaxEmbeddingDimensions {
+			return ServerConfig{}, fmt.Errorf("invalid EMBEDDING_DIMENSIONS %q: must be an integer between 1 and %d", raw, MaxEmbeddingDimensions)
 		}
+		dim = parsed
+	}
+
+	openAIBaseURL := envOrDefaultFrom(getenv, "OPENAI_BASE_URL", "https://api.openai.com")
+	if err := validateHTTPURL("OPENAI_BASE_URL", openAIBaseURL); err != nil {
+		return ServerConfig{}, err
+	}
+	geminiBaseURL := envOrDefaultFrom(getenv, "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
+	if err := validateHTTPURL("GEMINI_BASE_URL", geminiBaseURL); err != nil {
+		return ServerConfig{}, err
+	}
+	ollamaURL := envOrDefaultFrom(getenv, "OLLAMA_URL", "http://localhost:11434")
+	if err := validateHTTPURL("OLLAMA_URL", ollamaURL); err != nil {
+		return ServerConfig{}, err
 	}
 
 	exactMax := -1
-	if raw := strings.TrimSpace(os.Getenv("PUNK_EXACT_SEARCH_MAX_FACTS")); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
-			exactMax = parsed
+	if raw := strings.TrimSpace(getenv("PUNK_EXACT_SEARCH_MAX_FACTS")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			return ServerConfig{}, fmt.Errorf("invalid PUNK_EXACT_SEARCH_MAX_FACTS %q: must be a non-negative integer", raw)
 		}
+		exactMax = parsed
 	}
 
 	return ServerConfig{
-		ListenAddr:          envOrDefault("PUNK_ADDR", ":8080"),
+		ListenAddr:          listenAddr,
 		DatabaseURL:         dbURL,
 		StorageBackend:      storage,
-		APIKey:              strings.TrimSpace(os.Getenv("PUNK_API_KEY")),
-		EmbeddingProvider:   strings.ToLower(envOrDefault("EMBEDDING_PROVIDER", "localhash")),
-		EmbeddingModel:      strings.TrimSpace(os.Getenv("EMBEDDING_MODEL")),
+		APIKey:              strings.TrimSpace(getenv("PUNK_API_KEY")),
+		EmbeddingProvider:   provider,
+		EmbeddingModel:      strings.TrimSpace(getenv("EMBEDDING_MODEL")),
 		EmbeddingDimensions: dim,
-		OpenAIAPIKey:        strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
-		OpenAIBaseURL:       envOrDefault("OPENAI_BASE_URL", "https://api.openai.com"),
-		GeminiAPIKey:        strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
-		GeminiBaseURL:       envOrDefault("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com"),
-		OllamaURL:           envOrDefault("OLLAMA_URL", "http://localhost:11434"),
+		OpenAIAPIKey:        openAIKey,
+		OpenAIBaseURL:       openAIBaseURL,
+		GeminiAPIKey:        geminiKey,
+		GeminiBaseURL:       geminiBaseURL,
+		OllamaURL:           ollamaURL,
 		ExactSearchMaxFacts: exactMax,
-		DefaultContext:      loadDefaultContext(),
-	}
+		DefaultContext:      loadDefaultContextFrom(getenv),
+	}, nil
 }
 
 // MCPClientConfig configures the standalone stdio MCP client (punk-mcp) talking to punkd.
@@ -79,30 +139,47 @@ type MCPClientConfig struct {
 	DefaultContext domain.CallerContext
 }
 
-// LoadMCPClientConfig reads stdio MCP client configuration from environment variables.
-func LoadMCPClientConfig() MCPClientConfig {
+// LoadMCPClientConfig reads and validates stdio MCP client configuration from environment variables.
+func LoadMCPClientConfig() (MCPClientConfig, error) {
+	return ParseMCPClientConfig(os.Getenv)
+}
+
+// ParseMCPClientConfig reads and validates stdio MCP client configuration using getenv.
+func ParseMCPClientConfig(getenv func(string) string) (MCPClientConfig, error) {
+	rawURL := envOrDefaultFrom(getenv, "PUNK_URL", "http://localhost:8080")
+	if err := validateHTTPURL("PUNK_URL", rawURL); err != nil {
+		return MCPClientConfig{}, err
+	}
 	return MCPClientConfig{
-		ServerURL:      strings.TrimRight(envOrDefault("PUNK_URL", "http://localhost:8080"), "/"),
-		APIKey:         strings.TrimSpace(os.Getenv("PUNK_API_KEY")),
-		DefaultContext: loadDefaultContext(),
-	}
+		ServerURL:      strings.TrimRight(rawURL, "/"),
+		APIKey:         strings.TrimSpace(getenv("PUNK_API_KEY")),
+		DefaultContext: loadDefaultContextFrom(getenv),
+	}, nil
 }
 
-func loadDefaultContext() domain.CallerContext {
+func loadDefaultContextFrom(getenv func(string) string) domain.CallerContext {
 	return domain.CallerContext{
-		CompanySlug:  strings.TrimSpace(os.Getenv("PUNK_COMPANY")),
-		TeamSlug:     strings.TrimSpace(os.Getenv("PUNK_TEAM")),
-		UnitSlug:     strings.TrimSpace(os.Getenv("PUNK_UNIT")),
-		FunctionSlug: strings.TrimSpace(os.Getenv("PUNK_FUNCTION")),
-		User:         strings.TrimSpace(os.Getenv("PUNK_USER")),
-		SessionID:    strings.TrimSpace(os.Getenv("PUNK_SESSION_ID")),
-		Agent:        strings.TrimSpace(os.Getenv("PUNK_AGENT")),
+		CompanySlug:  strings.TrimSpace(getenv("PUNK_COMPANY")),
+		TeamSlug:     strings.TrimSpace(getenv("PUNK_TEAM")),
+		UnitSlug:     strings.TrimSpace(getenv("PUNK_UNIT")),
+		FunctionSlug: strings.TrimSpace(getenv("PUNK_FUNCTION")),
+		User:         strings.TrimSpace(getenv("PUNK_USER")),
+		SessionID:    strings.TrimSpace(getenv("PUNK_SESSION_ID")),
+		Agent:        strings.TrimSpace(getenv("PUNK_AGENT")),
 	}
 }
 
-func envOrDefault(key, fallback string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+func envOrDefaultFrom(getenv func(string) string, key, fallback string) string {
+	if v := strings.TrimSpace(getenv(key)); v != "" {
 		return v
 	}
 	return fallback
+}
+
+func validateHTTPURL(name, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("invalid %s %q: must be a valid http or https URL", name, raw)
+	}
+	return nil
 }
