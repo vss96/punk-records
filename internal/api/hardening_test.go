@@ -166,7 +166,7 @@ func TestPanicRecoveryAndErrAbortHandler(t *testing.T) {
 
 	defer func() {
 		v := recover()
-		if v != http.ErrAbortHandler {
+		if !isAbortHandler(v) {
 			t.Fatalf("expected http.ErrAbortHandler to re-panic, got %v", v)
 		}
 	}()
@@ -191,7 +191,7 @@ func TestPanicAfterResponseStartedAborts(t *testing.T) {
 
 	func() {
 		defer func() {
-			if v := recover(); v != http.ErrAbortHandler {
+			if v := recover(); !isAbortHandler(v) {
 				t.Fatalf("panic after the response started: got %v, want http.ErrAbortHandler", v)
 			}
 		}()

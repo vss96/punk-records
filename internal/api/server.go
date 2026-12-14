@@ -397,13 +397,19 @@ func (rw *responseRecorder) Unwrap() http.ResponseWriter {
 	return rw.ResponseWriter
 }
 
+// isAbortHandler reports whether a recovered panic value is http.ErrAbortHandler.
+func isAbortHandler(v any) bool {
+	err, ok := v.(error)
+	return ok && errors.Is(err, http.ErrAbortHandler)
+}
+
 func (s *Server) recoverPanic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &responseRecorder{ResponseWriter: w}
 		defer func() {
 			if v := recover(); v != nil {
 				// net/http uses ErrAbortHandler to abort a response silently.
-				if v == http.ErrAbortHandler {
+				if isAbortHandler(v) {
 					panic(v)
 				}
 				s.logger.ErrorContext(r.Context(), "http handler panic recovered",

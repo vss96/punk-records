@@ -49,7 +49,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("client.Connect: %v", err)
 	}
-	defer session.Close()
+	defer func() { _ = session.Close() }()
 
 	// 1. get_org_hierarchy
 	orgRes, err := session.CallTool(ctx, &mcp.CallToolParams{
