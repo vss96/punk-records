@@ -20,6 +20,27 @@ import (
 
 type failingEmbedder struct{ err error }
 
+// infoAwareWriter mirrors net/http's real response writer for 1xx informational
+// headers: 1xx statuses do not commit finalStatus, while >= 200 commits it once.
+type infoAwareWriter struct {
+	header      http.Header
+	finalStatus int
+	body        bytes.Buffer
+}
+
+func (w *infoAwareWriter) Header() http.Header { return w.header }
+func (w *infoAwareWriter) WriteHeader(code int) {
+	if code >= 200 && w.finalStatus == 0 {
+		w.finalStatus = code
+	}
+}
+func (w *infoAwareWriter) Write(p []byte) (int, error) {
+	if w.finalStatus == 0 {
+		w.finalStatus = http.StatusOK
+	}
+	return w.body.Write(p)
+}
+
 func (f failingEmbedder) Name() string    { return "failing" }
 func (f failingEmbedder) Model() string   { return "failing-v1" }
 func (f failingEmbedder) Dimensions() int { return 4 }
@@ -135,6 +156,18 @@ func TestInternalErrorsAreSanitizedAndLogged(t *testing.T) {
 	if !strings.Contains(logBuf.String(), "10.0.0.42:5432") {
 		t.Fatalf("expected internal error details in server logs, got %s", logBuf.String())
 	}
+
+	// Client-canceled requests must not emit false ERROR logs.
+	logBuf.Reset()
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	canceledSvc := service.New(st, failingEmbedder{err: context.Canceled})
+	canceledSrv := NewServer(canceledSvc, "", nil, WithLogger(logger))
+	canceledReq := httptest.NewRequest(http.MethodPost, "/api/v1/facts", strings.NewReader(`{"context":{"company":"acme"},"scope_type":"company","content":"canceled"}`)).WithContext(cancelCtx)
+	canceledSrv.Handler().ServeHTTP(httptest.NewRecorder(), canceledReq)
+	if logBuf.Len() != 0 {
+		t.Fatalf("expected no internal error log for canceled request, got %s", logBuf.String())
+	}
 }
 
 func TestPanicRecoveryAndErrAbortHandler(t *testing.T) {
@@ -142,9 +175,13 @@ func TestPanicRecoveryAndErrAbortHandler(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	svc := service.New(memory.New(), embedder.NewLocalHash(64))
 
-	panicHandler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	panicHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("abort") == "1" {
 			panic(http.ErrAbortHandler)
+		}
+		if r.URL.Query().Get("early") == "1" {
+			w.WriteHeader(http.StatusEarlyHints)
+			panic("boom after 103")
 		}
 		panic("boom")
 	})
@@ -162,6 +199,17 @@ func TestPanicRecoveryAndErrAbortHandler(t *testing.T) {
 	}
 	if !strings.Contains(logBuf.String(), "http handler panic recovered") {
 		t.Fatalf("expected panic log entry, got %s", logBuf.String())
+	}
+
+	// 1xx informational headers do not commit the final status code (unlike
+	// httptest.ResponseRecorder, real net/http writers accept a final status after 1xx).
+	earlyWriter := &infoAwareWriter{header: make(http.Header)}
+	srv.Handler().ServeHTTP(earlyWriter, httptest.NewRequest(http.MethodGet, "/mcp?early=1", nil))
+	if earlyWriter.finalStatus != http.StatusInternalServerError {
+		t.Fatalf("103+panic finalStatus = %d, want 500", earlyWriter.finalStatus)
+	}
+	if !strings.Contains(earlyWriter.body.String(), `"internal server error"`) {
+		t.Fatalf("103+panic body = %q, want internal server error JSON", earlyWriter.body.String())
 	}
 
 	defer func() {

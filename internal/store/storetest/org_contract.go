@@ -34,6 +34,12 @@ func testOrgInput(t *testing.T, st store.Store) {
 	_, invalid["list functions without company"] = st.ListFunctions(ctx, "")
 	_, invalid["hierarchy without company"] = st.GetOrgHierarchy(ctx, "")
 	_, invalid["context without company"] = st.ResolveContext(ctx, domain.CallerContext{TeamSlug: "t"})
+	_, invalid["nul in company slug"] = st.UpsertCompany(ctx, "acme\x00", "Name")
+	_, invalid["nul in company name"] = st.UpsertCompany(ctx, "acme-nul", "Na\x00me")
+	_, invalid["nul in unit slug"] = st.UpsertUnit(ctx, co.Slug, "u\x00", "U")
+	_, invalid["nul in team slug"] = st.UpsertTeam(ctx, co.Slug, "u", "t\x00", "T")
+	_, invalid["nul in function slug"] = st.UpsertFunction(ctx, co.Slug, "f\x00", "F")
+	_, invalid["nul in list units company"] = st.ListUnits(ctx, "co\x00")
 	for name, err := range invalid {
 		if !errors.Is(err, domain.ErrInvalidInput) {
 			t.Errorf("%s: want ErrInvalidInput, got %v", name, err)
@@ -111,6 +117,17 @@ func testResolveContext(t *testing.T, st store.Store) {
 
 	if _, err := st.ResolveContext(ctx, caller("checkout", "growth", "")); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Errorf("team in another unit: want ErrInvalidInput, got %v", err)
+	}
+	for name, c := range map[string]domain.CallerContext{
+		"nul in optional team":              caller("checkout\x00", "", ""),
+		"nul in optional unit":              caller("", "payments\x00", ""),
+		"nul in optional unit with team":    caller("checkout", "payments\x00", ""),
+		"nul in optional function":          caller("", "", "engineering\x00"),
+		"nul in required company of caller": {CompanySlug: o.company.Slug + "\x00"},
+	} {
+		if _, err := st.ResolveContext(ctx, c); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Errorf("%s: want ErrInvalidInput, got %v", name, err)
+		}
 	}
 	for name, c := range map[string]domain.CallerContext{
 		"unknown team":     caller("no-such-team", "", ""),

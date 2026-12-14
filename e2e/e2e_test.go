@@ -348,7 +348,7 @@ func freeAddr(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("find free port: %v", err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().String()
 }
 

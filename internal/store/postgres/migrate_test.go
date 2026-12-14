@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func TestListMigrationFilesAndLockKey(t *testing.T) {
+func TestListMigrationFilesDirectivesAndLockKey(t *testing.T) {
 	fsys := fstest.MapFS{
 		"002_second.sql":      {Data: []byte("SELECT 2;")},
 		"001_first.sql":       {Data: []byte("SELECT 1;")},
@@ -30,6 +30,13 @@ func TestListMigrationFilesAndLockKey(t *testing.T) {
 	want := []string{"001_first.sql", "002_second.sql"}
 	if !slices.Equal(files, want) {
 		t.Fatalf("files = %v, want %v", files, want)
+	}
+
+	if !hasNoTransactionDirective([]byte("\n  -- no-transaction \nVACUUM;\n")) {
+		t.Fatal("expected -- no-transaction header to be detected")
+	}
+	if hasNoTransactionDirective([]byte("SELECT 1;\n-- no-transaction\n")) {
+		t.Fatal("trailing -- no-transaction comment must not opt out of transactions")
 	}
 
 	k1 := migrationLockKey(migrationLockNamespace)
@@ -47,16 +54,16 @@ func TestStorePingAndSchemaMigrationsTable(t *testing.T) {
 		t.Fatalf("Ping: %v", err)
 	}
 
-	var count int
-	if err := st.pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations WHERE version = '001_init.sql'").Scan(&count); err != nil {
+	var checksum string
+	if err := st.pool.QueryRow(ctx, "SELECT checksum FROM schema_migrations WHERE version = '001_init.sql'").Scan(&checksum); err != nil {
 		t.Fatalf("query schema_migrations: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("001_init.sql count = %d, want 1", count)
+	if checksum == "" {
+		t.Fatalf("expected non-empty SHA-256 checksum for 001_init.sql")
 	}
 }
 
-func TestRunMigrationsIdempotencyAndRollback(t *testing.T) {
+func TestRunMigrationsIdempotencyChecksumAndRollback(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
 		t.Skip("TEST_DATABASE_URL not set; skipping PostgreSQL migration test")
@@ -79,10 +86,11 @@ func TestRunMigrationsIdempotencyAndRollback(t *testing.T) {
 	table := "mig_test_" + suffix
 	v1 := "zz_test_" + suffix + "_001.sql"
 	v2 := "zz_test_" + suffix + "_002.sql"
+	v3 := "zz_test_" + suffix + "_003.sql"
 	t.Cleanup(func() {
 		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cleanCancel()
-		if _, err := conn.Exec(cleanCtx, "DELETE FROM schema_migrations WHERE version = ANY($1)", []string{v1, v2}); err != nil {
+		if _, err := conn.Exec(cleanCtx, "DELETE FROM schema_migrations WHERE version = ANY($1)", []string{v1, v2, v3}); err != nil {
 			t.Errorf("cleanup schema_migrations: %v", err)
 		}
 		if _, err := conn.Exec(cleanCtx, fmt.Sprintf("DROP TABLE IF EXISTS %s", table)); err != nil {
@@ -109,6 +117,14 @@ func TestRunMigrationsIdempotencyAndRollback(t *testing.T) {
 		t.Fatalf("rowsCount = %d, want 1 (migration v1 should only run once)", rowsCount)
 	}
 
+	// Modifying an already-applied migration file must fail with a checksum mismatch.
+	tampered := fstest.MapFS{
+		v1: {Data: []byte(fmt.Sprintf("CREATE TABLE %s (n INT NOT NULL); INSERT INTO %s (n) VALUES (99);", table, table))},
+	}
+	if err := runMigrationsFS(ctx, conn, tampered); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatalf("tampered migration: want checksum mismatch error, got %v", err)
+	}
+
 	// A failing migration must roll back its DML/DDL and not be recorded.
 	fs2 := fstest.MapFS{
 		v1: fs1[v1],
@@ -131,6 +147,15 @@ func TestRunMigrationsIdempotencyAndRollback(t *testing.T) {
 	}
 	if v2Recorded != 0 {
 		t.Fatalf("failed migration %s was recorded in schema_migrations", v2)
+	}
+
+	// `-- no-transaction` runs statements (such as VACUUM) that PostgreSQL forbids inside a transaction block.
+	fs3 := fstest.MapFS{
+		v1: fs1[v1],
+		v3: {Data: []byte(fmt.Sprintf("-- no-transaction\nVACUUM %s;", table))},
+	}
+	if err := runMigrationsFS(ctx, conn, fs3); err != nil {
+		t.Fatalf("no-transaction VACUUM migration: %v", err)
 	}
 }
 

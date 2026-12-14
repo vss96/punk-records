@@ -2,7 +2,7 @@ package migrations
 
 import "embed"
 
-// FS embeds the SQL migration files.
+// FS embeds all SQL migration files in this directory.
 //
-//go:embed 001_init.sql
+//go:embed *.sql
 var FS embed.FS

@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"hash/fnv"
 	"io/fs"
@@ -13,13 +15,23 @@ import (
 	"github.com/vss96/punk-records/migrations"
 )
 
-const migrationLockNamespace = "punk-records.schema_migrations"
+const (
+	migrationLockNamespace       = "punk-records.schema_migrations"
+	defaultMigrationLockTimeout  = 30 * time.Second
+	noTransactionMigrationHeader = "-- no-transaction"
+)
 
 // RunMigrations acquires a PostgreSQL session advisory lock, ensures the
-// schema_migrations tracking table exists, and applies each unapplied embedded
-// .sql file in lexical order inside its own transaction.
-// It should be called on a plain connection before pgxpool registers pgvector types so that
-// `CREATE EXTENSION IF NOT EXISTS vector` runs first.
+// schema_migrations tracking table exists, verifies SHA-256 checksums of
+// previously applied migrations, and applies each unapplied embedded .sql file
+// in lexical order.
+//
+// Each migration runs inside a transaction unless its first non-blank line is
+// `-- no-transaction` (for statements such as CREATE INDEX CONCURRENTLY).
+// Because RunMigrations uses a session-level advisory lock, conn must be a
+// direct or session-pooled PostgreSQL connection (not PgBouncer transaction pooling),
+// and should be called on a plain connection before pgxpool registers pgvector
+// types so that `CREATE EXTENSION IF NOT EXISTS vector` runs first.
 func RunMigrations(ctx context.Context, conn *pgx.Conn) error {
 	return runMigrationsFS(ctx, conn, migrations.FS)
 }
@@ -38,15 +50,22 @@ func runMigrationsFS(ctx context.Context, conn *pgx.Conn, fsys fs.FS) error {
 // withMigrationLock runs fn while conn holds the session advisory lock that
 // serializes schema changes across instances: migrations, and the HNSW index
 // EnsureVectorIndex creates, which PostgreSQL cannot create concurrently even
-// with IF NOT EXISTS.
+// with IF NOT EXISTS. When ctx has no deadline, lock acquisition is bounded by
+// defaultMigrationLockTimeout so startup cannot hang forever on a wedged peer.
 func withMigrationLock(ctx context.Context, conn *pgx.Conn, fn func() error) error {
 	lockKey := migrationLockKey(migrationLockNamespace)
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockKey); err != nil {
+	lockCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		lockCtx, cancel = context.WithTimeout(ctx, defaultMigrationLockTimeout)
+		defer cancel()
+	}
+	if _, err := conn.Exec(lockCtx, "SELECT pg_advisory_lock($1)", lockKey); err != nil {
 		return fmt.Errorf("acquire migration advisory lock: %w", err)
 	}
 	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
+		unlockCtx, unlockCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer unlockCancel()
 		_, _ = conn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", lockKey)
 	}()
 	return fn()
@@ -56,8 +75,10 @@ func applyPendingMigrations(ctx context.Context, conn *pgx.Conn, fsys fs.FS, fil
 	if _, err := conn.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version    TEXT PRIMARY KEY,
+			checksum   TEXT NOT NULL DEFAULT '',
 			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-		)
+		);
+		ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum TEXT NOT NULL DEFAULT '';
 	`); err != nil {
 		return fmt.Errorf("ensure schema_migrations table: %w", err)
 	}
@@ -68,10 +89,23 @@ func applyPendingMigrations(ctx context.Context, conn *pgx.Conn, fsys fs.FS, fil
 	}
 
 	for _, name := range files {
-		if applied[name] {
+		sqlBytes, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return fmt.Errorf("read migration %s: %w", name, err)
+		}
+		sum := migrationChecksum(sqlBytes)
+		if recordedSum, ok := applied[name]; ok {
+			if recordedSum != "" && recordedSum != sum {
+				return fmt.Errorf("migration %s checksum mismatch: recorded %s, current %s (add a new migration file instead of editing an applied one)", name, recordedSum, sum)
+			}
+			if recordedSum == "" {
+				if _, err := conn.Exec(ctx, "UPDATE schema_migrations SET checksum = $2 WHERE version = $1", name, sum); err != nil {
+					return fmt.Errorf("backfill checksum for migration %s: %w", name, err)
+				}
+			}
 			continue
 		}
-		if err := applyMigration(ctx, conn, fsys, name); err != nil {
+		if err := applyMigration(ctx, conn, name, sqlBytes, sum); err != nil {
 			return err
 		}
 	}
@@ -93,20 +127,20 @@ func listMigrationFiles(fsys fs.FS) ([]string, error) {
 	return files, nil
 }
 
-func loadAppliedMigrations(ctx context.Context, conn *pgx.Conn) (map[string]bool, error) {
-	rows, err := conn.Query(ctx, "SELECT version FROM schema_migrations")
+func loadAppliedMigrations(ctx context.Context, conn *pgx.Conn) (map[string]string, error) {
+	rows, err := conn.Query(ctx, "SELECT version, checksum FROM schema_migrations")
 	if err != nil {
 		return nil, fmt.Errorf("query schema_migrations: %w", err)
 	}
 	defer rows.Close()
 
-	applied := make(map[string]bool)
+	applied := make(map[string]string)
 	for rows.Next() {
-		var version string
-		if err := rows.Scan(&version); err != nil {
-			return nil, fmt.Errorf("scan schema_migrations version: %w", err)
+		var version, checksum string
+		if err := rows.Scan(&version, &checksum); err != nil {
+			return nil, fmt.Errorf("scan schema_migrations row: %w", err)
 		}
-		applied[version] = true
+		applied[version] = checksum
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate schema_migrations: %w", err)
@@ -114,11 +148,17 @@ func loadAppliedMigrations(ctx context.Context, conn *pgx.Conn) (map[string]bool
 	return applied, nil
 }
 
-func applyMigration(ctx context.Context, conn *pgx.Conn, fsys fs.FS, name string) error {
-	sqlBytes, err := fs.ReadFile(fsys, name)
-	if err != nil {
-		return fmt.Errorf("read migration %s: %w", name, err)
+func applyMigration(ctx context.Context, conn *pgx.Conn, name string, sqlBytes []byte, checksum string) error {
+	if hasNoTransactionDirective(sqlBytes) {
+		if _, err := conn.Exec(ctx, string(sqlBytes)); err != nil {
+			return fmt.Errorf("execute migration %s: %w", name, err)
+		}
+		if _, err := conn.Exec(ctx, "INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)", name, checksum); err != nil {
+			return fmt.Errorf("record migration %s: %w", name, err)
+		}
+		return nil
 	}
+
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin migration %s: %w", name, err)
@@ -128,13 +168,29 @@ func applyMigration(ctx context.Context, conn *pgx.Conn, fsys fs.FS, name string
 	if _, err := tx.Exec(ctx, string(sqlBytes)); err != nil {
 		return fmt.Errorf("execute migration %s: %w", name, err)
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", name); err != nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)", name, checksum); err != nil {
 		return fmt.Errorf("record migration %s: %w", name, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit migration %s: %w", name, err)
 	}
 	return nil
+}
+
+func hasNoTransactionDirective(sqlBytes []byte) bool {
+	for _, line := range strings.Split(string(sqlBytes), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		return trimmed == noTransactionMigrationHeader
+	}
+	return false
+}
+
+func migrationChecksum(sqlBytes []byte) string {
+	sum := sha256.Sum256(sqlBytes)
+	return hex.EncodeToString(sum[:])
 }
 
 func migrationLockKey(namespace string) int64 {

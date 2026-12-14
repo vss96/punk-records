@@ -14,7 +14,8 @@ vet:
 GOLANGCI_LINT_VERSION ?= v2.16.0
 GOVULNCHECK_VERSION ?= v1.11.0
 # Build the tools with the toolchain go.mod selects, not whatever Go is installed (`go run pkg@version` ignores go.mod).
-TOOL_GO = GOTOOLCHAIN=$$(go env GOVERSION) go
+GO_TOOLCHAIN := $(shell awk '/^toolchain /{print $$2}' go.mod)
+TOOL_GO = GOTOOLCHAIN=$(or $(GO_TOOLCHAIN),auto) go
 
 lint:
 	$(TOOL_GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...
