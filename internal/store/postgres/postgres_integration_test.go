@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -329,6 +330,80 @@ func TestExactSearchMaxFactsAtTheInt64Limit(t *testing.T) {
 		MinSimilarity: 0.5, Limit: 1, Weights: domain.DefaultScopeWeights()})
 	if err != nil || len(res) != 1 {
 		t.Fatalf("Search (cascade) with the largest threshold: got %d results (%v), want 1", len(res), err)
+	}
+}
+
+// TestSupersedeWaitsForAConcurrentStatusChange pins the row lock in
+// InsertFact deterministically, which the contract's race test can only hit by
+// chance. Another transaction marks the target superseded but has not yet
+// committed. InsertFact must queue behind it and, once it commits, see the new
+// status and refuse with ErrConflict. A check-then-act version (status read
+// without FOR UPDATE, UPDATE without the status guard) reads the old "active"
+// instead, stores a second replacement, and overwrites the change.
+func TestSupersedeWaitsForAConcurrentStatusChange(t *testing.T) {
+	st := openTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	co, team := newTeam(t, st)
+	emb, err := domain.NewEmbedding("lock-check", []float32{1, 0, 0, 0}, storetest.Dim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newFact := func(content string) domain.NewFact {
+		return domain.NewFact{CompanyID: co.ID, Scope: team, Content: content, Confidence: domain.DefaultConfidence, Embedding: emb}
+	}
+	target, err := st.InsertFact(ctx, newFact("contended"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := st.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var holder int
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE facts SET status = 'superseded', updated_at = now() WHERE id = $1", target.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := st.InsertFact(ctx, newFact("late replacement"), &target.ID)
+		done <- err
+	}()
+
+	// Wait until InsertFact is blocked on the uncommitted update.
+	for blocked := false; !blocked; {
+		select {
+		case err := <-done:
+			t.Fatalf("InsertFact finished (%v) without waiting for the open transaction on its target", err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for InsertFact to block on the target row")
+		case <-time.After(10 * time.Millisecond):
+		}
+		if err := st.pool.QueryRow(ctx,
+			"SELECT count(*) > 0 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", holder,
+		).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-done; !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("supersede of a fact superseded meanwhile: want ErrConflict, got %v", err)
+	}
+	got, err := st.GetFact(ctx, co.ID, target.ID)
+	if err != nil || got.Status != domain.StatusSuperseded || got.SupersededBy != nil {
+		t.Fatalf("target = %+v, %v; want the concurrent change kept: superseded, no superseded_by", got, err)
+	}
+	if active, err := st.ListFacts(ctx, store.ListFilter{CompanyID: co.ID, Scope: team}); err != nil || len(active) != 0 {
+		t.Fatalf("active facts = %d, %v; want none stored", len(active), err)
 	}
 }
 

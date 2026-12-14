@@ -329,6 +329,14 @@ func testSupersede(t *testing.T, st store.Store) {
 	if err != nil || len(listed) != 1 || listed[0].ID != replacement.ID {
 		t.Errorf("after rejected supersedes, active facts = %v, %v; want only the replacement", ids(listed), err)
 	}
+
+	// A bad new fact is reported before a bad target, in every store: a scope
+	// naming another company's team is ErrNotFound even when the target is
+	// also unsupersedable.
+	foreignScope := domain.TeamScope(other.teams[0].ID)
+	if _, err := st.InsertFact(ctx, newFact(o, foreignScope, "wrong team", emb), &old.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("supersede with another company's team as scope: want ErrNotFound for the scope, got %v", err)
+	}
 }
 
 func testConcurrentSupersede(t *testing.T, st store.Store) {
@@ -365,7 +373,7 @@ func testConcurrentSupersede(t *testing.T, st store.Store) {
 	wg.Wait()
 
 	if len(won) != 1 {
-		t.Fatalf("%d of %d concurrent supersedes succeeded, want exactly 1", len(won), writers)
+		t.Fatalf("%d of %d concurrent supersedes succeeded, want exactly 1; errors: %v", len(won), writers, errs)
 	}
 	for _, err := range errs {
 		if !errors.Is(err, domain.ErrConflict) {

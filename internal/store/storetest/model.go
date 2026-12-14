@@ -136,7 +136,7 @@ func runModel(t *rapid.T, st store.Store) {
 			nf := drawNewFact(t)
 			f, err := st.InsertFact(ctx, nf, &old.fact.ID)
 			if old.fact.Status != domain.StatusActive {
-				// Superseded and archived facts are final; nothing is stored.
+				// Only an active fact can be superseded; nothing is stored.
 				if !errors.Is(err, domain.ErrConflict) {
 					t.Fatalf("superseding %s fact %s: want ErrConflict, got %v", old.fact.Status, old.fact.ID, err)
 				}
