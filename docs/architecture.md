@@ -14,7 +14,7 @@ flowchart LR
         APIServer["internal/api.Server"]
         MCPServer["internal/mcpserver"]
         Service["internal/service.Service"]
-        Embedder["internal/embedder.Provider"]
+        Embedder["internal/embedder.Embedder"]
         StoreIface["internal/store.Store"]
 
         APIServer -->|/api/v1/*| Service
@@ -48,15 +48,15 @@ Integrity is enforced in PostgreSQL via:
 sequenceDiagram
     participant A as Agent Session
     participant S as service.Service
-    participant E as embedder.Provider
+    participant E as embedder.Embedder
     participant DB as store.Store
 
     Note over A,DB: Storing a fact (store_fact / POST /api/v1/facts)
     A->>S: StoreFact(context, scope_type, content, dedup_mode)
-    S->>S: ResolveContext (team -> auto-resolve unit)
+    S->>DB: ResolveContext (team -> auto-resolve unit)
     S->>E: Embed(summary + content, TaskDocument)
-    E-->>S: unit/valid float32 vector
-    S->>DB: FindSimilarInScope(sim >= 0.90)
+    E-->>S: validated domain.Embedding
+    S->>DB: Search(SimilarInScopeQuery, sim >= 0.90)
     alt dedup_mode=skip and sim >= 0.92
         S-->>A: existing fact (deduplicated=true)
     else insert (with optional atomic supersede)
@@ -66,23 +66,24 @@ sequenceDiagram
 
     Note over A,DB: Searching facts (search_facts / POST /api/v1/facts/search)
     A->>S: SearchFacts(context, query, team_only, scopes)
-    S->>S: ResolveContext + cascadeScopes
+    S->>DB: ResolveContext
+    S->>S: cascadeScopes
     S->>E: Embed(query, TaskQuery)
-    E-->>S: query vector
-    S->>DB: SearchCascade (per-scope top-K UNION ALL)
+    E-->>S: validated query Embedding
+    S->>DB: Search (per-scope top-K UNION ALL)
     DB-->>S: ranked by similarity * scope_weight
     S-->>A: ScoredFact list
 ```
 
 ### Why Per-Scope Top-K Retrieval Matters
 
-In [`internal/store/postgres/postgres.go`](../internal/store/postgres/postgres.go), `SearchCascade` executes one `ORDER BY f.embedding::vector(D) <=> $1::vector(D) LIMIT $perScopeLimit` branch per active target scope (`team`, `unit`, `function`, `company`) joined via `UNION ALL`, then filters `similarity >= min_similarity` and ranks by `similarity * scope_weight`.
+In [`internal/store/postgres/postgres.go`](../internal/store/postgres/postgres.go), `Search` executes one `ORDER BY f.embedding::vector(D) <=> $1::vector(D) LIMIT $perScopeLimit` branch per active target scope (`team`, `unit`, `function`, `company`) joined via `UNION ALL`, then filters `similarity >= min_similarity` and ranks by `similarity * scope_weight`.
 
 Running `LIMIT` inside each branch — combined with `SET hnsw.iterative_scan = 'relaxed_order'` on pooled connections (pgvector 0.8+; on older pgvector `punkd` logs a warning and runs without it) and an inlined literal `f.embedding_dim = <dim>` predicate (see [ADR-0007](adr/0007-pgvector-hnsw-iterative-scan-and-literal-dim-predicate.md)) — guarantees two properties:
 1. A large `company` or `function` corpus cannot push relevant `team` facts out of the candidate pool (neither at the SQL `LIMIT` layer nor inside `pgvector`'s `hnsw.ef_search` post-filter) before weights are applied.
 2. Each branch matches the partial HNSW expression index cleanly inside PostgreSQL across both custom and generic cached query plans.
 
-Each branch only uses the HNSW index when its scope holds more than `PUNK_EXACT_SEARCH_MAX_FACTS` matching facts (1,000 by default); smaller scopes are ranked by exact distance, and an HNSW branch that comes back with fewer than `perScopeLimit` rows falls back to exact. Duplicate detection (`FindSimilarInScope`) is always exact. HNSW can split into unreachable islands when many facts share an identical vector, so neither dedup nor small scopes depend on it ([ADR-0011](adr/0011-exact-dedup-and-guarded-hnsw-cascade-search.md)).
+Each branch only uses the HNSW index when its scope holds more than `PUNK_EXACT_SEARCH_MAX_FACTS` matching facts (1,000 by default); smaller scopes are ranked by exact distance, and an HNSW branch that comes back with fewer than `perScopeLimit` rows falls back to exact. Duplicate detection (`Search` with `store.SimilarInScopeQuery`, which sets `SearchQuery.Exact`) is always exact. HNSW can split into unreachable islands when many facts share an identical vector, so neither dedup nor small scopes depend on it ([ADR-0011](adr/0011-exact-dedup-and-guarded-hnsw-cascade-search.md)).
 
 ## Security, Configuration & Operations
 

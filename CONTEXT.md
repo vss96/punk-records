@@ -31,9 +31,9 @@ This document defines the ubiquitous domain language, structural invariants, and
    - `function` → only `function_id` is non-null
    - `company` → `team_id`, `unit_id`, and `function_id` are all null
 2. **Composite Company Isolation**: `teams` reference `units(company_id, id)` and `facts` reference `teams(company_id, id)`, `units(company_id, id)`, and `functions(company_id, id)` via composite foreign keys so cross-company references are impossible. Fact lookups, archives, and supersedes by ID (`Store.GetFact`, `Store.ArchiveFact`, `Store.InsertFact`) also match on `company_id` in the store, reporting another company's fact as `ErrNotFound`.
-3. **Automatic `Team → Unit` Derivation**: When a `CallerContext` specifies `TeamSlug`, `Service.ResolveContext` resolves the team's parent `UnitID` and `UnitSlug` automatically. If `UnitSlug` is also supplied and disagrees with the team's unit, `ErrInvalidInput` is returned.
+3. **Automatic `Team → Unit` Derivation**: When a `CallerContext` specifies `TeamSlug`, `Store.ResolveContext` resolves the team's parent `UnitID` and `UnitSlug` automatically. If `UnitSlug` is also supplied and disagrees with the team's unit, `ErrInvalidInput` is returned.
 4. **Embedding Model & Dimension Isolation**: Every stored fact records `embedding_model` and `embedding_dim`. Searches filter to rows matching the active embedder's `Model()` and `Dimensions()` so incompatible vector spaces are never compared.
-5. **Non-Zero Finite Vectors**: `domain.NewEmbedding` rejects empty vectors, dimension mismatches, `NaN`/`Inf` values, and zero-L2-norm vectors, and `embedder.Embed` runs every provider's output through it, so no invalid vector reaches a store (preventing `NaN` cosine distances in `pgvector`).
+5. **Non-Zero Finite Vectors**: `domain.NewEmbedding` rejects empty vectors, dimension mismatches, `NaN`/`Inf` values, and zero-L2-norm vectors, and every `embedder.Embedder` returns a `domain.Embedding` validated through it, so no invalid vector reaches a store (preventing `NaN` cosine distances in `pgvector`).
 6. **Immutable Supersede Trail**: Superseding a fact executes inside a single transaction (`Store.InsertFact` with `supersedeID`), inserting the new fact and marking the prior fact `status = 'superseded'` with `superseded_by = new.id`.
 7. **Stores Are Interchangeable**: Every `store.Store` passes the contract in `internal/store/storetest`, including deterministic ordering (`created_at` newest first, then `id`) and the same default limits. See [docs/testing.md](docs/testing.md).
 
@@ -45,8 +45,8 @@ This document defines the ubiquitous domain language, structural invariants, and
 | [`cmd/punk-mcp/main.go`](cmd/punk-mcp/main.go) | Stdio MCP entrypoint: forwards MCP tool calls over HTTP to `punkd`; logs strictly to `os.Stderr`. |
 | [`internal/domain/`](internal/domain/) | Pure domain types: typed values (`Scope`, `Embedding`, `Confidence`), enums (`ScopeType`, `FactStatus`, `DedupMode`) with their parsers, `Fact`/`NewFact`, default weights, and sentinel errors (`ErrNotFound`, `ErrInvalidInput`, `ErrConflict`, `ErrUnauthorized`). |
 | [`internal/config/config.go`](internal/config/config.go) | Environment variable loading for `punkd` (`ServerConfig`) and `punk-mcp` (`MCPClientConfig`). |
-| [`internal/embedder/`](internal/embedder/) | `Provider` interface, `Embed` (calls a provider and validates its output into a `domain.Embedding`), and `openai`, `gemini`, `ollama`, and `localhash` implementations. |
-| [`internal/store/store.go`](internal/store/store.go) | Persistence interface (`Store`) and query structs (`ListFilter`, `SimilarScopeQuery`, `CascadeSearchQuery`). |
+| [`internal/embedder/`](internal/embedder/) | `Embedder` interface (returning validated `domain.Embedding`), `Config`/`New`, and `openai`, `gemini`, `ollama`, and `localhash` implementations. |
+| [`internal/store/store.go`](internal/store/store.go) | Persistence interface (`Store`: slug-keyed org ops, `ResolveContext`, `Search`, `Close`) and query structs (`ListFilter`, `SearchQuery`, `SimilarInScopeQuery`). |
 | [`internal/store/postgres/`](internal/store/postgres/) | PostgreSQL + `pgvector` store, bootstrap migration runner, partial HNSW index setup, and per-scope `UNION ALL` cascade query. |
 | [`internal/store/memory/`](internal/store/memory/) | Thread-safe in-memory `Store` implementation for tests and zero-DB local development. |
 | [`internal/store/storetest/`](internal/store/storetest/) | The store contract every `Store` adapter must pass, including the model-based property test. |

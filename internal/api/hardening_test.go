@@ -23,8 +23,8 @@ type failingEmbedder struct{ err error }
 func (f failingEmbedder) Name() string    { return "failing" }
 func (f failingEmbedder) Model() string   { return "failing-v1" }
 func (f failingEmbedder) Dimensions() int { return 4 }
-func (f failingEmbedder) Embed(context.Context, string, embedder.TaskType) ([]float32, error) {
-	return nil, f.err
+func (f failingEmbedder) Embed(context.Context, string, embedder.TaskType) (domain.Embedding, error) {
+	return domain.Embedding{}, f.err
 }
 
 func TestRequestBodyLimitReturns413AndClientMapsToInvalidInput(t *testing.T) {

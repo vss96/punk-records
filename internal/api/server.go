@@ -358,6 +358,38 @@ func factCaller(r *http.Request) domain.CallerContext {
 	return ContextFromHeaders(r).Merge(domain.CallerContext{CompanySlug: r.URL.Query().Get("company")})
 }
 
+// SetContextHeaders writes non-empty fields of caller onto h as X-Punk-* HTTP
+// headers, skipping any value that is not a valid header value.
+// It is the inverse of ContextFromHeaders.
+func SetContextHeaders(h http.Header, caller domain.CallerContext) {
+	for _, kv := range []struct{ key, val string }{
+		{"X-Punk-Company", caller.CompanySlug},
+		{"X-Punk-Team", caller.TeamSlug},
+		{"X-Punk-Unit", caller.UnitSlug},
+		{"X-Punk-Function", caller.FunctionSlug},
+		{"X-Punk-User", caller.User},
+		{"X-Punk-Session-ID", caller.SessionID},
+		{"X-Punk-Agent", caller.Agent},
+	} {
+		if v := strings.TrimSpace(kv.val); v != "" && validHeaderValue(v) {
+			h.Set(kv.key, v)
+		}
+	}
+}
+
+// validHeaderValue reports whether net/http will send v as a header value: no
+// control characters other than tab. A free-text field such as User may hold
+// others (say, a newline); SetContextHeaders leaves it out rather than make
+// the request fail before it is sent.
+func validHeaderValue(v string) bool {
+	for i := 0; i < len(v); i++ {
+		if b := v[i]; (b < ' ' && b != '\t') || b == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // ContextFromHeaders extracts optional organizational context from X-Punk-* HTTP headers.
 func ContextFromHeaders(r *http.Request) domain.CallerContext {
 	return domain.CallerContext{

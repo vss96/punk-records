@@ -174,7 +174,7 @@ func TestConcurrentStoreInitSerializesMigrations(t *testing.T) {
 					errs <- err
 					return
 				}
-				st.Close()
+				_ = st.Close()
 			}()
 		}
 		wg.Wait()

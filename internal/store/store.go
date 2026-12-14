@@ -20,18 +20,18 @@ type ListFilter struct {
 	Offset int
 }
 
-// SimilarScopeQuery finds near-duplicate active facts inside one exact scope.
-type SimilarScopeQuery struct {
-	CompanyID     uuid.UUID
-	Scope         domain.Scope
-	Query         domain.Embedding
-	MinSimilarity float64
-	Limit         int
-}
-
-// CascadeSearchQuery runs a per-scope top-K vector search over each of Scopes
-// and merges the results ranked by similarity * scope weight.
-type CascadeSearchQuery struct {
+// SearchQuery runs a per-scope top-K vector search over each of Scopes and
+// merges the results ranked by similarity * scope weight. A search of one
+// scope with uniform weights is the near-duplicate lookup: see SimilarInScopeQuery.
+//
+// Weights are used exactly as given: a zero weight scores that scope's facts
+// zero rather than defaulting to anything.
+//
+// Exact ranks every matching fact by exact distance, never through an
+// approximate index. SimilarInScopeQuery sets it: dedup decides whether a
+// write is a duplicate, so it must not miss a match (ADR-0011). Without it a
+// store may use an approximate index for large scopes.
+type SearchQuery struct {
 	CompanyID     uuid.UUID
 	Scopes        []domain.Scope
 	Query         domain.Embedding
@@ -40,12 +40,32 @@ type CascadeSearchQuery struct {
 	PerScopeLimit int
 	Limit         int
 	Weights       domain.ScopeWeights
+	Exact         bool
+}
+
+// SimilarInScopeQuery builds the SearchQuery for the active facts most
+// similar to query inside one exact scope, scored by plain similarity. It is
+// always exact.
+func SimilarInScopeQuery(companyID uuid.UUID, scope domain.Scope, query domain.Embedding, minSimilarity float64, limit int) SearchQuery {
+	if limit <= 0 {
+		limit = 5
+	}
+	return SearchQuery{
+		CompanyID:     companyID,
+		Scopes:        []domain.Scope{scope},
+		Query:         query,
+		MinSimilarity: minSimilarity,
+		PerScopeLimit: limit,
+		Limit:         limit,
+		Weights:       domain.UniformScopeWeights(),
+		Exact:         true,
+	}
 }
 
 // Limits returns the result limit and the per-scope candidate limit with
 // defaults applied: 10 results, and twice the result limit per scope. The
 // doubling saturates rather than overflowing.
-func (q CascadeSearchQuery) Limits() (limit, perScope int) {
+func (q SearchQuery) Limits() (limit, perScope int) {
 	limit = q.Limit
 	if limit <= 0 {
 		limit = 10
@@ -61,25 +81,31 @@ func (q CascadeSearchQuery) Limits() (limit, perScope int) {
 }
 
 // Store abstracts persistence for organizational hierarchies and vector-indexed facts.
+//
+// Org operations are keyed by slug. Slugs are trimmed; a blank required slug
+// or name is ErrInvalidInput, and an unknown company, unit, team, or function
+// is ErrNotFound. Returned slices are never nil on success.
 type Store interface {
 	// Org hierarchy
 	UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error)
-	GetCompanyBySlug(ctx context.Context, slug string) (*domain.Company, error)
 	ListCompanies(ctx context.Context) ([]domain.Company, error)
 
-	UpsertUnit(ctx context.Context, companyID uuid.UUID, slug, name string) (*domain.Unit, error)
-	GetUnitBySlug(ctx context.Context, companyID uuid.UUID, slug string) (*domain.Unit, error)
-	ListUnits(ctx context.Context, companyID uuid.UUID) ([]domain.Unit, error)
+	UpsertUnit(ctx context.Context, companySlug, slug, name string) (*domain.Unit, error)
+	ListUnits(ctx context.Context, companySlug string) ([]domain.Unit, error)
 
-	UpsertTeam(ctx context.Context, companyID, unitID uuid.UUID, slug, name string) (*domain.Team, error)
-	GetTeamBySlug(ctx context.Context, companyID uuid.UUID, slug string) (*domain.Team, error)
-	ListTeams(ctx context.Context, companyID uuid.UUID) ([]domain.Team, error)
+	// UpsertTeam creates the team under the named unit, or moves an existing team of that slug to it.
+	UpsertTeam(ctx context.Context, companySlug, unitSlug, slug, name string) (*domain.Team, error)
+	ListTeams(ctx context.Context, companySlug string) ([]domain.Team, error)
 
-	UpsertFunction(ctx context.Context, companyID uuid.UUID, slug, name string) (*domain.Function, error)
-	GetFunctionBySlug(ctx context.Context, companyID uuid.UUID, slug string) (*domain.Function, error)
-	ListFunctions(ctx context.Context, companyID uuid.UUID) ([]domain.Function, error)
+	UpsertFunction(ctx context.Context, companySlug, slug, name string) (*domain.Function, error)
+	ListFunctions(ctx context.Context, companySlug string) ([]domain.Function, error)
 
-	GetOrgHierarchy(ctx context.Context, companyID uuid.UUID) (*domain.OrgHierarchy, error)
+	GetOrgHierarchy(ctx context.Context, companySlug string) (*domain.OrgHierarchy, error)
+
+	// ResolveContext resolves the caller's slugs in one consistent read. The
+	// company is required. A team brings its unit with it, and a unit slug
+	// that disagrees with the team's unit is ErrInvalidInput.
+	ResolveContext(ctx context.Context, caller domain.CallerContext) (domain.ResolvedContext, error)
 
 	// Facts
 	// InsertFact stores fact as active and, when supersedeID is set, marks that
@@ -90,6 +116,8 @@ type Store interface {
 	GetFact(ctx context.Context, companyID, id uuid.UUID) (*domain.Fact, error)
 	ArchiveFact(ctx context.Context, companyID, id uuid.UUID) error
 	ListFacts(ctx context.Context, filter ListFilter) ([]domain.Fact, error)
-	FindSimilarInScope(ctx context.Context, params SimilarScopeQuery) ([]domain.ScoredFact, error)
-	SearchCascade(ctx context.Context, params CascadeSearchQuery) ([]domain.ScoredFact, error)
+	Search(ctx context.Context, query SearchQuery) ([]domain.ScoredFact, error)
+
+	// Close releases the store's resources.
+	Close() error
 }

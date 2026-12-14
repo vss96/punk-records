@@ -1,11 +1,9 @@
 package embedder
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 )
@@ -15,18 +13,18 @@ const (
 	defaultOpenAIDim   = 1536
 )
 
-// OpenAI embeds text using OpenAI's /v1/embeddings endpoint.
-type OpenAI struct {
+// openAI embeds text using OpenAI's /v1/embeddings endpoint.
+type openAI struct {
 	apiKey     string
 	baseURL    string
-	model      string
-	dimensions int
+	mdl        string
+	dims       int
 	customDim  bool
-	client     *http.Client
+	httpClient *http.Client
 }
 
-// NewOpenAI constructs an OpenAI embedding provider.
-func NewOpenAI(apiKey, baseURL, model string, dimensions int, client *http.Client) (*OpenAI, error) {
+// NewOpenAI constructs an OpenAI embedder.
+func NewOpenAI(apiKey, baseURL, model string, dimensions int, client *http.Client) (Embedder, error) {
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, fmt.Errorf("OPENAI_API_KEY is required for openai embedding provider")
 	}
@@ -43,19 +41,19 @@ func NewOpenAI(apiKey, baseURL, model string, dimensions int, client *http.Clien
 	if client == nil {
 		client = http.DefaultClient
 	}
-	return &OpenAI{
+	return wrapProvider(&openAI{
 		apiKey:     apiKey,
 		baseURL:    strings.TrimRight(baseURL, "/"),
-		model:      model,
-		dimensions: dimensions,
+		mdl:        model,
+		dims:       dimensions,
 		customDim:  customDim,
-		client:     client,
-	}, nil
+		httpClient: client,
+	}), nil
 }
 
-func (p *OpenAI) Name() string    { return "openai" }
-func (p *OpenAI) Model() string   { return p.model }
-func (p *OpenAI) Dimensions() int { return p.dimensions }
+func (p *openAI) name() string    { return "openai" }
+func (p *openAI) model() string   { return p.mdl }
+func (p *openAI) dimensions() int { return p.dims }
 
 type openAIEmbedRequest struct {
 	Input      string `json:"input"`
@@ -72,52 +70,26 @@ type openAIEmbedResponse struct {
 	} `json:"error,omitempty"`
 }
 
-func (p *OpenAI) Embed(ctx context.Context, text string, _ TaskType) ([]float32, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return nil, fmt.Errorf("cannot embed empty text")
-	}
-
-	reqBody := openAIEmbedRequest{
-		Input: text,
-		Model: p.model,
-	}
+func (p *openAI) embed(ctx context.Context, text string, _ TaskType) ([]float32, error) {
+	reqBody := openAIEmbedRequest{Input: text, Model: p.mdl}
 	if p.customDim {
-		reqBody.Dimensions = p.dimensions
+		reqBody.Dimensions = p.dims
 	}
-
-	payload, err := json.Marshal(reqBody)
+	status, raw, err := postJSON(ctx, p.httpClient, "openai", p.baseURL+"/v1/embeddings",
+		map[string]string{"Authorization": "Bearer " + p.apiKey}, reqBody)
 	if err != nil {
 		return nil, err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/v1/embeddings", bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+p.apiKey)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("openai embed request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("read openai response: %w", err)
 	}
 
 	var parsed openAIEmbedResponse
-	if err := json.Unmarshal(raw, &parsed); err != nil && resp.StatusCode < 400 {
+	if err := json.Unmarshal(raw, &parsed); err != nil && status < 400 {
 		return nil, fmt.Errorf("decode openai response: %w", err)
 	}
-	if resp.StatusCode >= 400 {
+	if status >= 400 {
 		if parsed.Error != nil && parsed.Error.Message != "" {
-			return nil, fmt.Errorf("openai API error (%d): %s", resp.StatusCode, parsed.Error.Message)
+			return nil, fmt.Errorf("openai API error (%d): %s", status, parsed.Error.Message)
 		}
-		return nil, fmt.Errorf("openai API error (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, fmt.Errorf("openai API error (%d): %s", status, strings.TrimSpace(string(raw)))
 	}
 	if len(parsed.Data) == 0 {
 		return nil, fmt.Errorf("openai API returned empty embedding data")

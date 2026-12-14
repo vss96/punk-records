@@ -30,7 +30,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	emb, err := embedder.NewFromConfig(cfg)
+	emb, err := embedder.New(embedder.Config{
+		Provider:      cfg.EmbeddingProvider,
+		Model:         cfg.EmbeddingModel,
+		Dimensions:    cfg.EmbeddingDimensions,
+		OpenAIAPIKey:  cfg.OpenAIAPIKey,
+		OpenAIBaseURL: cfg.OpenAIBaseURL,
+		GeminiAPIKey:  cfg.GeminiAPIKey,
+		GeminiBaseURL: cfg.GeminiBaseURL,
+		OllamaURL:     cfg.OllamaURL,
+	})
 	if err != nil {
 		logger.Error("failed to initialize embedding provider", "error", err)
 		os.Exit(1)
@@ -38,7 +47,6 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	var st store.Store
-	var closeStore func()
 	// readyCheck backs GET /readyz; nil (the memory store) means always ready.
 	var readyCheck func(context.Context) error
 
@@ -58,18 +66,16 @@ func main() {
 			os.Exit(1)
 		}
 		st = pgStore
-		closeStore = pgStore.Close
 		readyCheck = pgStore.Ping
 	case "memory":
 		logger.Warn("running with in-memory store; facts will not persist across restarts (set DATABASE_URL for PostgreSQL)")
 		st = memory.New()
-		closeStore = func() {}
 	default:
 		logger.Error("unknown storage backend", "backend", cfg.StorageBackend)
 		os.Exit(1)
 	}
 	cancel()
-	defer closeStore()
+	defer func() { _ = st.Close() }()
 
 	svc := service.New(st, emb)
 

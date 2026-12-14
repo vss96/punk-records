@@ -31,7 +31,7 @@ func openTestStore(t *testing.T, opts ...Option) *Store {
 	if err != nil {
 		t.Fatalf("New postgres store: %v", err)
 	}
-	t.Cleanup(st.Close)
+	t.Cleanup(func() { _ = st.Close() })
 	return st
 }
 
@@ -48,7 +48,9 @@ func TestPingReportsPostgresReachability(t *testing.T) {
 	if err := st.Ping(ctx); err != nil {
 		t.Fatalf("Ping on an open store: %v", err)
 	}
-	st.Close()
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 	if err := st.Ping(ctx); err == nil {
 		t.Fatal("Ping on a closed store succeeded; want an error")
 	}
@@ -58,10 +60,10 @@ func TestPingReportsPostgresReachability(t *testing.T) {
 // dimension predicate and ADR-0011's split between exact and HNSW search. It
 // plans the store's own search SQL generically, as PostgreSQL does for a
 // cached prepared statement, with sequential scans and sorts disabled so the
-// planner takes the partial HNSW index wherever it is eligible. Every
-// SearchCascade branch must be able to use it (a dimension bound as a
-// parameter would make the index ineligible); FindSimilarInScope must never
-// use it, because dedup has to be exact.
+// planner takes the partial HNSW index wherever it is eligible. Every branch
+// of a cascade Search must be able to use it (a dimension bound as a
+// parameter would make the index ineligible); an Exact Search
+// (SimilarInScopeQuery) must never use it, because dedup has to be exact.
 func TestSearchesCanUseHNSWIndexUnderGenericPlans(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
@@ -79,11 +81,11 @@ func TestSearchesCanUseHNSWIndexUnderGenericPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	scopes := []domain.Scope{domain.TeamScope(uuid.New()), domain.UnitScope(uuid.New()), domain.FunctionScope(uuid.New()), domain.CompanyScope()}
-	similar, _, err := similarSQL(store.SimilarScopeQuery{CompanyID: uuid.New(), Scope: scopes[0], Query: query})
+	similar, _, err := searchSQL(store.SimilarInScopeQuery(uuid.New(), scopes[0], query, 0.9, 5), DefaultExactSearchMaxFacts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cascade, _, err := cascadeSQL(store.CascadeSearchQuery{
+	cascade, _, err := searchSQL(store.SearchQuery{
 		CompanyID: uuid.New(), Scopes: scopes, Query: query, Tags: []string{"db"}, Weights: domain.DefaultScopeWeights(),
 	}, DefaultExactSearchMaxFacts)
 	if err != nil {
@@ -94,7 +96,7 @@ func TestSearchesCanUseHNSWIndexUnderGenericPlans(t *testing.T) {
 	for _, c := range []struct {
 		name, sql string
 		branches  int
-	}{{"FindSimilarInScope", similar, 0}, {"SearchCascade", cascade, len(scopes)}} {
+	}{{"Search (similar in scope)", similar, 0}, {"Search (cascade)", cascade, len(scopes)}} {
 		plan := explainGeneric(t, st, c.sql)
 		if got := strings.Count(plan, index); got != c.branches {
 			t.Errorf("%s: %d uses of %s under a generic plan, want %d:\n%s", c.name, got, index, c.branches, plan)
@@ -102,7 +104,7 @@ func TestSearchesCanUseHNSWIndexUnderGenericPlans(t *testing.T) {
 	}
 }
 
-// openHNSWPathStore opens a store whose SearchCascade sends every non-empty
+// openHNSWPathStore opens a store whose cascade Search sends every non-empty
 // scope through the HNSW index (exact-search threshold 0), on connections with
 // sorts disabled so the planner takes the index rather than a btree scan plus
 // sort, and with the HNSW index for dim. Tests use it to exercise the HNSW
@@ -135,7 +137,7 @@ func openHNSWPathStore(t *testing.T, dim int, settings ...string) *Store {
 	if err != nil {
 		t.Fatalf("New postgres store: %v", err)
 	}
-	t.Cleanup(st.Close)
+	t.Cleanup(func() { _ = st.Close() })
 	return st
 }
 
@@ -181,11 +183,11 @@ func TestHNSWPathAnswersACrowdedTeam(t *testing.T) {
 		}
 	}
 	query := vec([]float32{1}, 4, 0)
-	q := store.CascadeSearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: query,
+	q := store.SearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: query,
 		MinSimilarity: 0.5, Limit: 5, PerScopeLimit: 5, Weights: domain.DefaultScopeWeights()}
 
 	for iter := range 10 { // past the ~5 executions after which a generic plan can take over
-		res, err := st.SearchCascade(ctx, q)
+		res, err := st.Search(ctx, q)
 		if err != nil || len(res) != 5 {
 			t.Fatalf("iteration %d: team search got %d results (%v), want 5 team facts", iter, len(res), err)
 		}
@@ -210,7 +212,7 @@ func TestHNSWPathAnswersACrowdedTeam(t *testing.T) {
 	both := q
 	both.Scopes = []domain.Scope{team, domain.CompanyScope()}
 	both.Weights = domain.ScopeWeights{Team: 1, Unit: 0.9, Function: 0.85, Company: 0.75}
-	res, err := st.SearchCascade(ctx, both)
+	res, err := st.Search(ctx, both)
 	if err != nil || len(res) != 5 {
 		t.Fatalf("cascade: got %d results (%v), want 5", len(res), err)
 	}
@@ -283,20 +285,20 @@ func TestHNSWPathFallsBackWhenTheIndexComesUpShort(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	q := store.CascadeSearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: query,
+	q := store.SearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: query,
 		MinSimilarity: -1, Limit: 4, PerScopeLimit: 4, Weights: domain.DefaultScopeWeights()}
 
-	exact, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: co.ID, Scope: team, Query: query, MinSimilarity: -1, Limit: 4})
+	exact, err := st.Search(ctx, store.SimilarInScopeQuery(co.ID, team, query, -1, 4))
 	if err != nil || len(exact) != 4 {
-		t.Fatalf("FindSimilarInScope: got %d results (%v), want 4", len(exact), err)
+		t.Fatalf("Search (similar in scope): got %d results (%v), want 4", len(exact), err)
 	}
-	got, err := st.SearchCascade(ctx, q)
+	got, err := st.Search(ctx, q)
 	if err != nil || len(got) != len(exact) {
-		t.Fatalf("SearchCascade: got %d results (%v), want %d", len(got), err, len(exact))
+		t.Fatalf("Search (cascade): got %d results (%v), want %d", len(got), err, len(exact))
 	}
 	for i := range exact {
 		if got[i].Fact.ID != exact[i].Fact.ID {
-			t.Fatalf("SearchCascade result %d: got %s, want %s (exact order)", i, got[i].Fact.Content, exact[i].Fact.Content)
+			t.Fatalf("Search (cascade) result %d: got %s, want %s (exact order)", i, got[i].Fact.Content, exact[i].Fact.Content)
 		}
 	}
 
@@ -323,10 +325,10 @@ func TestExactSearchMaxFactsAtTheInt64Limit(t *testing.T) {
 		Confidence: domain.DefaultConfidence, Embedding: emb}, nil); err != nil {
 		t.Fatal(err)
 	}
-	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: emb,
+	res, err := st.Search(ctx, store.SearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: emb,
 		MinSimilarity: 0.5, Limit: 1, Weights: domain.DefaultScopeWeights()})
 	if err != nil || len(res) != 1 {
-		t.Fatalf("SearchCascade with the largest threshold: got %d results (%v), want 1", len(res), err)
+		t.Fatalf("Search (cascade) with the largest threshold: got %d results (%v), want 1", len(res), err)
 	}
 }
 
@@ -339,23 +341,23 @@ func newTeam(t *testing.T, st *Store) (*domain.Company, domain.Scope) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unit, err := st.UpsertUnit(ctx, co.ID, "payments", "payments")
+	unit, err := st.UpsertUnit(ctx, co.Slug, "payments", "payments")
 	if err != nil {
 		t.Fatal(err)
 	}
-	team, err := st.UpsertTeam(ctx, co.ID, unit.ID, "checkout", "checkout")
+	team, err := st.UpsertTeam(ctx, co.Slug, unit.Slug, "checkout", "checkout")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return co, domain.TeamScope(team.ID)
 }
 
-// explainAnalyzeCascade runs the store's SearchCascade query for q under
+// explainAnalyzeCascade runs the store's cascade Search query for q under
 // EXPLAIN ANALYZE, on the store's own connections and settings, and returns
 // the plan. Nodes PostgreSQL skipped show "(never executed)".
-func explainAnalyzeCascade(t *testing.T, st *Store, q store.CascadeSearchQuery) string {
+func explainAnalyzeCascade(t *testing.T, st *Store, q store.SearchQuery) string {
 	t.Helper()
-	sql, args, err := cascadeSQL(q, st.exactSearchMaxFacts)
+	sql, args, err := searchSQL(q, st.exactSearchMaxFacts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +410,7 @@ func planLine(plan, substr string) string {
 // TestHNSWPathFallsBackWhenTheIndexMissesFacts reproduces the failure behind
 // ADR-0011. Thousands of copies of a few vectors split the HNSW graph into one
 // island per vector, so a search starting on the [1,1,0,0] island never reaches
-// a [1,0,0,0] fact. FindSimilarInScope (always exact) and SearchCascade (HNSW,
+// a [1,0,0,0] fact. Search with SimilarInScopeQuery (always exact) and a cascade Search (HNSW,
 // falling back to exact when it comes up short) must both still find it.
 func TestHNSWPathFallsBackWhenTheIndexMissesFacts(t *testing.T) {
 	const dim = 5 // its own HNSW index: the duplicates below would degrade a shared one
@@ -443,11 +445,11 @@ func TestHNSWPathFallsBackWhenTheIndexMissesFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unit, err := st.UpsertUnit(ctx, co.ID, "payments", "payments")
+	unit, err := st.UpsertUnit(ctx, co.Slug, "payments", "payments")
 	if err != nil {
 		t.Fatal(err)
 	}
-	team, err := st.UpsertTeam(ctx, co.ID, unit.ID, "checkout", "checkout")
+	team, err := st.UpsertTeam(ctx, co.Slug, unit.Slug, "checkout", "checkout")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,25 +472,23 @@ func TestHNSWPathFallsBackWhenTheIndexMissesFacts(t *testing.T) {
 	}
 	t.Logf("HNSW alone returned %d of 1 (0 means the fallback was exercised)", annHits)
 
-	similar, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{
-		CompanyID: co.ID, Scope: domain.TeamScope(team.ID), Query: query, MinSimilarity: 0.5, Limit: 1,
-	})
+	similar, err := st.Search(ctx, store.SimilarInScopeQuery(co.ID, domain.TeamScope(team.ID), query, 0.5, 1))
 	if err != nil || len(similar) != 1 || similar[0].Fact.ID != fact.ID {
-		t.Fatalf("FindSimilarInScope: got %d results (%v), want the one fact", len(similar), err)
+		t.Fatalf("Search (similar in scope): got %d results (%v), want the one fact", len(similar), err)
 	}
-	cascade, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+	cascade, err := st.Search(ctx, store.SearchQuery{
 		CompanyID: co.ID, Scopes: []domain.Scope{domain.TeamScope(team.ID)}, Query: query,
 		MinSimilarity: 0.5, Limit: 1, PerScopeLimit: 1, Weights: domain.DefaultScopeWeights(),
 	})
 	if err != nil || len(cascade) != 1 || cascade[0].Fact.ID != fact.ID {
-		t.Fatalf("SearchCascade: got %d results (%v), want the one fact", len(cascade), err)
+		t.Fatalf("Search (cascade): got %d results (%v), want the one fact", len(cascade), err)
 	}
 }
 
 // TestHNSWPathRecall measures the HNSW path's recall on realistic data:
 // distinct random vectors, one scope larger than the per-scope limit so HNSW
-// (not the fallback) answers. It compares SearchCascade with the exact
-// FindSimilarInScope. HNSW is approximate, so the bar is a tolerance, not equality.
+// (not the fallback) answers. It compares a cascade Search with the exact
+// SimilarInScopeQuery Search. HNSW is approximate, so the bar is a tolerance, not equality.
 func TestHNSWPathRecall(t *testing.T) {
 	const dim = 8 // its own HNSW index, so duplicate-heavy data from other tests can't lower recall
 	st := openHNSWPathStore(t, dim)
@@ -517,8 +517,8 @@ func TestHNSWPathRecall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unit, _ := st.UpsertUnit(ctx, co.ID, "payments", "payments")
-	team, err := st.UpsertTeam(ctx, co.ID, unit.ID, "checkout", "checkout")
+	unit, _ := st.UpsertUnit(ctx, co.Slug, "payments", "payments")
+	team, err := st.UpsertTeam(ctx, co.Slug, unit.Slug, "checkout", "checkout")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,11 +533,11 @@ func TestHNSWPathRecall(t *testing.T) {
 	found := 0
 	for range queries {
 		q := randomEmb()
-		exact, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: co.ID, Scope: scope, Query: q, MinSimilarity: -1, Limit: k})
+		exact, err := st.Search(ctx, store.SimilarInScopeQuery(co.ID, scope, q, -1, k))
 		if err != nil {
 			t.Fatal(err)
 		}
-		ann, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{scope}, Query: q,
+		ann, err := st.Search(ctx, store.SearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{scope}, Query: q,
 			MinSimilarity: -1, Limit: k, PerScopeLimit: k, Weights: domain.DefaultScopeWeights()})
 		if err != nil {
 			t.Fatal(err)

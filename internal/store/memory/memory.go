@@ -24,6 +24,11 @@ type Store struct {
 	facts     map[uuid.UUID]factRecord
 }
 
+var _ store.Store = (*Store)(nil)
+
+// Close does nothing: an in-memory Store holds no external resources.
+func (s *Store) Close() error { return nil }
+
 // New constructs an empty in-memory Store.
 func New() *Store {
 	return &Store{
@@ -33,234 +38,6 @@ func New() *Store {
 		functions: make(map[uuid.UUID]domain.Function),
 		facts:     make(map[uuid.UUID]factRecord),
 	}
-}
-
-func (s *Store) UpsertCompany(_ context.Context, slug, name string) (*domain.Company, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, c := range s.companies {
-		if c.Slug == slug {
-			c.Name = name
-			s.companies[id] = c
-			copyC := c
-			return &copyC, nil
-		}
-	}
-	c := domain.Company{
-		ID:        uuid.New(),
-		Slug:      slug,
-		Name:      name,
-		CreatedAt: time.Now().UTC(),
-	}
-	s.companies[c.ID] = c
-	copyC := c
-	return &copyC, nil
-}
-
-func (s *Store) GetCompanyBySlug(_ context.Context, slug string) (*domain.Company, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, c := range s.companies {
-		if c.Slug == slug {
-			copyC := c
-			return &copyC, nil
-		}
-	}
-	return nil, fmt.Errorf("company %q: %w", slug, domain.ErrNotFound)
-}
-
-func (s *Store) ListCompanies(_ context.Context) ([]domain.Company, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]domain.Company, 0, len(s.companies))
-	for _, c := range s.companies {
-		out = append(out, c)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
-	return out, nil
-}
-
-func (s *Store) UpsertUnit(_ context.Context, companyID uuid.UUID, slug, name string) (*domain.Unit, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.companies[companyID]; !ok {
-		return nil, fmt.Errorf("company %s: %w", companyID, domain.ErrNotFound)
-	}
-	for id, u := range s.units {
-		if u.CompanyID == companyID && u.Slug == slug {
-			u.Name = name
-			s.units[id] = u
-			copyU := u
-			return &copyU, nil
-		}
-	}
-	u := domain.Unit{
-		ID:        uuid.New(),
-		CompanyID: companyID,
-		Slug:      slug,
-		Name:      name,
-		CreatedAt: time.Now().UTC(),
-	}
-	s.units[u.ID] = u
-	copyU := u
-	return &copyU, nil
-}
-
-func (s *Store) GetUnitBySlug(_ context.Context, companyID uuid.UUID, slug string) (*domain.Unit, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, u := range s.units {
-		if u.CompanyID == companyID && u.Slug == slug {
-			copyU := u
-			return &copyU, nil
-		}
-	}
-	return nil, fmt.Errorf("unit %q: %w", slug, domain.ErrNotFound)
-}
-
-func (s *Store) ListUnits(_ context.Context, companyID uuid.UUID) ([]domain.Unit, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	var out []domain.Unit
-	for _, u := range s.units {
-		if u.CompanyID == companyID {
-			out = append(out, u)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
-	return out, nil
-}
-
-func (s *Store) UpsertTeam(_ context.Context, companyID, unitID uuid.UUID, slug, name string) (*domain.Team, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	u, ok := s.units[unitID]
-	if !ok || u.CompanyID != companyID {
-		return nil, fmt.Errorf("unit %s in company %s: %w", unitID, companyID, domain.ErrNotFound)
-	}
-	for id, t := range s.teams {
-		if t.CompanyID == companyID && t.Slug == slug {
-			t.UnitID = unitID
-			t.UnitSlug = u.Slug
-			t.Name = name
-			s.teams[id] = t
-			copyT := t
-			return &copyT, nil
-		}
-	}
-	t := domain.Team{
-		ID:        uuid.New(),
-		CompanyID: companyID,
-		UnitID:    unitID,
-		UnitSlug:  u.Slug,
-		Slug:      slug,
-		Name:      name,
-		CreatedAt: time.Now().UTC(),
-	}
-	s.teams[t.ID] = t
-	copyT := t
-	return &copyT, nil
-}
-
-func (s *Store) GetTeamBySlug(_ context.Context, companyID uuid.UUID, slug string) (*domain.Team, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, t := range s.teams {
-		if t.CompanyID == companyID && t.Slug == slug {
-			copyT := t
-			if u, ok := s.units[t.UnitID]; ok {
-				copyT.UnitSlug = u.Slug
-			}
-			return &copyT, nil
-		}
-	}
-	return nil, fmt.Errorf("team %q: %w", slug, domain.ErrNotFound)
-}
-
-func (s *Store) ListTeams(_ context.Context, companyID uuid.UUID) ([]domain.Team, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	var out []domain.Team
-	for _, t := range s.teams {
-		if t.CompanyID == companyID {
-			copyT := t
-			if u, ok := s.units[t.UnitID]; ok {
-				copyT.UnitSlug = u.Slug
-			}
-			out = append(out, copyT)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
-	return out, nil
-}
-
-func (s *Store) UpsertFunction(_ context.Context, companyID uuid.UUID, slug, name string) (*domain.Function, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.companies[companyID]; !ok {
-		return nil, fmt.Errorf("company %s: %w", companyID, domain.ErrNotFound)
-	}
-	for id, fn := range s.functions {
-		if fn.CompanyID == companyID && fn.Slug == slug {
-			fn.Name = name
-			s.functions[id] = fn
-			copyF := fn
-			return &copyF, nil
-		}
-	}
-	fn := domain.Function{
-		ID:        uuid.New(),
-		CompanyID: companyID,
-		Slug:      slug,
-		Name:      name,
-		CreatedAt: time.Now().UTC(),
-	}
-	s.functions[fn.ID] = fn
-	copyF := fn
-	return &copyF, nil
-}
-
-func (s *Store) GetFunctionBySlug(_ context.Context, companyID uuid.UUID, slug string) (*domain.Function, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, fn := range s.functions {
-		if fn.CompanyID == companyID && fn.Slug == slug {
-			copyF := fn
-			return &copyF, nil
-		}
-	}
-	return nil, fmt.Errorf("function %q: %w", slug, domain.ErrNotFound)
-}
-
-func (s *Store) ListFunctions(_ context.Context, companyID uuid.UUID) ([]domain.Function, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	var out []domain.Function
-	for _, fn := range s.functions {
-		if fn.CompanyID == companyID {
-			out = append(out, fn)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
-	return out, nil
-}
-
-func (s *Store) GetOrgHierarchy(ctx context.Context, companyID uuid.UUID) (*domain.OrgHierarchy, error) {
-	s.mu.RLock()
-	c, ok := s.companies[companyID]
-	s.mu.RUnlock()
-	if !ok {
-		return nil, fmt.Errorf("company %s: %w", companyID, domain.ErrNotFound)
-	}
-	units, _ := s.ListUnits(ctx, companyID)
-	teams, _ := s.ListTeams(ctx, companyID)
-	funcs, _ := s.ListFunctions(ctx, companyID)
-	return &domain.OrgHierarchy{
-		Company:   c,
-		Units:     units,
-		Teams:     teams,
-		Functions: funcs,
-	}, nil
 }
 
 func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error) {
@@ -389,24 +166,7 @@ func (s *Store) ListFacts(_ context.Context, filter store.ListFilter) ([]domain.
 	return matched, nil
 }
 
-func (s *Store) FindSimilarInScope(_ context.Context, params store.SimilarScopeQuery) ([]domain.ScoredFact, error) {
-	if params.Query.IsZero() {
-		return nil, fmt.Errorf("query embedding is required: %w", domain.ErrInvalidInput)
-	}
-	if params.Scope.IsZero() {
-		return nil, fmt.Errorf("query needs a scope: %w", domain.ErrInvalidInput)
-	}
-	limit := params.Limit
-	if limit <= 0 {
-		limit = 5
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	results := s.nearestInScopeLocked(params.CompanyID, params.Scope, params.Query, nil, params.MinSimilarity, limit, 1.0)
-	return results, nil
-}
-
-func (s *Store) SearchCascade(_ context.Context, params store.CascadeSearchQuery) ([]domain.ScoredFact, error) {
+func (s *Store) Search(_ context.Context, params store.SearchQuery) ([]domain.ScoredFact, error) {
 	if len(params.Scopes) == 0 {
 		return []domain.ScoredFact{}, nil
 	}
@@ -422,7 +182,7 @@ func (s *Store) SearchCascade(_ context.Context, params store.CascadeSearchQuery
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var combined []domain.ScoredFact
+	combined := []domain.ScoredFact{}
 	for _, scope := range params.Scopes {
 		weight := params.Weights.WeightFor(scope.Type())
 		combined = append(combined, s.nearestInScopeLocked(params.CompanyID, scope, params.Query, params.Tags, params.MinSimilarity, perScopeLimit, weight)...)

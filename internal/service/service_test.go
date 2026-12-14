@@ -302,10 +302,12 @@ func TestDedupSupersedeArchiveAndTTL(t *testing.T) {
 	}
 
 	// Unit mismatch validation.
-	_, err = svc.ResolveContext(ctx, domain.CallerContext{
-		CompanySlug: "acme",
-		TeamSlug:    "checkout",
-		UnitSlug:    "growth",
+	_, err = svc.ListFacts(ctx, domain.ListFactsInput{
+		Context: domain.CallerContext{
+			CompanySlug: "acme",
+			TeamSlug:    "checkout",
+			UnitSlug:    "growth",
+		},
 	})
 	if !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput for mismatched team/unit, got %v", err)

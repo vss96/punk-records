@@ -1,11 +1,9 @@
 package embedder
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,17 +14,17 @@ const (
 	defaultGeminiDim   = 768
 )
 
-// Gemini embeds text using Google Gemini's embedContent REST API.
-type Gemini struct {
+// gemini embeds text using Google Gemini's embedContent REST API.
+type gemini struct {
 	apiKey     string
 	baseURL    string
-	model      string
-	dimensions int
-	client     *http.Client
+	mdl        string
+	dims       int
+	httpClient *http.Client
 }
 
-// NewGemini constructs a Gemini embedding provider.
-func NewGemini(apiKey, baseURL, model string, dimensions int, client *http.Client) (*Gemini, error) {
+// NewGemini constructs a Gemini embedder.
+func NewGemini(apiKey, baseURL, model string, dimensions int, client *http.Client) (Embedder, error) {
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, fmt.Errorf("GEMINI_API_KEY is required for gemini embedding provider")
 	}
@@ -43,18 +41,18 @@ func NewGemini(apiKey, baseURL, model string, dimensions int, client *http.Clien
 	if client == nil {
 		client = http.DefaultClient
 	}
-	return &Gemini{
+	return wrapProvider(&gemini{
 		apiKey:     apiKey,
 		baseURL:    strings.TrimRight(baseURL, "/"),
-		model:      model,
-		dimensions: dimensions,
-		client:     client,
-	}, nil
+		mdl:        model,
+		dims:       dimensions,
+		httpClient: client,
+	}), nil
 }
 
-func (p *Gemini) Name() string    { return "gemini" }
-func (p *Gemini) Model() string   { return p.model }
-func (p *Gemini) Dimensions() int { return p.dimensions }
+func (p *gemini) name() string    { return "gemini" }
+func (p *gemini) model() string   { return p.mdl }
+func (p *gemini) dimensions() int { return p.dims }
 
 type geminiEmbedRequest struct {
 	Model                string        `json:"model"`
@@ -80,60 +78,39 @@ type geminiEmbedResponse struct {
 	} `json:"error,omitempty"`
 }
 
-func (p *Gemini) Embed(ctx context.Context, text string, taskType TaskType) ([]float32, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return nil, fmt.Errorf("cannot embed empty text")
-	}
-
+func (p *gemini) embed(ctx context.Context, text string, taskType TaskType) ([]float32, error) {
 	apiTaskType := "RETRIEVAL_DOCUMENT"
 	if taskType == TaskQuery {
 		apiTaskType = "RETRIEVAL_QUERY"
 	}
 
 	reqBody := geminiEmbedRequest{
-		Model: "models/" + p.model,
+		Model: "models/" + p.mdl,
 		Content: geminiContent{
 			Parts: []geminiPart{{Text: text}},
 		},
 		TaskType:             apiTaskType,
-		OutputDimensionality: p.dimensions,
-	}
-	payload, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, err
+		OutputDimensionality: p.dims,
 	}
 
 	// The key goes in a header, never the URL: transport errors quote the URL,
 	// and those errors can reach API clients.
-	endpoint := fmt.Sprintf("%s/v1beta/models/%s:embedContent", p.baseURL, url.PathEscape(p.model))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	endpoint := fmt.Sprintf("%s/v1beta/models/%s:embedContent", p.baseURL, url.PathEscape(p.mdl))
+	status, raw, err := postJSON(ctx, p.httpClient, "gemini", endpoint,
+		map[string]string{"x-goog-api-key": p.apiKey}, reqBody)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-goog-api-key", p.apiKey)
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("gemini embed request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("read gemini response: %w", err)
-	}
 
 	var parsed geminiEmbedResponse
-	if err := json.Unmarshal(raw, &parsed); err != nil && resp.StatusCode < 400 {
+	if err := json.Unmarshal(raw, &parsed); err != nil && status < 400 {
 		return nil, fmt.Errorf("decode gemini response: %w", err)
 	}
-	if resp.StatusCode >= 400 {
+	if status >= 400 {
 		if parsed.Error != nil && parsed.Error.Message != "" {
-			return nil, fmt.Errorf("gemini API error (%d): %s", resp.StatusCode, parsed.Error.Message)
+			return nil, fmt.Errorf("gemini API error (%d): %s", status, parsed.Error.Message)
 		}
-		return nil, fmt.Errorf("gemini API error (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, fmt.Errorf("gemini API error (%d): %s", status, strings.TrimSpace(string(raw)))
 	}
 	if parsed.Embedding == nil {
 		return nil, fmt.Errorf("gemini API returned empty embedding")

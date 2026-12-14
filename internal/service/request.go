@@ -118,6 +118,32 @@ func parseSearch(in domain.SearchFactsInput) (searchRequest, error) {
 	return req, nil
 }
 
+// listFactsRequest is a ListFactsInput whose fields have all been checked and defaulted.
+type listFactsRequest struct {
+	scopeType domain.ScopeType // empty: default to the caller's team
+	tag       string
+	limit     int
+	offset    int
+}
+
+// parseListFacts checks and defaults every field of in that does not need the store.
+func parseListFacts(in domain.ListFactsInput) (listFactsRequest, error) {
+	var scopeType domain.ScopeType
+	if strings.TrimSpace(string(in.ScopeType)) != "" {
+		t, err := domain.ParseScopeType(string(in.ScopeType))
+		if err != nil {
+			return listFactsRequest{}, err
+		}
+		scopeType = t
+	}
+	return listFactsRequest{
+		scopeType: scopeType,
+		tag:       strings.TrimSpace(in.Tag),
+		limit:     clamp(in.Limit, defaultListLimit, maxListLimit),
+		offset:    max(in.Offset, 0),
+	}, nil
+}
+
 // clamp returns def when n is not positive and hi when n is above hi.
 func clamp(n, def, hi int) int {
 	if n <= 0 {

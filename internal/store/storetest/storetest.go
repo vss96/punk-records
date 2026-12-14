@@ -34,6 +34,8 @@ const (
 func Run(t *testing.T, st store.Store) {
 	t.Run("OrgHierarchy", func(t *testing.T) { testOrgHierarchy(t, st) })
 	t.Run("OrgReferencesStayInsideCompany", func(t *testing.T) { testOrgIsolation(t, st) })
+	t.Run("OrgInputIsValidated", func(t *testing.T) { testOrgInput(t, st) })
+	t.Run("ResolveContext", func(t *testing.T) { testResolveContext(t, st) })
 	t.Run("InsertAndGetFact", func(t *testing.T) { testInsertAndGet(t, st) })
 	t.Run("InsertRejectsInvalidFacts", func(t *testing.T) { testInsertRejects(t, st) })
 	t.Run("Supersede", func(t *testing.T) { testSupersede(t, st) })
@@ -66,18 +68,18 @@ func newOrg(tb failer, st store.Store) org {
 	must(err)
 	o := org{company: *co}
 	for _, slug := range []string{"payments", "growth"} {
-		u, err := st.UpsertUnit(ctx, co.ID, slug, slug)
+		u, err := st.UpsertUnit(ctx, co.Slug, slug, slug)
 		must(err)
 		o.units = append(o.units, *u)
 	}
 	for _, tu := range []struct{ slug, unit int }{{0, 0}, {1, 0}, {2, 1}} {
 		slug := []string{"checkout", "refunds", "onboarding"}[tu.slug]
-		tm, err := st.UpsertTeam(ctx, co.ID, o.units[tu.unit].ID, slug, slug)
+		tm, err := st.UpsertTeam(ctx, co.Slug, o.units[tu.unit].Slug, slug, slug)
 		must(err)
 		o.teams = append(o.teams, *tm)
 	}
 	for _, slug := range []string{"engineering", "product"} {
-		fn, err := st.UpsertFunction(ctx, co.ID, slug, slug)
+		fn, err := st.UpsertFunction(ctx, co.Slug, slug, slug)
 		must(err)
 		o.functions = append(o.functions, *fn)
 	}
@@ -146,22 +148,22 @@ func testOrgHierarchy(t *testing.T, st store.Store) {
 	if err != nil || again.ID != o.company.ID || again.Name != "Renamed Co" {
 		t.Fatalf("upsert existing company: got %+v, %v; want same ID, new name", again, err)
 	}
-	if _, err := st.GetCompanyBySlug(ctx, "storetest-missing-"+uuid.NewString()); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := st.GetOrgHierarchy(ctx, "storetest-missing-"+uuid.NewString()); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unknown company: want ErrNotFound, got %v", err)
 	}
 
-	team, err := st.GetTeamBySlug(ctx, o.company.ID, "checkout")
-	if err != nil || team.UnitID != o.units[0].ID || team.UnitSlug != "payments" {
-		t.Fatalf("GetTeamBySlug: got %+v, %v; want checkout in payments", team, err)
+	res, err := st.ResolveContext(ctx, domain.CallerContext{CompanySlug: o.company.Slug, TeamSlug: "checkout"})
+	if err != nil || res.Team == nil || res.Team.ID != o.teams[0].ID || res.Unit == nil || res.Unit.ID != o.units[0].ID || res.Unit.Slug != "payments" {
+		t.Fatalf("ResolveContext team checkout: got %+v, %v; want checkout in payments", res, err)
 	}
 
 	// Re-upserting a team under another unit moves it.
-	moved, err := st.UpsertTeam(ctx, o.company.ID, o.units[1].ID, "checkout", "Checkout")
-	if err != nil || moved.ID != team.ID || moved.UnitID != o.units[1].ID || moved.UnitSlug != "growth" {
+	moved, err := st.UpsertTeam(ctx, o.company.Slug, o.units[1].Slug, "checkout", "Checkout")
+	if err != nil || moved.ID != o.teams[0].ID || moved.UnitID != o.units[1].ID || moved.UnitSlug != "growth" {
 		t.Fatalf("move team: got %+v, %v", moved, err)
 	}
 
-	h, err := st.GetOrgHierarchy(ctx, o.company.ID)
+	h, err := st.GetOrgHierarchy(ctx, o.company.Slug)
 	if err != nil {
 		t.Fatalf("GetOrgHierarchy: %v", err)
 	}
@@ -187,14 +189,17 @@ func slugs[E any](items []E, slug func(E) string) string {
 func testOrgIsolation(t *testing.T, st store.Store) {
 	ctx := context.Background()
 	a, b := newOrg(t, st), newOrg(t, st)
-
-	if _, err := st.GetUnitBySlug(ctx, b.company.ID, "storetest-only-in-a"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("unknown unit: want ErrNotFound, got %v", err)
+	if _, err := st.UpsertUnit(ctx, a.company.Slug, "only-in-a", "Only in A"); err != nil {
+		t.Fatalf("UpsertUnit only-in-a: %v", err)
 	}
-	if _, err := st.UpsertUnit(ctx, uuid.New(), "payments", "Payments"); !errors.Is(err, domain.ErrNotFound) {
+
+	if _, err := st.ResolveContext(ctx, domain.CallerContext{CompanySlug: b.company.Slug, UnitSlug: "only-in-a"}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("another company's unit: want ErrNotFound, got %v", err)
+	}
+	if _, err := st.UpsertUnit(ctx, "storetest-missing-"+uuid.NewString(), "payments", "Payments"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unit in unknown company: want ErrNotFound, got %v", err)
 	}
-	if _, err := st.UpsertTeam(ctx, b.company.ID, a.units[0].ID, "intruder", "Intruder"); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := st.UpsertTeam(ctx, b.company.Slug, "only-in-a", "intruder", "Intruder"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("team under another company's unit: want ErrNotFound, got %v", err)
 	}
 	emb := embedding(t, mainModel, 1, 0, 0, 0)
@@ -325,12 +330,12 @@ func testArchive(t *testing.T, st store.Store) {
 	if err != nil || got.Status != domain.StatusArchived {
 		t.Fatalf("archived fact: got %+v, %v", got, err)
 	}
-	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+	res, err := st.Search(ctx, store.SearchQuery{
 		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
 		Limit: 10, Weights: domain.DefaultScopeWeights(),
 	})
-	if err != nil || len(res) != 0 {
-		t.Fatalf("search after archive: %v, %v; want nothing", res, err)
+	if err != nil || res == nil || len(res) != 0 {
+		t.Fatalf("search after archive: %v (nil=%v), %v; want empty non-nil slice", res, res == nil, err)
 	}
 
 	missing := uuid.New()
@@ -350,7 +355,7 @@ func testTieBreak(t *testing.T, st store.Store) {
 	time.Sleep(2 * time.Millisecond) // distinct created_at even at microsecond precision
 	second := insert(t, st, newFact(o, domain.CompanyScope(), "second", emb), nil)
 
-	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+	res, err := st.Search(ctx, store.SearchQuery{
 		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
 		Limit: 10, Weights: domain.DefaultScopeWeights(),
 	})
@@ -368,16 +373,14 @@ func testTieBreak(t *testing.T, st store.Store) {
 		time.Sleep(2 * time.Millisecond)
 		second = insert(t, st, newFact(o, domain.CompanyScope(), fmt.Sprintf("later %d", i), emb), nil)
 	}
-	cut, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+	cut, err := st.Search(ctx, store.SearchQuery{
 		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
 		PerScopeLimit: 1, Limit: 10, Weights: domain.DefaultScopeWeights(),
 	})
 	if err != nil || len(cut) != 1 || cut[0].Fact.ID != second.ID {
 		t.Fatalf("per-scope limit 1: got %v, %v; want the newest fact", scoredIDs(cut), err)
 	}
-	similar, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{
-		CompanyID: o.company.ID, Scope: domain.CompanyScope(), Query: emb, Limit: 1,
-	})
+	similar, err := st.Search(ctx, store.SimilarInScopeQuery(o.company.ID, domain.CompanyScope(), emb, 0, 1))
 	if err != nil || len(similar) != 1 || similar[0].Fact.ID != second.ID {
 		t.Fatalf("similar, limit 1: got %v, %v; want the newest fact", scoredIDs(similar), err)
 	}
@@ -396,26 +399,26 @@ func testQueryEdgeCases(t *testing.T, st store.Store) {
 	if _, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: zeroScope}); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("ListFacts with zero scope: want ErrInvalidInput, got %v", err)
 	}
-	if _, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: o.company.ID, Scope: domain.CompanyScope()}); !errors.Is(err, domain.ErrInvalidInput) {
-		t.Fatalf("FindSimilarInScope without a query: want ErrInvalidInput, got %v", err)
+	if _, err := st.Search(ctx, store.SimilarInScopeQuery(o.company.ID, domain.CompanyScope(), domain.Embedding{}, 0, 0)); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("similar search without a query: want ErrInvalidInput, got %v", err)
 	}
-	if _, err := st.FindSimilarInScope(ctx, store.SimilarScopeQuery{CompanyID: o.company.ID, Scope: zeroScope, Query: emb}); !errors.Is(err, domain.ErrInvalidInput) {
-		t.Fatalf("FindSimilarInScope with zero scope: want ErrInvalidInput, got %v", err)
+	if _, err := st.Search(ctx, store.SimilarInScopeQuery(o.company.ID, zeroScope, emb, 0, 0)); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("similar search with zero scope: want ErrInvalidInput, got %v", err)
 	}
-	if _, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Scopes: company, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
-		t.Fatalf("SearchCascade without a query: want ErrInvalidInput, got %v", err)
+	if _, err := st.Search(ctx, store.SearchQuery{CompanyID: o.company.ID, Scopes: company, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("Search without a query: want ErrInvalidInput, got %v", err)
 	}
-	if _, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Scopes: []domain.Scope{zeroScope}, Query: emb, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
-		t.Fatalf("SearchCascade with zero scope: want ErrInvalidInput, got %v", err)
+	if _, err := st.Search(ctx, store.SearchQuery{CompanyID: o.company.ID, Scopes: []domain.Scope{zeroScope}, Query: emb, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("Search with zero scope: want ErrInvalidInput, got %v", err)
 	}
-	if res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{CompanyID: o.company.ID, Query: emb}); err != nil || len(res) != 0 {
-		t.Fatalf("SearchCascade with no scopes: got %v, %v; want no results", scoredIDs(res), err)
+	if res, err := st.Search(ctx, store.SearchQuery{CompanyID: o.company.ID, Query: emb}); err != nil || res == nil || len(res) != 0 {
+		t.Fatalf("Search with no scopes: got %v (nil=%v), %v; want empty non-nil slice", scoredIDs(res), res == nil, err)
 	}
-	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+	res, err := st.Search(ctx, store.SearchQuery{
 		CompanyID: o.company.ID, Scopes: company, Query: emb, Limit: math.MaxInt/2 + 1, Weights: domain.DefaultScopeWeights(),
 	})
 	if err != nil || len(res) != 1 {
-		t.Fatalf("SearchCascade with a huge limit: got %v, %v; want the one fact", scoredIDs(res), err)
+		t.Fatalf("Search with a huge limit: got %v, %v; want the one fact", scoredIDs(res), err)
 	}
 }
 
@@ -442,7 +445,7 @@ func testNoCrowding(t *testing.T, st store.Store) {
 	}
 
 	for iter := range 10 {
-		res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+		res, err := st.Search(ctx, store.SearchQuery{
 			CompanyID: o.company.ID, Scopes: []domain.Scope{team}, Query: query,
 			MinSimilarity: 0.5, Limit: 5, Weights: domain.DefaultScopeWeights(),
 		})
@@ -453,7 +456,7 @@ func testNoCrowding(t *testing.T, st store.Store) {
 
 	// With company weighted down to 0.75, the team facts (0.8 * 1.0) outrank exact company matches (1.0 * 0.75).
 	weights := domain.ScopeWeights{Team: 1, Unit: 0.9, Function: 0.85, Company: 0.75}
-	res, err := st.SearchCascade(ctx, store.CascadeSearchQuery{
+	res, err := st.Search(ctx, store.SearchQuery{
 		CompanyID: o.company.ID, Scopes: []domain.Scope{team, domain.CompanyScope()}, Query: query,
 		MinSimilarity: 0.5, Limit: 5, Weights: weights,
 	})

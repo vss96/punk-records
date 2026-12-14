@@ -96,6 +96,11 @@ func DefaultScopeWeights() ScopeWeights {
 	}
 }
 
+// UniformScopeWeights weighs every scope equally, so ranking is by similarity alone.
+func UniformScopeWeights() ScopeWeights {
+	return ScopeWeights{Team: 1, Unit: 1, Function: 1, Company: 1}
+}
+
 // Validate reports ErrInvalidInput unless every weight is finite and non-negative.
 func (w ScopeWeights) Validate() error {
 	for _, v := range []float64{w.Team, w.Unit, w.Function, w.Company} {
