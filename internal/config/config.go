@@ -43,8 +43,12 @@ func LoadServerConfig() (ServerConfig, error) {
 // ParseServerConfig reads and validates server configuration using getenv.
 func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 	listenAddr := envOrDefaultFrom(getenv, "PUNK_ADDR", ":8080")
-	if _, _, err := net.SplitHostPort(listenAddr); err != nil {
+	_, portStr, err := net.SplitHostPort(listenAddr)
+	if err != nil {
 		return ServerConfig{}, fmt.Errorf("invalid PUNK_ADDR %q: %w", listenAddr, err)
+	}
+	if port, err := strconv.Atoi(portStr); err != nil || port < 0 || port > 65535 {
+		return ServerConfig{}, fmt.Errorf("invalid PUNK_ADDR %q: port must be an integer between 0 and 65535", listenAddr)
 	}
 
 	dbURL := strings.TrimSpace(getenv("DATABASE_URL"))
@@ -68,16 +72,30 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 
 	provider := strings.ToLower(envOrDefaultFrom(getenv, "EMBEDDING_PROVIDER", "localhash"))
 	openAIKey := strings.TrimSpace(getenv("OPENAI_API_KEY"))
+	openAIBaseURL := envOrDefaultFrom(getenv, "OPENAI_BASE_URL", "https://api.openai.com")
 	geminiKey := strings.TrimSpace(getenv("GEMINI_API_KEY"))
+	geminiBaseURL := envOrDefaultFrom(getenv, "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
+	ollamaURL := envOrDefaultFrom(getenv, "OLLAMA_URL", "http://localhost:11434")
+
 	switch provider {
-	case "localhash", "ollama":
+	case "localhash":
 	case "openai":
 		if openAIKey == "" {
 			return ServerConfig{}, fmt.Errorf("OPENAI_API_KEY is required when EMBEDDING_PROVIDER=openai")
 		}
+		if err := validateHTTPURL("OPENAI_BASE_URL", openAIBaseURL); err != nil {
+			return ServerConfig{}, err
+		}
 	case "gemini":
 		if geminiKey == "" {
 			return ServerConfig{}, fmt.Errorf("GEMINI_API_KEY is required when EMBEDDING_PROVIDER=gemini")
+		}
+		if err := validateHTTPURL("GEMINI_BASE_URL", geminiBaseURL); err != nil {
+			return ServerConfig{}, err
+		}
+	case "ollama":
+		if err := validateHTTPURL("OLLAMA_URL", ollamaURL); err != nil {
+			return ServerConfig{}, err
 		}
 	default:
 		return ServerConfig{}, fmt.Errorf("unknown EMBEDDING_PROVIDER %q (supported: localhash, openai, gemini, ollama)", provider)
@@ -90,19 +108,6 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 			return ServerConfig{}, fmt.Errorf("invalid EMBEDDING_DIMENSIONS %q: must be an integer between 1 and %d", raw, MaxEmbeddingDimensions)
 		}
 		dim = parsed
-	}
-
-	openAIBaseURL := envOrDefaultFrom(getenv, "OPENAI_BASE_URL", "https://api.openai.com")
-	if err := validateHTTPURL("OPENAI_BASE_URL", openAIBaseURL); err != nil {
-		return ServerConfig{}, err
-	}
-	geminiBaseURL := envOrDefaultFrom(getenv, "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
-	if err := validateHTTPURL("GEMINI_BASE_URL", geminiBaseURL); err != nil {
-		return ServerConfig{}, err
-	}
-	ollamaURL := envOrDefaultFrom(getenv, "OLLAMA_URL", "http://localhost:11434")
-	if err := validateHTTPURL("OLLAMA_URL", ollamaURL); err != nil {
-		return ServerConfig{}, err
 	}
 
 	exactMax := -1
@@ -176,10 +181,29 @@ func envOrDefaultFrom(getenv func(string) string, key, fallback string) string {
 	return fallback
 }
 
+// validateHTTPURL checks that raw is an http(s) base URL with a host and no
+// query or fragment. Its errors name the variable and the reason but never
+// the value: URLs can carry credentials, which url.Redacted does not catch in
+// every malformed form (https:user:pass@host keeps them in Opaque), and punkd
+// logs configuration errors at startup.
 func validateHTTPURL(name, raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("invalid %s %q: must be a valid http or https URL", name, raw)
+	switch {
+	case err != nil:
+		return fmt.Errorf("invalid %s: not a parseable URL", name)
+	case u.Scheme != "http" && u.Scheme != "https":
+		return fmt.Errorf("invalid %s: scheme must be http or https", name)
+	case u.Hostname() == "":
+		return fmt.Errorf("invalid %s: must name a host", name)
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#"):
+		// ForceQuery and a literal '#' catch an empty "?" or "#", which the
+		// embedders would otherwise keep in front of the paths they append.
+		return fmt.Errorf("invalid %s: a base URL must not have a query or fragment", name)
+	}
+	if portStr := u.Port(); portStr != "" {
+		if port, err := strconv.Atoi(portStr); err != nil || port <= 0 || port > 65535 {
+			return fmt.Errorf("invalid %s: port must be between 1 and 65535", name)
+		}
 	}
 	return nil
 }

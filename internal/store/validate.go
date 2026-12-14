@@ -18,9 +18,13 @@ type Field struct {
 // argument, for RequireTrimmed.
 func Req(name string, value *string) Field { return Field{Name: name, Value: value} }
 
+// Opt pairs a human-readable argument name with an optional argument, for TrimOptional.
+func Opt(name string, value *string) Field { return Field{Name: name, Value: value} }
+
 // RequireTrimmed trims every field in place and returns ErrInvalidInput naming
-// the first one left blank. Every Store adapter applies it to slugs and names,
-// so they all accept and reject the same org input.
+// the first one left blank or containing a NUL byte (which PostgreSQL rejects
+// in text parameters). Every Store adapter applies it to slugs and names, so
+// they all accept and reject the same org input.
 func RequireTrimmed(fields ...Field) error {
 	for _, f := range fields {
 		*f.Value = strings.TrimSpace(*f.Value)
@@ -28,6 +32,24 @@ func RequireTrimmed(fields ...Field) error {
 	for _, f := range fields {
 		if *f.Value == "" {
 			return fmt.Errorf("%s is required: %w", f.Name, domain.ErrInvalidInput)
+		}
+		if strings.ContainsRune(*f.Value, '\x00') {
+			return fmt.Errorf("%s must not contain NUL bytes: %w", f.Name, domain.ErrInvalidInput)
+		}
+	}
+	return nil
+}
+
+// TrimOptional trims every optional field in place and returns ErrInvalidInput
+// if any contains a NUL byte. Empty values after trimming remain valid and
+// mean "not in context".
+func TrimOptional(fields ...Field) error {
+	for _, f := range fields {
+		*f.Value = strings.TrimSpace(*f.Value)
+	}
+	for _, f := range fields {
+		if strings.ContainsRune(*f.Value, '\x00') {
+			return fmt.Errorf("%s must not contain NUL bytes: %w", f.Name, domain.ErrInvalidInput)
 		}
 	}
 	return nil

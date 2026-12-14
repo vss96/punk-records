@@ -601,7 +601,7 @@ func mapPGError(err error) error {
 			return fmt.Errorf("%s: %w", pgErr.Detail, domain.ErrConflict)
 		case "23503":
 			return fmt.Errorf("%s: %w", pgErr.Detail, domain.ErrNotFound)
-		case "23514":
+		case "23514", "22021":
 			return fmt.Errorf("%s: %w", pgErr.Message, domain.ErrInvalidInput)
 		}
 	}

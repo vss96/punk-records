@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -265,13 +264,17 @@ func (s *Store) companyForList(ctx context.Context, companySlug string) (domain.
 // slugs in one query. A slug that matches nothing comes back as NULL columns,
 // which are then told apart from "not asked for" by the caller's own slugs.
 func (s *Store) ResolveContext(ctx context.Context, caller domain.CallerContext) (domain.ResolvedContext, error) {
-	companySlug := caller.CompanySlug
+	companySlug, teamSlug, unitSlug, funcSlug := caller.CompanySlug, caller.TeamSlug, caller.UnitSlug, caller.FunctionSlug
 	if err := store.RequireTrimmed(store.Req("company slug", &companySlug)); err != nil {
 		return domain.ResolvedContext{}, err
 	}
-	teamSlug := strings.TrimSpace(caller.TeamSlug)
-	unitSlug := strings.TrimSpace(caller.UnitSlug)
-	funcSlug := strings.TrimSpace(caller.FunctionSlug)
+	if err := store.TrimOptional(
+		store.Opt("team slug", &teamSlug),
+		store.Opt("unit slug", &unitSlug),
+		store.Opt("function slug", &funcSlug),
+	); err != nil {
+		return domain.ResolvedContext{}, err
+	}
 
 	var (
 		coID                         uuid.UUID

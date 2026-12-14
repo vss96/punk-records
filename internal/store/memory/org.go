@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -183,9 +182,13 @@ func (s *Store) ResolveContext(_ context.Context, caller domain.CallerContext) (
 	if err := store.RequireTrimmed(store.Req("company slug", &companySlug)); err != nil {
 		return domain.ResolvedContext{}, err
 	}
-	// Optional slugs are trimmed too; blank means "not in context".
-	for _, p := range []*string{&teamSlug, &unitSlug, &funcSlug} {
-		*p = strings.TrimSpace(*p)
+	// Optional slugs are trimmed and checked for NUL bytes; blank means "not in context".
+	if err := store.TrimOptional(
+		store.Opt("team slug", &teamSlug),
+		store.Opt("unit slug", &unitSlug),
+		store.Opt("function slug", &funcSlug),
+	); err != nil {
+		return domain.ResolvedContext{}, err
 	}
 
 	s.mu.RLock()

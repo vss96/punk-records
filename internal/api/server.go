@@ -409,7 +409,12 @@ type responseRecorder struct {
 }
 
 func (rw *responseRecorder) WriteHeader(code int) {
-	rw.wroteHeader = true
+	// 1xx informational responses (such as 103 Early Hints) do not commit the
+	// response, except 101 Switching Protocols, after which the connection
+	// belongs to another protocol.
+	if code >= 200 || code == http.StatusSwitchingProtocols {
+		rw.wroteHeader = true
+	}
 	rw.ResponseWriter.WriteHeader(code)
 }
 
@@ -518,7 +523,7 @@ func statusForError(err error) int {
 }
 
 func (s *Server) respondError(w http.ResponseWriter, r *http.Request, err error) {
-	if statusForError(err) == http.StatusInternalServerError {
+	if statusForError(err) == http.StatusInternalServerError && r.Context().Err() == nil && !errors.Is(err, context.Canceled) {
 		s.logger.ErrorContext(r.Context(), "internal api error",
 			"method", r.Method,
 			"path", r.URL.Path,

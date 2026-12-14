@@ -89,7 +89,7 @@ func postJSON(ctx context.Context, client *http.Client, provider, endpoint strin
 	if err != nil {
 		return 0, nil, fmt.Errorf("%s embed request failed: %w", provider, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return 0, nil, fmt.Errorf("read %s response: %w", provider, err)

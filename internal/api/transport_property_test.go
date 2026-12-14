@@ -122,10 +122,12 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 
 		caller := rapid.Custom(func(t *rapid.T) domain.CallerContext {
 			return domain.CallerContext{
-				CompanySlug:  rapid.SampledFrom([]string{"acme", "acme", "acme", "globex", "unknown", ""}).Draw(t, "company"),
-				TeamSlug:     rapid.SampledFrom([]string{"checkout", "ledger", "", "nope"}).Draw(t, "team"),
+				CompanySlug:  rapid.SampledFrom([]string{"acme", "acme", "acme", "globex", "unknown", "acme\x00", ""}).Draw(t, "company"),
+				TeamSlug:     rapid.SampledFrom([]string{"checkout", "ledger", "", "nope", "checkout\x00"}).Draw(t, "team"),
 				FunctionSlug: rapid.SampledFrom([]string{"engineering", ""}).Draw(t, "function"),
-				User:         "alice",
+				User:         rapid.SampledFrom([]string{"alice", "alice\nbob", ""}).Draw(t, "user"),
+				SessionID:    rapid.SampledFrom([]string{"", "sess-1", "sess\r\n2"}).Draw(t, "session"),
+				Agent:        rapid.SampledFrom([]string{"", "claude", "agent\x7fv1"}).Draw(t, "agent"),
 			}
 		})
 		scopeType := rapid.SampledFrom([]domain.ScopeType{"", "team", "unit", "function", "company", " company ", "squad"})

@@ -268,7 +268,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, call
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
