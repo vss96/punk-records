@@ -24,7 +24,11 @@ import (
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
-	cfg := config.LoadServerConfig()
+	cfg, err := config.LoadServerConfig()
+	if err != nil {
+		logger.Error("invalid server configuration", "error", err)
+		os.Exit(1)
+	}
 
 	emb, err := embedder.New(embedder.Config{
 		Provider:      cfg.EmbeddingProvider,
