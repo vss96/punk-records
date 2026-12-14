@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +40,7 @@ func Run(t *testing.T, st store.Store) {
 	t.Run("InsertAndGetFact", func(t *testing.T) { testInsertAndGet(t, st) })
 	t.Run("InsertRejectsInvalidFacts", func(t *testing.T) { testInsertRejects(t, st) })
 	t.Run("Supersede", func(t *testing.T) { testSupersede(t, st) })
+	t.Run("ConcurrentSupersedesHaveOneWinner", func(t *testing.T) { testConcurrentSupersede(t, st) })
 	t.Run("ArchiveAndMissingFacts", func(t *testing.T) { testArchive(t, st) })
 	t.Run("EqualScoresRankNewestFirst", func(t *testing.T) { testTieBreak(t, st) })
 	t.Run("InvalidAndExtremeQueries", func(t *testing.T) { testQueryEdgeCases(t, st) })
@@ -303,6 +305,80 @@ func testSupersede(t *testing.T, st store.Store) {
 	listed, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: scope})
 	if err != nil || len(listed) != 1 || listed[0].ID != replacement.ID {
 		t.Fatalf("after failed supersede, active facts = %v, %v; want only the replacement", ids(listed), err)
+	}
+
+	// Only an active fact can be superseded: superseding the old fact again,
+	// or an archived one, is ErrConflict, stores nothing, and leaves the
+	// target's status and superseded_by untouched.
+	archived := insert(t, st, newFact(o, scope, "retired", emb), nil)
+	if err := st.ArchiveFact(ctx, o.company.ID, archived.ID); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	for name, target := range map[string]domain.Fact{"superseded": old, "archived": archived} {
+		if _, err := st.InsertFact(ctx, newFact(o, scope, "late "+name, emb), &target.ID); !errors.Is(err, domain.ErrConflict) {
+			t.Errorf("supersede %s fact: want ErrConflict, got %v", name, err)
+		}
+	}
+	if got, err := st.GetFact(ctx, o.company.ID, old.ID); err != nil || got.Status != domain.StatusSuperseded || got.SupersededBy == nil || *got.SupersededBy != replacement.ID {
+		t.Errorf("after second supersede, old fact = %+v, %v; want still superseded by %s", got, err, replacement.ID)
+	}
+	if got, err := st.GetFact(ctx, o.company.ID, archived.ID); err != nil || got.Status != domain.StatusArchived || got.SupersededBy != nil {
+		t.Errorf("after superseding archived fact, it is %+v, %v; want archived with no superseded_by", got, err)
+	}
+	listed, err = st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: scope})
+	if err != nil || len(listed) != 1 || listed[0].ID != replacement.ID {
+		t.Errorf("after rejected supersedes, active facts = %v, %v; want only the replacement", ids(listed), err)
+	}
+}
+
+func testConcurrentSupersede(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+	emb := embedding(t, mainModel, 1, 0, 0, 0)
+	scope := domain.TeamScope(o.teams[0].ID)
+	old := insert(t, st, newFact(o, scope, "contended", emb), nil)
+
+	// Writers race to supersede the same fact. Exactly one may win; every
+	// other one must get ErrConflict and store nothing, or the scope would end
+	// up with several "replacements" and the old fact pointing at only one.
+	const writers = 8
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		won  []uuid.UUID
+		errs []error
+	)
+	for i := range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f, err := st.InsertFact(ctx, newFact(o, scope, fmt.Sprintf("replacement %d", i), emb), &old.ID)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				errs = append(errs, err)
+				return
+			}
+			won = append(won, f.ID)
+		}()
+	}
+	wg.Wait()
+
+	if len(won) != 1 {
+		t.Fatalf("%d of %d concurrent supersedes succeeded, want exactly 1", len(won), writers)
+	}
+	for _, err := range errs {
+		if !errors.Is(err, domain.ErrConflict) {
+			t.Errorf("losing supersede: want ErrConflict, got %v", err)
+		}
+	}
+	got, err := st.GetFact(ctx, o.company.ID, old.ID)
+	if err != nil || got.Status != domain.StatusSuperseded || got.SupersededBy == nil || *got.SupersededBy != won[0] {
+		t.Errorf("contended fact = %+v, %v; want superseded by the winner %s", got, err, won[0])
+	}
+	listed, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: scope})
+	if err != nil || len(listed) != 1 || listed[0].ID != won[0] {
+		t.Errorf("active facts = %v, %v; want only the winner %s", ids(listed), err, won[0])
 	}
 }
 
