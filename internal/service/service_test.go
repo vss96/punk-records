@@ -3,9 +3,11 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/vss96/punk-records/internal/domain"
 	"github.com/vss96/punk-records/internal/embedder"
 	"github.com/vss96/punk-records/internal/store/memory"
@@ -409,5 +411,69 @@ func TestListFactsDefaultsToCallerTeam(t *testing.T) {
 	company, err := svc.ListFacts(ctx, domain.ListFactsInput{Context: domain.CallerContext{CompanySlug: "acme"}, ScopeType: domain.ScopeCompany})
 	if err != nil || len(company) != 1 {
 		t.Fatalf("ListFacts company scope: got %v, %v; want the one company fact", company, err)
+	}
+}
+
+// raceStore is a memory store where another writer archives the fact being
+// superseded just before InsertFact runs: the window between StoreFact's
+// similarity search and its transaction.
+type raceStore struct {
+	*memory.Store
+	companyID uuid.UUID
+}
+
+func (s raceStore) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error) {
+	if supersedeID != nil {
+		if err := s.ArchiveFact(ctx, s.companyID, *supersedeID); err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.InsertFact(ctx, nf, supersedeID)
+}
+
+func TestSupersedeLosingARaceIsAConflict(t *testing.T) {
+	ctx := context.Background()
+	mem := memory.New()
+	seed := New(mem, embedder.NewLocalHash(256))
+	co, err := seed.UpsertCompany(ctx, "acme", "Acme Corp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.UpsertUnit(ctx, "acme", "payments", "Payments"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.UpsertTeam(ctx, "acme", "payments", "checkout", "Checkout"); err != nil {
+		t.Fatal(err)
+	}
+	caller := domain.CallerContext{CompanySlug: "acme", TeamSlug: "checkout"}
+	const content = "Checkout pool size is 20 per pod"
+	svc := New(raceStore{Store: mem, companyID: co.ID}, embedder.NewLocalHash(256))
+
+	// dedup_mode supersede picks the match itself; the conflict names that,
+	// not a supersedes_fact_id the caller never sent.
+	first, err := seed.StoreFact(ctx, domain.StoreFactInput{Context: caller, Content: content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.StoreFact(ctx, domain.StoreFactInput{Context: caller, Content: content, DedupMode: domain.DedupSupersede})
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("auto supersede of a fact archived meanwhile: want ErrConflict, got %v", err)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "dedup_mode supersede") || !strings.Contains(msg, first.Fact.ID.String()) || strings.Contains(msg, "supersedes_fact_id") {
+		t.Errorf("auto supersede conflict message = %q; want it to name the picked fact and dedup_mode, not supersedes_fact_id", msg)
+	}
+
+	// An explicit supersedes_fact_id keeps the store's wording, which names it.
+	second, err := seed.StoreFact(ctx, domain.StoreFactInput{Context: caller, Content: "Ledger batch size is 500"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.StoreFact(ctx, domain.StoreFactInput{Context: caller, Content: "Ledger batch size is 1000", SupersedesFactID: &second.Fact.ID})
+	if !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "supersedes_fact_id") {
+		t.Errorf("explicit supersede of a fact archived meanwhile: want ErrConflict naming supersedes_fact_id, got %v", err)
+	}
+
+	if active, err := seed.ListFacts(ctx, domain.ListFactsInput{Context: caller}); err != nil || len(active) != 0 {
+		t.Errorf("active facts = %d, %v; want none: both writes lost the race and stored nothing", len(active), err)
 	}
 }

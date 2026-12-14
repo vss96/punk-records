@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -107,6 +108,7 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 	}
 
 	supersedeID := input.SupersedesFactID
+	autoPicked := false
 	if supersedeID == nil && len(similar) > 0 && similar[0].Similarity >= dedupThreshold {
 		switch req.dedupMode {
 		case domain.DedupSkip:
@@ -118,6 +120,7 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 		case domain.DedupSupersede:
 			id := similar[0].Fact.ID
 			supersedeID = &id
+			autoPicked = true
 		}
 	}
 
@@ -135,6 +138,13 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 		ExpiresAt:       req.expiresAt,
 		Embedding:       emb,
 	}, supersedeID)
+	if autoPicked && errors.Is(err, domain.ErrConflict) {
+		// The caller named no fact, so the store's "supersedes_fact_id"
+		// wording would mislead. Only the search above ran outside the
+		// transaction: another write retired the match after it.
+		return nil, fmt.Errorf("near-duplicate fact %s, picked by dedup_mode supersede, was superseded or archived by another write before this one; search again or retry: %w",
+			*supersedeID, domain.ErrConflict)
+	}
 	if err != nil {
 		return nil, err
 	}
