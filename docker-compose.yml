@@ -36,6 +36,7 @@ services:
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       OLLAMA_URL: "${OLLAMA_URL:-http://host.docker.internal:11434}"
+      OLLAMA_TASK_PROMPTS: "${OLLAMA_TASK_PROMPTS:-}"
     ports:
       - "8080:8080"
 

@@ -81,6 +81,7 @@ go run ./cmd/punkd
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | per provider | Override the model and vector size. Changing either hides facts stored under the old ones. |
 | `OPENAI_API_KEY`, `GEMINI_API_KEY` | unset | Provider credentials. |
 | `OPENAI_BASE_URL`, `GEMINI_BASE_URL`, `OLLAMA_URL` | the provider's public endpoint; `http://localhost:11434` for Ollama | Provider endpoints, for proxies or self-hosted models. |
+| `OLLAMA_TASK_PROMPTS` | `true` | Ollama only. Adds the query and document prompts that models such as `nomic-embed-text` were trained with, and stores facts under `<model>+prompts-v1`. Set `false` to keep facts stored by an earlier release searchable. See [ADR-0013](adr/0013-ollama-task-prompts-and-prompted-model-labels.md). |
 | `PUNK_COMPANY`, `PUNK_TEAM`, `PUNK_UNIT`, `PUNK_FUNCTION`, `PUNK_USER`, `PUNK_SESSION_ID`, `PUNK_AGENT` | unset | Default caller context for `/mcp` sessions. `X-Punk-*` headers override it. REST calls ignore it. |
 
 On start, `punkd` runs its migrations and creates the vector index for the configured dimension. It stops cleanly on `SIGINT` or `SIGTERM`.

@@ -29,6 +29,9 @@ type ServerConfig struct {
 	GeminiAPIKey        string
 	GeminiBaseURL       string
 	OllamaURL           string
+	// OllamaTaskPrompts adds the model's query/document prompt to Ollama
+	// input (ADR-0013). Default true; false keeps facts stored without them searchable.
+	OllamaTaskPrompts bool
 	// ExactSearchMaxFacts: PostgreSQL scopes with at most this many matching
 	// facts are searched exactly rather than through HNSW (ADR-0011). -1 means unset.
 	ExactSearchMaxFacts int
@@ -76,6 +79,14 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 	geminiKey := strings.TrimSpace(getenv("GEMINI_API_KEY"))
 	geminiBaseURL := envOrDefaultFrom(getenv, "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
 	ollamaURL := envOrDefaultFrom(getenv, "OLLAMA_URL", "http://localhost:11434")
+	ollamaTaskPrompts := true
+	if raw := strings.TrimSpace(getenv("OLLAMA_TASK_PROMPTS")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return ServerConfig{}, fmt.Errorf("invalid OLLAMA_TASK_PROMPTS %q: must be true or false", raw)
+		}
+		ollamaTaskPrompts = parsed
+	}
 
 	switch provider {
 	case "localhash":
@@ -132,6 +143,7 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 		GeminiAPIKey:        geminiKey,
 		GeminiBaseURL:       geminiBaseURL,
 		OllamaURL:           ollamaURL,
+		OllamaTaskPrompts:   ollamaTaskPrompts,
 		ExactSearchMaxFacts: exactMax,
 		DefaultContext:      loadDefaultContextFrom(getenv),
 	}, nil

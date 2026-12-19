@@ -45,6 +45,8 @@ func run(logger *slog.Logger) error {
 		GeminiAPIKey:  cfg.GeminiAPIKey,
 		GeminiBaseURL: cfg.GeminiBaseURL,
 		OllamaURL:     cfg.OllamaURL,
+		// Off only when OLLAMA_TASK_PROMPTS=false (ADR-0013).
+		DisableOllamaTaskPrompts: !cfg.OllamaTaskPrompts,
 	})
 	if err != nil {
 		logger.Error("failed to initialize embedding provider", "error", err)
