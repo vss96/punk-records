@@ -40,6 +40,12 @@ make test-all
 
 `make test-all` runs vet and every layer, with PostgreSQL.
 
+```bash
+make docker-build docker-smoke
+```
+
+This builds the `punkd` image from the `Dockerfile` and runs [`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh) against it: on the memory store, it seeds an org, stores and searches a fact over REST, and checks that the container runs as the non-root `punk` user and that its `HEALTHCHECK` reports healthy. CI runs it on every pull request, and the release workflow runs it before it pushes an image. Set `IMAGE` to test another tag.
+
 ## Working with rapid
 
 Each property runs 100 generated cases by default. Useful flags (pass them after the package, e.g. `go test ./internal/service/ -run TestDedupModes -rapid.checks=2000`):

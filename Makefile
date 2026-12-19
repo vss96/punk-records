@@ -1,4 +1,4 @@
-.PHONY: build test test-integration test-e2e test-all vet lint vulncheck up down run-punkd run-mcp
+.PHONY: build test test-integration test-e2e test-all vet lint vulncheck docker-build docker-smoke up down run-punkd run-mcp
 
 # PostgreSQL used by the integration and end-to-end targets: the docker compose service (`make up`).
 DB_URL ?= postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable
@@ -39,6 +39,16 @@ test-e2e:
 # Every layer, with PostgreSQL. Run `make up` first.
 test-all: vet test test-integration
 	TEST_DATABASE_URL=$${TEST_DATABASE_URL:-$(DB_URL)} go test -tags e2e -count=1 -v ./e2e/...
+
+# The punkd image, as CI and the release workflow build it.
+IMAGE ?= punk-records:dev
+
+docker-build:
+	docker build -t $(IMAGE) .
+
+# Runs the image on the memory store and drives it over REST. Run `make docker-build` first.
+docker-smoke:
+	scripts/docker-smoke-test.sh $(IMAGE)
 
 up:
 	docker compose up -d postgres

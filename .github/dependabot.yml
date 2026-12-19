@@ -1,0 +1,25 @@
+# Weekly dependency update PRs. golangci-lint and govulncheck are pinned in the
+# Makefile, which Dependabot does not read: bump those by hand.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Base images in the Dockerfile (golang builder, alpine runtime).
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

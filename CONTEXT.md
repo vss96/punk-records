@@ -55,3 +55,4 @@ This document defines the ubiquitous domain language, structural invariants, and
 | [`internal/mcpserver/`](internal/mcpserver/server.go) | MCP server exposing `search_facts`, `store_fact`, `list_facts`, `archive_fact`, and `get_org_hierarchy` over a shared `Backend` interface. |
 | [`migrations/`](migrations/) | Embedded SQL schema (`001_init.sql`) and `embed.FS` package. |
 | [`e2e/`](e2e/) | End-to-end tests over the built `punkd` and `punk-mcp` binaries (build tag `e2e`). |
+| [`scripts/docker-smoke-test.sh`](scripts/docker-smoke-test.sh) | Smoke test for the `punkd` container image, run by CI and before each release. |

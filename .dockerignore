@@ -1,0 +1,10 @@
+# Keep the build context to what the image build needs.
+.git
+.github
+bin
+docs
+.env
+.worktrees
+.fastembed_cache
+coverage.out
+*.test

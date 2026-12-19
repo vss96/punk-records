@@ -153,9 +153,14 @@ make test              # domain, store contract (memory), service, transport; no
 make up                # PostgreSQL + pgvector in Docker
 make test-integration  # store contract against PostgreSQL
 make test-e2e          # real punkd + punk-mcp binaries
+make docker-build docker-smoke  # build the image and smoke-test it
 ```
 
 See [Testing](docs/testing.md) for the test layers and how to work with the property tests.
+
+### Releases
+
+Pushing a tag such as `v1.2.3` runs [the release workflow](.github/workflows/release.yml), which smoke-tests the image and publishes `ghcr.io/vss96/punk-records:1.2.3`, `:1.2` and `:latest` for `linux/amd64` and `linux/arm64`. Dependabot opens weekly PRs for Go modules, GitHub Actions, and the Dockerfile's base images.
 
 ## Documentation & ADRs
 

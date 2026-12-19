@@ -30,6 +30,10 @@ jobs:
       - name: Run govulncheck
         run: make vulncheck
 
+      # shellcheck is preinstalled on GitHub's Ubuntu runners.
+      - name: Run shellcheck
+        run: shellcheck scripts/*.sh
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -59,3 +63,17 @@ jobs:
       # vet, unit/property tests, PostgreSQL store contract, and e2e (memory + PostgreSQL).
       - name: Run all tests
         run: make test-all
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Builds the release image's Dockerfile and runs it, so a broken image fails here, not at release.
+      - name: Build image
+        run: make docker-build
+
+      - name: Smoke-test image
+        run: make docker-smoke
