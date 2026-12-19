@@ -47,6 +47,7 @@ func TestParseServerConfigDefaultsAndValidOverrides(t *testing.T) {
 		"OPENAI_API_KEY":              "sk-test",
 		"OPENAI_BASE_URL":             "https://proxy.example.com",
 		"OLLAMA_URL":                  "host.docker.internal:11434",
+		"OLLAMA_TASK_PROMPTS":         "sometimes",
 		"EMBEDDING_DIMENSIONS":        "1536",
 		"PUNK_EXACT_SEARCH_MAX_FACTS": "0",
 		"PUNK_COMPANY":                " acme ",

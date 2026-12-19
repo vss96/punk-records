@@ -9,14 +9,16 @@ set -euo pipefail
 image="${1:?usage: $0 <image>}"
 name="punkd-smoke-$$"
 
-# Publish on a free loopback port so a punkd already running on 8080 is no obstacle.
-docker run -d --name "$name" -p 127.0.0.1::8080 "$image" >/dev/null
+# Set before `docker run`, so a container that is created but fails to start is removed too.
 cleanup() {
   local status=$?
-  if [ "$status" -ne 0 ]; then docker logs "$name" || true; fi
-  docker rm -f "$name" >/dev/null
+  if [ "$status" -ne 0 ]; then docker logs "$name" 2>/dev/null || true; fi
+  docker rm -f "$name" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+
+# Publish on a free loopback port so a punkd already running on 8080 is no obstacle.
+docker run -d --name "$name" -p 127.0.0.1::8080 "$image" >/dev/null
 base="http://$(docker port "$name" 8080/tcp | head -n1)"
 
 ready=""

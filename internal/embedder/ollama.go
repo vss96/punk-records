@@ -24,19 +24,23 @@ type taskPrompts struct {
 // prompts its model card documents. Ollama's /api/embed sends input to the
 // model as given, so these must be added here; Gemini takes the task as an
 // API field instead, and OpenAI's models are symmetric. Models not listed
-// (all-minilm, bge-m3, ...) need no prompt and are embedded unchanged.
+// (all-minilm, bge-m3, ...) need no prompt and are embedded unchanged, as are
+// references this cannot match, such as Hugging Face GGUF repositories
+// (hf.co/<org>/<repo>), whose names vary.
 //
 // Prompted vectors are stored under the model name plus promptsLabelSuffix
 // (ADR-0013), so they are never compared with vectors made without them.
 // Changing any prompt here changes the vectors too: bump the suffix with it.
 var ollamaTaskPrompts = map[string]taskPrompts{
-	"nomic-embed-text": {query: "search_query: ", document: "search_document: "},
-	"embeddinggemma":   {query: "task: search result | query: ", document: "title: none | text: "},
+	"nomic-embed-text":        {query: "search_query: ", document: "search_document: "},
+	"nomic-embed-text-v2-moe": {query: "search_query: ", document: "search_document: "},
+	"embeddinggemma":          {query: "task: search result | query: ", document: "title: none | text: "},
 	"qwen3-embedding": {
 		query: "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
 	},
-	"mxbai-embed-large":      {query: "Represent this sentence for searching relevant passages: "},
-	"snowflake-arctic-embed": {query: "Represent this sentence for searching relevant passages: "},
+	"mxbai-embed-large":       {query: "Represent this sentence for searching relevant passages: "},
+	"snowflake-arctic-embed":  {query: "Represent this sentence for searching relevant passages: "},
+	"snowflake-arctic-embed2": {query: "query: "},
 }
 
 // promptsLabelSuffix marks the stored model name of embeddings made with
@@ -44,9 +48,13 @@ var ollamaTaskPrompts = map[string]taskPrompts{
 const promptsLabelSuffix = "+prompts-v1"
 
 // ollamaBaseModel reduces an Ollama model reference such as
-// "registry.ollama.ai/library/nomic-embed-text:v1.5" to "nomic-embed-text".
+// "registry.ollama.ai/library/nomic-embed-text:v1.5" or
+// "nomic-embed-text@sha256:..." to "nomic-embed-text".
 func ollamaBaseModel(model string) string {
 	name := strings.ToLower(strings.TrimSpace(model))
+	if i := strings.IndexByte(name, '@'); i >= 0 {
+		name = name[:i]
+	}
 	if i := strings.LastIndexByte(name, '/'); i >= 0 {
 		name = name[i+1:]
 	}

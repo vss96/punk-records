@@ -13,19 +13,20 @@ Adding prompts changes the vectors a model produces. The store only compares emb
 
 ## Decision
 
-1. **The Ollama embedder adds each model's documented prompts.** `ollamaTaskPrompts` in [`internal/embedder/ollama.go`](../../internal/embedder/ollama.go) maps a model's base name (namespace and `:tag` stripped, lower-cased) to its query and document prefixes:
+1. **The Ollama embedder adds each model's documented prompts.** `ollamaTaskPrompts` in [`internal/embedder/ollama.go`](../../internal/embedder/ollama.go) maps a model's base name (namespace, `:tag` and `@digest` stripped, lower-cased) to its query and document prefixes:
 
    | Model | Query prefix | Document prefix |
    | --- | --- | --- |
-   | `nomic-embed-text` | `search_query: ` | `search_document: ` |
+   | `nomic-embed-text`, `nomic-embed-text-v2-moe` | `search_query: ` | `search_document: ` |
    | `embeddinggemma` | `task: search result \| query: ` | `title: none \| text: ` |
    | `qwen3-embedding` | `Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:` | none |
    | `mxbai-embed-large` | `Represent this sentence for searching relevant passages: ` | none |
    | `snowflake-arctic-embed` | `Represent this sentence for searching relevant passages: ` | none |
+   | `snowflake-arctic-embed2` | `query: ` | none |
 
-   Models not in the table, such as `all-minilm` and `bge-m3`, need no prompt and are embedded unchanged.
+   Models not in the table, such as `all-minilm` and `bge-m3`, need no prompt and are embedded unchanged. So are Hugging Face GGUF references (`hf.co/<org>/<repo>`): their names vary too much to match reliably, even when the underlying model needs prompts.
 2. **Prompted embeddings get their own model label.** For a model in the table, `Embedder.Model()`, and so each fact's stored `embedding_model`, is the configured model name plus `+prompts-v1` (for example `nomic-embed-text+prompts-v1`). Ollama is still asked for the configured model. Prompted and unprompted vectors therefore never meet in a search or a dedup check. Any later change to a prompt must change the suffix too.
-3. **`OLLAMA_TASK_PROMPTS=false` turns this off** (default `true`). Text goes to Ollama unchanged and the label is the bare model name, exactly as before, so a deployment with facts already stored keeps finding them.
+3. **`OLLAMA_TASK_PROMPTS=false` turns this off** (default `true`). Like the other provider settings, it is read only when `EMBEDDING_PROVIDER=ollama`. Text goes to Ollama unchanged and the label is the bare model name, exactly as before, so a deployment with facts already stored keeps finding them.
 
 ## Rationale & Trade-offs
 
@@ -33,7 +34,7 @@ Adding prompts changes the vectors a model produces. The store only compares emb
   - Ollama models get the input they were trained on, which their model cards say retrieval quality depends on. The default Ollama setup benefits without any configuration.
   - The label keeps the invariant the store already relies on: two vectors are compared only if they were made the same way.
 - **Cons / Trade-offs**:
-  - **Upgrading hides existing facts.** A deployment that already stored facts with a listed model stops finding them in searches, because they carry the bare label. Listings and `GET /api/v1/facts/{id}` still return them. Set `OLLAMA_TASK_PROMPTS=false` to keep them searchable, or store them again.
+  - **Upgrading hides existing facts.** A deployment that already stored facts with a listed model stops finding them in searches, because they carry the bare label. The near-duplicate check misses them for the same reason, so storing one of them again creates a second active copy instead of being caught as a duplicate. Listings and `GET /api/v1/facts/{id}` still return the old facts. Set `OLLAMA_TASK_PROMPTS=false` to keep them searchable and deduplicated, or store them again and archive the old copies.
   - The table must track the model cards by hand. A model added to Ollama later gets no prompt until it is listed.
   - The near-duplicate thresholds (0.90 report, 0.92 dedup) were not re-tuned. Shared prompt text can raise document-to-document similarity a little.
   - The retrieval gain was not measured on this repository's data; it rests on the model cards.

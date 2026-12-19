@@ -80,13 +80,6 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 	geminiBaseURL := envOrDefaultFrom(getenv, "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com")
 	ollamaURL := envOrDefaultFrom(getenv, "OLLAMA_URL", "http://localhost:11434")
 	ollamaTaskPrompts := true
-	if raw := strings.TrimSpace(getenv("OLLAMA_TASK_PROMPTS")); raw != "" {
-		parsed, err := strconv.ParseBool(raw)
-		if err != nil {
-			return ServerConfig{}, fmt.Errorf("invalid OLLAMA_TASK_PROMPTS %q: must be true or false", raw)
-		}
-		ollamaTaskPrompts = parsed
-	}
 
 	switch provider {
 	case "localhash":
@@ -107,6 +100,13 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 	case "ollama":
 		if err := validateHTTPURL("OLLAMA_URL", ollamaURL); err != nil {
 			return ServerConfig{}, err
+		}
+		if raw := strings.TrimSpace(getenv("OLLAMA_TASK_PROMPTS")); raw != "" {
+			parsed, err := strconv.ParseBool(raw)
+			if err != nil {
+				return ServerConfig{}, fmt.Errorf("invalid OLLAMA_TASK_PROMPTS %q: must be true or false", raw)
+			}
+			ollamaTaskPrompts = parsed
 		}
 	default:
 		return ServerConfig{}, fmt.Errorf("unknown EMBEDDING_PROVIDER %q (supported: localhash, openai, gemini, ollama)", provider)

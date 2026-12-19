@@ -85,7 +85,7 @@ company (e.g. "acme")                         [weight: 0.78]
 
 Override defaults with `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS`. Note: facts are matched only against embeddings created with the same `embedding_model` and `embedding_dim`.
 
-With Ollama, models trained with retrieval prompts (`nomic-embed-text`, `embeddinggemma`, `qwen3-embedding`, `mxbai-embed-large`, `snowflake-arctic-embed`) get their query and document prompts added, and their facts are stored under the model name plus `+prompts-v1` (for example `nomic-embed-text+prompts-v1`). **Upgrading from an earlier release with facts already stored under one of those models?** Set `OLLAMA_TASK_PROMPTS=false` to keep them searchable. See [ADR-0013](docs/adr/0013-ollama-task-prompts-and-prompted-model-labels.md).
+With Ollama, models trained with retrieval prompts (`nomic-embed-text`, `nomic-embed-text-v2-moe`, `embeddinggemma`, `qwen3-embedding`, `mxbai-embed-large`, `snowflake-arctic-embed`, `snowflake-arctic-embed2`) get their query and document prompts added, and their facts are stored under the model name plus `+prompts-v1` (for example `nomic-embed-text+prompts-v1`). **Upgrading from an earlier release with facts already stored under one of those models?** Set `OLLAMA_TASK_PROMPTS=false` to keep them searchable and deduplicated. See [ADR-0013](docs/adr/0013-ollama-task-prompts-and-prompted-model-labels.md).
 
 ### Local Embedding Performance (Ollama, CPU only)
 
