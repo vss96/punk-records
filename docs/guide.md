@@ -46,10 +46,16 @@ Scopes organise retrieval; they are not access control. Any caller can name any 
 
 `punkd` is one daemon: the REST API, the Streamable HTTP MCP endpoint at `/mcp`, and the embedding calls.
 
-**Try it locally** (no database, no API key, data lost on restart):
+**Try it locally with zero setup** (in-memory store, `localhash`, data lost on restart):
 
 ```bash
 EMBEDDING_PROVIDER=localhash go run ./cmd/punkd
+```
+
+**Try it locally with real semantic search** (PostgreSQL + `pgvector` + Ollama + `punkd`, no external API keys):
+
+```bash
+docker compose --profile ollama up -d
 ```
 
 **Run it for a team** with PostgreSQL + pgvector and a real embedding model:

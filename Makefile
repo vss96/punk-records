@@ -1,4 +1,4 @@
-.PHONY: build test test-integration test-e2e test-all vet lint vulncheck up down run-punkd run-mcp
+.PHONY: build release-binaries test test-integration test-e2e test-all vet lint vulncheck up up-ollama down run-punkd run-mcp
 
 # PostgreSQL used by the integration and end-to-end targets: the docker compose service (`make up`).
 DB_URL ?= postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable
@@ -47,8 +47,14 @@ test-all: vet test test-integration
 up:
 	docker compose up -d postgres
 
+up-ollama:
+	docker compose --profile ollama up -d
+
 down:
-	docker compose down
+	docker compose --profile full --profile ollama down
+
+release-binaries:
+	./scripts/build-release.sh
 
 run-punkd:
 	go run ./cmd/punkd
