@@ -35,6 +35,16 @@ func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
 	}
 }
 
+// Health checks punkd's GET /healthz liveness probe.
+func (c *Client) Health(ctx context.Context) error {
+	return c.doJSON(ctx, http.MethodGet, "/healthz", nil, nil, nil)
+}
+
+// Ready checks punkd's GET /readyz readiness probe.
+func (c *Client) Ready(ctx context.Context) error {
+	return c.doJSON(ctx, http.MethodGet, "/readyz", nil, nil, nil)
+}
+
 func (c *Client) UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error) {
 	var out domain.Company
 	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/companies", slugNameReq{Slug: slug, Name: name}, nil, &out); err != nil {

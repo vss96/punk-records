@@ -1,0 +1,26 @@
+# Example declarative organization hierarchy for Punk Records.
+# Apply idempotently with:
+#   punk org apply -f examples/org.yaml
+company:
+  slug: acme
+  name: Acme Corp
+
+units:
+  - slug: payments
+    name: Payments Unit
+    teams:
+      - slug: checkout
+        name: Checkout Team
+      - slug: refunds
+        name: Refunds Team
+  - slug: growth
+    name: Growth Unit
+    teams:
+      - slug: onboarding
+        name: Onboarding Team
+
+functions:
+  - slug: engineering
+    name: Engineering
+  - slug: product
+    name: Product
