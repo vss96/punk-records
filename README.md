@@ -182,6 +182,18 @@ make test-integration  # store contract against PostgreSQL
 make test-e2e          # real punkd + punk-mcp binaries
 ```
 
+### Building with Please (`please.build`)
+
+Punk Records ships with a pinned `.plzconfig`, `pleasew` wrapper, `please-build/go-rules`, and `puku`-managed `BUILD` files so teams using [Please](https://please.build) (e.g. Thought Machine) can build, test, or consume `//cmd/punkd`, `//cmd/punk-mcp`, and `//cmd/punk` directly:
+
+```bash
+./pleasew build //cmd/...          # builds punkd, punk-mcp, and punk hermetically
+./pleasew test //...               # runs unit, property, and e2e tests
+./pleasew puku sync -w             # sync go.mod changes into third_party/go/BUILD
+./pleasew puku fmt //...           # regenerate/format Go BUILD files
+./pleasew puku lint                # verify BUILD files are up to date
+```
+
 See [Testing](docs/testing.md) for the test layers and how to work with the property tests.
 
 ## Documentation & ADRs

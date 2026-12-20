@@ -8,3 +8,7 @@ coverage.out
 
 # rapid writes failing-case files here; reproduce with -rapid.seed instead
 **/testdata/rapid/
+
+# Please build outputs and local overrides
+plz-out/
+.plzconfig.local

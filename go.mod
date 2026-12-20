@@ -4,6 +4,8 @@ go 1.27.2
 
 toolchain go1.27.5
 
+ignore ./plz-out
+
 require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0

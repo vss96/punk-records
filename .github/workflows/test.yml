@@ -59,3 +59,21 @@ jobs:
       # vet, unit/property tests, PostgreSQL store contract, and e2e (memory + PostgreSQL).
       - name: Run all tests
         run: make test-all
+
+  please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify BUILD files are formatted and up to date
+        run: |
+          ./pleasew fmt
+          ./pleasew puku lint
+
+      - name: Build binaries with Please
+        run: ./pleasew build //cmd/...
+
+      - name: Run unit, property, and e2e tests with Please
+        run: ./pleasew test //...

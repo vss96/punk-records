@@ -1,0 +1,19 @@
+[Please]
+Version = 17.37.0
+
+[Parse]
+PreloadSubincludes = ///go//build_defs:go
+
+[BuildConfig]
+puku-version = 1.18.0
+
+[Plugin "go"]
+Target = //plugins:go
+ImportPath = github.com/vss96/punk-records
+GoTool = //third_party/go:toolchain|go
+ModFile = //:gomod
+
+[Alias "puku"]
+Cmd = run //third_party/binary:puku --
+PositionalLabels = true
+Desc = Sync go.mod and format Go BUILD files
