@@ -447,23 +447,21 @@ func orderedEnvKeys(m map[string]string) []string {
 	return out
 }
 
+func isShellSafe(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+		c == '_' || c == '-' || c == '.' || c == '/' || c == ':' || c == '='
+}
+
 func shellQuote(s string) string {
 	if s == "" {
 		return "''"
 	}
-	safe := true
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-			c == '_' || c == '-' || c == '.' || c == '/' || c == ':' || c == '=') {
-			safe = false
-			break
+		if !isShellSafe(s[i]) {
+			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 		}
 	}
-	if safe {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return s
 }
 
 func writeIndentedJSON(w io.Writer, v any) error {
