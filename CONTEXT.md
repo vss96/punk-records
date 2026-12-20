@@ -52,6 +52,7 @@ This document defines the ubiquitous domain language, structural invariants, and
 | [`internal/store/storetest/`](internal/store/storetest/) | The store contract every `Store` adapter must pass, including the model-based property test. |
 | [`internal/service/`](internal/service/service.go) | Core business logic: request parsing (`request.go`), context resolution, embedding orchestration, similarity deduplication, supersede transactions, and weighted cascade search. |
 | [`internal/api/`](internal/api/) | HTTP REST server (`Server`), Bearer auth middleware, `X-Punk-*` header extraction, JSON error mapping, and typed HTTP `Client`. |
-| [`internal/mcpserver/`](internal/mcpserver/server.go) | MCP server exposing `search_facts`, `store_fact`, `list_facts`, `archive_fact`, and `get_org_hierarchy` over a shared `Backend` interface. |
+| [`internal/mcpserver/`](internal/mcpserver/server.go) | MCP server exposing `search_facts`, `store_fact`, `list_facts`, `archive_fact`, and `get_org_hierarchy` over a shared `Backend` interface, with server instructions and tool annotations. |
+| [`internal/version/`](internal/version/version.go) | Build version metadata populated via `-ldflags` or Go module build info (`--version` output and MCP server version). |
 | [`migrations/`](migrations/) | Embedded SQL schema (`001_init.sql`) and `embed.FS` package. |
 | [`e2e/`](e2e/) | End-to-end tests over the built `punkd` and `punk-mcp` binaries (build tag `e2e`). |

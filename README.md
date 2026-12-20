@@ -108,17 +108,40 @@ Measured with Ollama 0.40.22 on a 4 vCPU Xeon @ 2.1 GHz with 15 GB RAM and no GP
 
 ## MCP Client Configuration
 
-Build the binaries:
+Install `punk-mcp` directly with Go or build from source:
 ```bash
+go install github.com/vss96/punk-records/cmd/punk-mcp@latest
+# or from a local checkout:
 make build
 ```
 
-### Stdio (`punk-mcp`)
+Both `punkd` and `punk-mcp` send built-in MCP server `instructions` and tool annotations (`readOnlyHint` on `search_facts`, `list_facts`, and `get_org_hierarchy`), so clients can auto-approve memory lookups and guide agents without extra prompting.
+
+### Claude Code
+```bash
+# Stdio via punk-mcp
+claude mcp add punk-records \
+  -e PUNK_URL=http://localhost:8080 \
+  -e PUNK_COMPANY=acme \
+  -e PUNK_TEAM=checkout \
+  -e PUNK_FUNCTION=engineering \
+  -e PUNK_USER=alice \
+  -- punk-mcp
+
+# Or Streamable HTTP directly against punkd
+claude mcp add --transport http punk-records http://localhost:8080/mcp \
+  -H "X-Punk-Company: acme" \
+  -H "X-Punk-Team: checkout" \
+  -H "X-Punk-Function: engineering"
+```
+
+### Cursor / Antigravity / Generic Stdio (`punk-mcp`)
+Add to `.cursor/mcp.json` (or your MCP client config):
 ```json
 {
   "mcpServers": {
     "punk-records": {
-      "command": "/path/to/punk-records/bin/punk-mcp",
+      "command": "punk-mcp",
       "env": {
         "PUNK_URL": "http://localhost:8080",
         "PUNK_COMPANY": "acme",
@@ -131,17 +154,35 @@ make build
 }
 ```
 
+### VS Code (`.vscode/mcp.json`)
+```json
+{
+  "servers": {
+    "punk-records": {
+      "type": "stdio",
+      "command": "punk-mcp",
+      "env": {
+        "PUNK_URL": "http://localhost:8080",
+        "PUNK_COMPANY": "acme",
+        "PUNK_TEAM": "checkout",
+        "PUNK_FUNCTION": "engineering"
+      }
+    }
+  }
+}
+```
+
 ### Streamable HTTP (`/mcp` on `punkd`)
 Point an HTTP-capable MCP client at `http://localhost:8080/mcp` and pass optional headers:
 - `Authorization: Bearer <PUNK_API_KEY>` (when `PUNK_API_KEY` is set)
 - `X-Punk-Company`, `X-Punk-Team`, `X-Punk-Unit`, `X-Punk-Function`, `X-Punk-User`, `X-Punk-Session-ID`, `X-Punk-Agent`
 
 ### Exposed MCP Tools
-- `search_facts`: Weighted upward cascade across `team > unit > function > company` (or `team_only: true`).
+- `search_facts` *(read-only)*: Weighted upward cascade across `team > unit > function > company` (or `team_only: true`).
 - `store_fact`: Store a fact (defaults to `team` scope; supports `dedup_mode`: `allow`, `skip`, `supersede`, plus `ttl_hours` and `supersedes_fact_id`).
-- `list_facts`: List active facts in a scope.
+- `list_facts` *(read-only)*: List active facts in a scope.
 - `archive_fact`: Archive an outdated fact by UUID.
-- `get_org_hierarchy`: Inspect available units, teams, functions, and session defaults.
+- `get_org_hierarchy` *(read-only)*: Inspect available units, teams, functions, and session defaults.
 
 ## Development & Tests
 
@@ -163,3 +204,7 @@ See [Testing](docs/testing.md) for the test layers and how to work with the prop
 - [Architecture Overview](docs/architecture.md)
 - [HTTP & MCP API Reference](docs/api.md)
 - [Architecture Decision Records (ADRs)](docs/adr/README.md)
+
+## License
+
+[MIT](LICENSE)

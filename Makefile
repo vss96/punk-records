@@ -3,9 +3,12 @@
 # PostgreSQL used by the integration and end-to-end targets: the docker compose service (`make up`).
 DB_URL ?= postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable
 
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS ?= -X github.com/vss96/punk-records/internal/version.Version=$(VERSION)
+
 build:
-	go build -o bin/punkd ./cmd/punkd
-	go build -o bin/punk-mcp ./cmd/punk-mcp
+	go build -ldflags "$(LDFLAGS)" -o bin/punkd ./cmd/punkd
+	go build -ldflags "$(LDFLAGS)" -o bin/punk-mcp ./cmd/punk-mcp
 
 vet:
 	go vet -tags e2e ./...

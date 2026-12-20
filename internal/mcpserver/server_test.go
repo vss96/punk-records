@@ -130,3 +130,76 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 		t.Fatalf("archive_fact failed: err=%v res=%+v", err, archRes)
 	}
 }
+
+func TestMCPServerInstructionsAndToolAnnotations(t *testing.T) {
+	ctx := context.Background()
+	svc := service.New(memory.New(), embedder.NewLocalHash(256))
+
+	srv := NewServer(svc, domain.CallerContext{CompanySlug: "acme"})
+	srvTransport, cliTransport := mcp.NewInMemoryTransports()
+
+	go func() {
+		_ = srv.Run(ctx, srvTransport)
+	}()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, cliTransport, nil)
+	if err != nil {
+		t.Fatalf("client.Connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	initRes := session.InitializeResult()
+	if initRes == nil || initRes.Instructions != ServerInstructions {
+		t.Fatalf("InitializeResult().Instructions = %q, want %q", initRes.Instructions, ServerInstructions)
+	}
+
+	listed, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+
+	type wantHint struct {
+		readOnly    bool
+		idempotent  bool
+		destructive *bool
+	}
+	expected := map[string]wantHint{
+		"search_facts":      {readOnly: true, idempotent: true},
+		"list_facts":        {readOnly: true, idempotent: true},
+		"get_org_hierarchy": {readOnly: true, idempotent: true},
+		"store_fact":        {readOnly: false, idempotent: false, destructive: boolPtr(false)},
+		"archive_fact":      {readOnly: false, idempotent: true, destructive: boolPtr(true)},
+	}
+
+	if len(listed.Tools) != len(expected) {
+		t.Fatalf("listed %d tools, want %d", len(listed.Tools), len(expected))
+	}
+
+	for _, tool := range listed.Tools {
+		want, ok := expected[tool.Name]
+		if !ok {
+			t.Fatalf("unexpected tool %q", tool.Name)
+		}
+		if tool.Title == "" {
+			t.Errorf("tool %q missing Title", tool.Name)
+		}
+		if tool.Annotations == nil {
+			t.Fatalf("tool %q missing Annotations", tool.Name)
+		}
+		if tool.Annotations.ReadOnlyHint != want.readOnly {
+			t.Errorf("tool %q ReadOnlyHint = %v, want %v", tool.Name, tool.Annotations.ReadOnlyHint, want.readOnly)
+		}
+		if tool.Annotations.IdempotentHint != want.idempotent {
+			t.Errorf("tool %q IdempotentHint = %v, want %v", tool.Name, tool.Annotations.IdempotentHint, want.idempotent)
+		}
+		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
+			t.Errorf("tool %q OpenWorldHint = %v, want false", tool.Name, tool.Annotations.OpenWorldHint)
+		}
+		if want.destructive != nil {
+			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint != *want.destructive {
+				t.Errorf("tool %q DestructiveHint = %v, want %v", tool.Name, tool.Annotations.DestructiveHint, *want.destructive)
+			}
+		}
+	}
+}
