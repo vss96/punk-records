@@ -12,7 +12,7 @@
 
 ## Decision
 
-1. **Fact access by ID is company-scoped, in the store.** `store.Store.GetFact` and `ArchiveFact` take the company ID, and both adapters match on `id` *and* `company_id`, so an archive is one atomic `UPDATE ... WHERE id = $1 AND company_id = $2`. The service resolves only the caller's company for these calls (a stale team slug does not turn a valid read into an error).
+1. **Fact access by ID is company-scoped, in the store.** `store.Store.GetFact` and `ArchiveFact` take the company ID, and both adapters match on `id` *and* `company_id`, in the same transaction as the update for an archive. The service resolves only the caller's company for these calls (a stale team slug does not turn a valid read into an error).
 2. **Another company's fact is `404 Not Found`**, the same error as a missing ID, so a caller cannot learn whether an ID exists elsewhere.
 3. **The company is required.** REST takes it from the `company` query parameter, else `X-Punk-Company`; MCP from the `archive_fact` tool's `company` argument, else the session defaults. With none, the call is `400`.
 4. **A listing covers exactly one scope.** An empty `scope_type` means the caller's team, applied in the service by the same rule `StoreFact` uses (`targetScope`); with no team in context it is `400`. `store.ListFilter.Scope` is a required `domain.Scope` value, so "every scope in the company" cannot be expressed.
