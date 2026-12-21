@@ -4,7 +4,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/punkd ./cmd/punkd && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/punk-mcp ./cmd/punk-mcp
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/punk-mcp ./cmd/punk-mcp && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/punk ./cmd/punk
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates && \
@@ -12,6 +13,7 @@ RUN apk add --no-cache ca-certificates && \
     adduser -S -G punk punk
 COPY --from=builder /out/punkd /usr/local/bin/punkd
 COPY --from=builder /out/punk-mcp /usr/local/bin/punk-mcp
+COPY --from=builder /out/punk /usr/local/bin/punk
 USER punk:punk
 EXPOSE 8080
 # Probe the address punkd listens on (PUNK_ADDR, default :8080); a wildcard host is probed on loopback.

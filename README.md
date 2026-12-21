@@ -21,6 +21,7 @@ company (e.g. "acme")                         [weight: 0.78]
 
 - **`cmd/punkd`**: Shared HTTP REST API + Streamable HTTP MCP server (`/mcp`). Uses PostgreSQL + `pgvector` (auto-runs `migrations/001_init.sql` and creates an HNSW index for dimensions `<= 2000`), or falls back to an in-memory store when `DATABASE_URL` is unset.
 - **`cmd/punk-mcp`**: Lightweight stdio MCP server for local agent clients (Claude Code, Cursor, Antigravity) that forwards tool calls to `punkd` with session org defaults.
+- **`cmd/punk`**: Operator & developer CLI for declarative org sync (`org apply` / `org show`), diagnostics (`doctor`), MCP config generation (`init`), terminal search/store/list/archive, and bulk `import`/`export`.
 
 ## Quickstart
 
@@ -36,42 +37,21 @@ company (e.g. "acme")                         [weight: 0.78]
    go run ./cmd/punkd
    ```
 
-3. **Seed your org hierarchy**:
+3. **Seed your org hierarchy** (declaratively with `punk`, or via REST):
    ```bash
-   curl -sX POST http://localhost:8080/api/v1/companies \
-     -H 'Content-Type: application/json' \
-     -d '{"slug":"acme","name":"Acme Corp"}'
-
-   curl -sX POST http://localhost:8080/api/v1/companies/acme/units \
-     -H 'Content-Type: application/json' \
-     -d '{"slug":"payments","name":"Payments Unit"}'
-
-   curl -sX POST http://localhost:8080/api/v1/companies/acme/teams \
-     -H 'Content-Type: application/json' \
-     -d '{"unit_slug":"payments","slug":"checkout","name":"Checkout Team"}'
-
-   curl -sX POST http://localhost:8080/api/v1/companies/acme/functions \
-     -H 'Content-Type: application/json' \
-     -d '{"slug":"engineering","name":"Engineering"}'
+   go run ./cmd/punk org apply -f examples/org.yaml
+   ```
+   Or import starter facts and verify your setup:
+   ```bash
+   export PUNK_COMPANY=acme PUNK_TEAM=checkout PUNK_FUNCTION=engineering
+   go run ./cmd/punk import -f examples/facts.jsonl
+   go run ./cmd/punk doctor
+   go run ./cmd/punk search "postgres connection pool limit"
    ```
 
-4. **Store & search facts via HTTP**:
+4. **Generate MCP client config**:
    ```bash
-   curl -sX POST http://localhost:8080/api/v1/facts \
-     -H 'Content-Type: application/json' \
-     -d '{
-       "context": {"company":"acme","team":"checkout","function":"engineering","session_id":"session-1","user":"alice"},
-       "scope_type": "team",
-       "content": "Checkout service requires pgxpool max 20 connections per pod",
-       "tags": ["postgres", "checkout"]
-     }'
-
-   curl -sX POST http://localhost:8080/api/v1/facts/search \
-     -H 'Content-Type: application/json' \
-     -d '{
-       "context": {"company":"acme","team":"checkout","function":"engineering"},
-       "query": "postgres connection pool limit"
-     }'
+   go run ./cmd/punk init --client claude   # or: cursor, vscode, codex, http
    ```
 
 ## Embedding Providers

@@ -91,19 +91,32 @@ On start, `punkd` runs its migrations and creates the vector index for the confi
 
 ## Model your org
 
-Agents can only store facts in teams, units, and functions that exist, so create the hierarchy first. Every call is an upsert keyed by slug, so re-running a seed script is safe.
+Agents can only store facts in teams, units, and functions that exist, so create the hierarchy first. Every call is an upsert keyed by slug, so re-running is safe.
+
+**Declaratively with `punk` (recommended for GitOps):** define your org in YAML or JSON (see [`examples/org.yaml`](../examples/org.yaml)) and apply it:
 
 ```bash
-punk() { curl -sS -X POST "http://localhost:8080/api/v1/companies$1" -H "Authorization: Bearer $PUNK_API_KEY" -H 'Content-Type: application/json' -d "$2"; echo; }
-punk ""                     '{"slug":"acme","name":"Acme Corp"}'
-punk /acme/units            '{"slug":"payments","name":"Payments"}'
-punk /acme/teams            '{"unit_slug":"payments","slug":"checkout","name":"Checkout"}'
-punk /acme/functions        '{"slug":"engineering","name":"Engineering"}'
+punk org apply -f examples/org.yaml
+punk org show --company acme
 ```
 
-To move a team to another unit, upsert it again with the new `unit_slug`. Its team facts move with it, and from then on it sees the new unit's facts instead of the old one's.
+To inspect an existing org as YAML (ready to check into git), run `punk org show --company acme --format yaml`.
 
-Check the result with `GET /api/v1/companies/acme/org`, or the `get_org_hierarchy` MCP tool.
+**Or directly via HTTP:**
+
+```bash
+punk_api() { curl -sS -X POST "http://localhost:8080/api/v1/companies$1" -H "Authorization: Bearer $PUNK_API_KEY" -H 'Content-Type: application/json' -d "$2"; echo; }
+punk_api ""                 '{"slug":"acme","name":"Acme Corp"}'
+punk_api /acme/units        '{"slug":"payments","name":"Payments"}'
+punk_api /acme/teams        '{"unit_slug":"payments","slug":"checkout","name":"Checkout"}'
+punk_api /acme/functions    '{"slug":"engineering","name":"Engineering"}'
+```
+
+To move a team to another unit, update its parent unit in `org.yaml` (or upsert it with the new `unit_slug`). Its team facts move with it, and from then on it sees the new unit's facts instead of the old one's.
+
+You can also bulk-seed initial facts from JSONL or YAML (`punk import -f examples/facts.jsonl`), export active facts (`punk export --all-scopes > backup.jsonl`), verify connectivity and org context (`punk doctor`), and generate MCP client configs (`punk init --client claude|cursor|vscode|codex|http`).
+
+Check the result with `punk org show`, `GET /api/v1/companies/acme/org`, or the `get_org_hierarchy` MCP tool.
 
 ## Connect agents
 

@@ -43,6 +43,9 @@ This document defines the ubiquitous domain language, structural invariants, and
 | --- | --- |
 | [`cmd/punkd/main.go`](cmd/punkd/main.go) | Daemon entrypoint: loads config, initializes embedder + Postgres/memory store, serves REST API + `/mcp` Streamable HTTP MCP endpoint. |
 | [`cmd/punk-mcp/main.go`](cmd/punk-mcp/main.go) | Stdio MCP entrypoint: forwards MCP tool calls over HTTP to `punkd`; logs strictly to `os.Stderr`. |
+| [`cmd/punk/main.go`](cmd/punk/main.go) | Operator & developer CLI entrypoint (`doctor`, `init`, `org apply`/`show`, `search`, `store`, `list`, `archive`, `export`, `import`). |
+| [`internal/cli/`](internal/cli/cli.go) | Implementation of the `punk` CLI commands on top of `api.Client`. |
+| [`internal/orgsync/`](internal/orgsync/orgsync.go) | Declarative YAML/JSON organization hierarchy parser, validator, applier, and exporter. |
 | [`internal/domain/`](internal/domain/) | Pure domain types: typed values (`Scope`, `Embedding`, `Confidence`), enums (`ScopeType`, `FactStatus`, `DedupMode`) with their parsers, `Fact`/`NewFact`, default weights, and sentinel errors (`ErrNotFound`, `ErrInvalidInput`, `ErrConflict`, `ErrUnauthorized`). |
 | [`internal/config/config.go`](internal/config/config.go) | Environment variable loading for `punkd` (`ServerConfig`) and `punk-mcp` (`MCPClientConfig`). |
 | [`internal/embedder/`](internal/embedder/) | `Embedder` interface (returning validated `domain.Embedding`), `Config`/`New`, and `openai`, `gemini`, `ollama`, and `localhash` implementations. |

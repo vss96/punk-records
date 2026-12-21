@@ -9,6 +9,7 @@ LDFLAGS ?= -X github.com/vss96/punk-records/internal/version.Version=$(VERSION)
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/punkd ./cmd/punkd
 	go build -ldflags "$(LDFLAGS)" -o bin/punk-mcp ./cmd/punk-mcp
+	go build -ldflags "$(LDFLAGS)" -o bin/punk ./cmd/punk
 
 vet:
 	go vet -tags e2e ./...
