@@ -1,0 +1,12 @@
+.git
+.env
+.plzconfig.local
+.worktrees
+.fastembed_cache
+bin
+dist
+plz-out
+docs
+examples
+coverage.out
+*.test

@@ -25,6 +25,13 @@ company (e.g. "acme")                         [weight: 0.78]
 
 ## Quickstart
 
+**Option A — One-command local semantic search (PostgreSQL + `pgvector` + Ollama + `punkd`):**
+```bash
+docker compose --profile ollama up -d
+```
+This pulls `nomic-embed-text` into Ollama automatically and exposes `punkd` on `http://localhost:8080` with real semantic embeddings and zero API keys. Set `OLLAMA_EMBED_MODEL=all-minilm` for a smaller, faster CPU model (for unlisted custom models whose output size isn't 768, also set `EMBEDDING_DIMENSIONS`).
+
+**Option B — Run `punkd` locally with Go:**
 1. **Start PostgreSQL with `pgvector`**:
    ```bash
    docker compose up -d postgres
@@ -88,9 +95,10 @@ Measured with Ollama 0.40.22 on a 4 vCPU Xeon @ 2.1 GHz with 15 GB RAM and no GP
 
 ## MCP Client Configuration
 
-Install `punk-mcp` onto your `PATH` with Go, or build locally into `./bin/punk-mcp`:
+Download prebuilt `punk-mcp`, `punk`, and `punkd` archives from [GitHub Releases](https://github.com/vss96/punk-records/releases), install onto your `PATH` via Go, or build locally into `./bin/`:
 ```bash
 go install github.com/vss96/punk-records/cmd/punk-mcp@latest
+go install github.com/vss96/punk-records/cmd/punk@latest
 # or from a local checkout (writes ./bin/punk-mcp; use its full path or add bin/ to PATH):
 make build
 ```
