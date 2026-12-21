@@ -494,8 +494,7 @@ func TestHNSWPathFallsBackWhenTheIndexMissesFacts(t *testing.T) {
 	const model = "island-check"
 
 	// 15 distinct {0,1}^4 vectors (padded to dim 5), 800 copies each, in one
-	// fixed company that later runs reuse rather than delete and re-create
-	// (deleting thousands of facts is slow: superseded_by has no index).
+	// fixed company that later runs reuse rather than delete and re-create.
 	const noiseFacts = 12000
 	noise, err := st.UpsertCompany(ctx, "storetest-islands", "Islands")
 	if err != nil {

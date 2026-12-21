@@ -63,6 +63,34 @@ func TestStorePingAndSchemaMigrationsTable(t *testing.T) {
 	}
 }
 
+// Deleting a fact makes PostgreSQL look up the facts it superseded, to null
+// their superseded_by. Without an index that is a table scan per deleted row.
+func TestSupersededByLookupUsesAnIndex(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+
+	tx, err := st.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// The test table may be too small for the planner to prefer any index.
+	if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.Query(ctx, "EXPLAIN SELECT 1 FROM facts WHERE superseded_by = '"+uuid.NewString()+"'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(plan, "\n"); !strings.Contains(got, "idx_facts_superseded_by") {
+		t.Fatalf("superseded_by lookup does not use idx_facts_superseded_by:\n%s", got)
+	}
+}
+
 func TestRunMigrationsIdempotencyChecksumAndRollback(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
