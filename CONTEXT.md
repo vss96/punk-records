@@ -57,5 +57,5 @@ This document defines the ubiquitous domain language, structural invariants, and
 | [`internal/api/`](internal/api/) | HTTP REST server (`Server`), Bearer auth middleware, `X-Punk-*` header extraction, JSON error mapping, and typed HTTP `Client`. |
 | [`internal/mcpserver/`](internal/mcpserver/server.go) | MCP server exposing `search_facts`, `store_fact`, `list_facts`, `archive_fact`, and `get_org_hierarchy` over a shared `Backend` interface, with server instructions and tool annotations. |
 | [`internal/version/`](internal/version/version.go) | Build version metadata populated via `-ldflags` or Go module build info (`--version` output and MCP server version). |
-| [`migrations/`](migrations/) | Embedded SQL schema (`001_init.sql`) and `embed.FS` package. |
+| [`migrations/`](migrations/) | Embedded SQL migrations (`001_init.sql` onwards, applied in order) and `embed.FS` package. |
 | [`e2e/`](e2e/) | End-to-end tests over the built `punkd` and `punk-mcp` binaries (build tag `e2e`). |
