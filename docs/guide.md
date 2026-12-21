@@ -249,11 +249,11 @@ Other fields:
   - `allow` (default) stores it anyway and returns the near-duplicates in `similar_existing`.
   - `skip` returns the existing fact and stores nothing. Use it in loops that may run more than once.
   - `supersede` replaces the closest existing fact.
-- `supersedes_fact_id` replaces a specific fact. Use it when you correct a fact you found by search, and store the correction in the same scope as the original (see below).
+- `supersedes_fact_id` replaces a specific fact. Use it when you correct a fact you found by search, and store the correction in the same scope as the original; any other scope is rejected (see below).
 
 ### Correct and retire
 
-- To correct a fact, store the corrected version with `supersedes_fact_id`. The old one is marked `superseded` and points at the new one. Give the correction the original's `scope_type` (and its team, unit, or function, if your context differs). Otherwise it lands in your team by default, and everyone else who relied on the original loses it without seeing the correction.
+- To correct a fact, store the corrected version with `supersedes_fact_id`. The old one is marked `superseded` and points at the new one. Give the correction the original's `scope_type` (and its team, unit, or function, if your context differs). Otherwise it would land in your team by default, and everyone else who relied on the original would lose it without seeing the correction, so `punkd` rejects it with `400`. To move a fact to another scope, store it there and archive the original.
 - To retire a fact that is simply wrong or obsolete, use `archive_fact` with its `id`.
 - `list_facts` shows the active facts in a scope (your team by default), newest first.
 
@@ -280,6 +280,7 @@ If a fact you found is wrong, store the correction with supersedes_fact_id set t
 | `400` with `scope_type is required when no team is in context` or `scope needs a team` | The call (a store or a listing) has no team. Set `PUNK_TEAM` / `X-Punk-Team`, pass `team`, or pick another `scope_type`. |
 | `400` with `team "x" belongs to unit "a", not "b"` | The context names both a team and a unit that disagree. Drop the unit; it is derived from the team. |
 | `400` on `confidence`, `ttl_hours`, `min_similarity`, or `weights` | The value is out of range; see [the API reference](api.md#error-mapping). |
+| `400` with `supersedes_fact_id ... is in scope ..., but the new fact is in ...` | A fact can only be superseded from its own scope. Pass the original's `scope_type`, and its `team`, `unit`, or `function` if your context differs. |
 | `409` with `supersedes_fact_id ... is superseded, not active` (or `archived`), or `near-duplicate fact ..., picked by dedup_mode supersede, was superseded or archived` | The fact was already replaced or retired, perhaps by another session just now. With `dedup_mode: supersede`, the server picked the near-duplicate itself and another write retired it between that search and this store; nothing was stored. Search again and supersede the current fact instead. To keep both facts, store again with `dedup_mode: allow` and no `supersedes_fact_id`: with `dedup_mode: supersede` the store can still pick a near-duplicate and replace it. |
 | Search finds nothing you know exists | Check the fact's scope is on your path, `min_similarity` isn't too high, and the fact was embedded by the model `punkd` uses now (`embedding_model` on the fact). Superseded, archived, and expired facts never appear. |
 | Facts vanish after a restart | `punkd` is using the in-memory store. Set `DATABASE_URL`, and unset `PUNK_STORAGE` (or set it to `postgres`): `PUNK_STORAGE=memory` wins over `DATABASE_URL`. |

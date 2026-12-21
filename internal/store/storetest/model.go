@@ -134,7 +134,18 @@ func runModel(t *rapid.T, st store.Store) {
 		"supersede": func(t *rapid.T) {
 			old := pickFact(t)
 			nf := drawNewFact(t)
+			// Mostly the target's own scope, so valid supersedes stay common.
+			if rapid.IntRange(0, 3).Draw(t, "any scope?") != 0 {
+				nf.Scope = old.fact.Scope
+			}
 			f, err := st.InsertFact(ctx, nf, &old.fact.ID)
+			if nf.Scope != old.fact.Scope {
+				// Only a fact in the same scope can be superseded; nothing is stored.
+				if !errors.Is(err, domain.ErrInvalidInput) {
+					t.Fatalf("superseding %s fact %s from %s: want ErrInvalidInput, got %v", old.fact.Scope, old.fact.ID, nf.Scope, err)
+				}
+				return
+			}
 			if old.fact.Status != domain.StatusActive {
 				// Only an active fact can be superseded; nothing is stored.
 				if !errors.Is(err, domain.ErrConflict) {

@@ -24,7 +24,7 @@ Each field of the caller context comes from the first place that sets it:
 
 | Domain Error | HTTP Status | Description |
 | --- | --- | --- |
-| `domain.ErrInvalidInput` | `400 Bad Request` | Missing required fields, malformed/trailing JSON or unknown JSON fields, an invalid UUID or `scope_type`, a scope the caller context can't fill, a team/unit mismatch, or a value out of range (see below). |
+| `domain.ErrInvalidInput` | `400 Bad Request` | Missing required fields, malformed/trailing JSON or unknown JSON fields, an invalid UUID or `scope_type`, a scope the caller context can't fill, a team/unit mismatch, a `supersedes_fact_id` in a different scope than the new fact, or a value out of range (see below). |
 | `domain.ErrUnauthorized` | `401 Unauthorized` | Missing or invalid Bearer token when `PUNK_API_KEY` is configured. |
 | `domain.ErrNotFound` | `404 Not Found` | Company, unit, team, function, fact, or `supersedes_fact_id` does not exist. |
 | `domain.ErrConflict` | `409 Conflict` | Database uniqueness constraint violation, or the fact being superseded (`supersedes_fact_id`, or the match `dedup_mode: supersede` picked) is no longer `active`: it was already superseded or archived, possibly by a concurrent write. |
@@ -102,6 +102,7 @@ Request body:
 }
 ```
 - `scope_type`: `team` (default when `context.team` is set), `unit`, `function`, or `company`.
+- `supersedes_fact_id`: an `active` fact to replace. It must be in the same scope as the new fact (same `scope_type` and same team, unit, or function), else `400`.
 - `dedup_mode`: `allow` (default), `skip` (returns existing fact if similarity `>= 0.92`), or `supersede` (marks top match `>= 0.92` as `superseded`).
 
 #### `POST /api/v1/facts/search`
