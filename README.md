@@ -29,7 +29,7 @@ company (e.g. "acme")                         [weight: 0.78]
 ```bash
 docker compose --profile ollama up -d
 ```
-This pulls `nomic-embed-text` into Ollama automatically and exposes `punkd` on `http://localhost:8080` with real semantic embeddings and zero API keys. Set `OLLAMA_EMBED_MODEL=all-minilm` for a smaller, faster CPU model.
+This pulls `nomic-embed-text` into Ollama automatically and exposes `punkd` on `http://localhost:8080` with real semantic embeddings and zero API keys. Set `OLLAMA_EMBED_MODEL=all-minilm` for a smaller, faster CPU model (for unlisted custom models whose output size isn't 768, also set `EMBEDDING_DIMENSIONS`).
 
 **Option B — Run `punkd` locally with Go:**
 1. **Start PostgreSQL with `pgvector`**:

@@ -30,7 +30,7 @@ func NewOllama(baseURL, model string, dimensions int, client *http.Client) (Embe
 		model = defaultOllamaModel
 	}
 	if dimensions <= 0 {
-		dimensions = defaultOllamaDim
+		dimensions = defaultOllamaDimForModel(model)
 	}
 	if client == nil {
 		client = http.DefaultClient
@@ -41,6 +41,48 @@ func NewOllama(baseURL, model string, dimensions int, client *http.Client) (Embe
 		dims:       dimensions,
 		httpClient: client,
 	}), nil
+}
+
+// defaultOllamaDimForModel returns the native output dimension for well-known
+// Ollama embedding models when EMBEDDING_DIMENSIONS is not explicitly set.
+func defaultOllamaDimForModel(model string) int {
+	ref := strings.ToLower(strings.TrimSpace(model))
+	if at := strings.IndexByte(ref, '@'); at >= 0 {
+		ref = ref[:at]
+	}
+	if slash := strings.LastIndexByte(ref, '/'); slash >= 0 {
+		ref = ref[slash+1:]
+	}
+	base, tag, _ := strings.Cut(ref, ":")
+
+	switch base {
+	case "all-minilm":
+		return 384
+	case "snowflake-arctic-embed":
+		switch tag {
+		case "s", "xs", "22m", "33m":
+			return 384
+		case "m", "m-long", "110m", "137m":
+			return 768
+		default:
+			return 1024
+		}
+	case "snowflake-arctic-embed2", "mxbai-embed-large", "bge-m3":
+		return 1024
+	case "qwen3-embedding":
+		switch tag {
+		case "4b":
+			return 2560
+		case "8b":
+			return 4096
+		default:
+			return 1024
+		}
+	case "nomic-embed-text", "nomic-embed-text-v2-moe", "embeddinggemma":
+		return 768
+	default:
+		return defaultOllamaDim
+	}
 }
 
 func (p *ollama) name() string    { return "ollama" }

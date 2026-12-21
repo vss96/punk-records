@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${REPO_ROOT}"
+
 VERSION="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
 COMMIT="${COMMIT:-$(git rev-parse --short=12 HEAD 2>/dev/null || echo "")}"
+COMMIT="${COMMIT:0:12}"
 DATE="${DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 OUT_DIR="${OUT_DIR:-dist}"
 TARGETS="${TARGETS:-linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64}"
+
+case "${OUT_DIR}" in
+  ""|"/"|"."|"..")
+    echo "Refusing unsafe OUT_DIR=${OUT_DIR}" >&2
+    exit 1
+    ;;
+esac
 
 LDFLAGS="-s -w -X github.com/vss96/punk-records/internal/version.Version=${VERSION}"
 if [[ -n "${COMMIT}" ]]; then
