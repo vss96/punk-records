@@ -59,3 +59,29 @@ jobs:
       # vet, unit/property tests, PostgreSQL store contract, and e2e (memory + PostgreSQL).
       - name: Run all tests
         run: make test-all
+
+  please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify BUILD files are formatted and up to date
+        run: |
+          ./pleasew fmt -q
+          ./pleasew puku lint
+          ./pleasew puku sync -w
+          git diff --exit-code third_party/go/BUILD
+          mod_tc="$(awk '/^toolchain go/{sub(/^go/, "", $2); print $2}' go.mod)"
+          plz_tc="$(awk '/go_toolchain\(/,/\)/{if ($1 == "version") {gsub(/[",]/, "", $3); print $3}}' third_party/go/BUILD)"
+          if [[ -n "${mod_tc}" && "${mod_tc}" != "${plz_tc}" ]]; then
+            echo "Go toolchain mismatch: go.mod=${mod_tc}, third_party/go/BUILD=${plz_tc}" >&2
+            exit 1
+          fi
+
+      - name: Build binaries with Please
+        run: ./pleasew build //cmd/...
+
+      - name: Run unit, property, and e2e tests with Please
+        run: ./pleasew test //...

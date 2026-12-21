@@ -40,6 +40,22 @@ make test-all
 
 `make test-all` runs vet and every layer, with PostgreSQL.
 
+### Running with Please (`pleasew`)
+
+```bash
+./pleasew test //...               # unit, property, and hermetic e2e tests
+./pleasew test //... --exclude=e2e # skip e2e binary tests
+./pleasew puku lint                # verify BUILD files match Go sources
+./pleasew puku sync -w             # sync go.mod dependency versions into third_party/go/BUILD
+```
+
+PostgreSQL integration tests skip automatically unless `buildconfig.test-database-url` is provided:
+
+```bash
+./pleasew test //internal/store/postgres/... //e2e/... \
+  -o 'buildconfig.test-database-url:postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable'
+```
+
 ## Working with rapid
 
 Each property runs 100 generated cases by default. Useful flags (pass them after the package, e.g. `go test ./internal/service/ -run TestDedupModes -rapid.checks=2000`):
