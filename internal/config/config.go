@@ -42,7 +42,14 @@ func LoadServerConfig() (ServerConfig, error) {
 
 // ParseServerConfig reads and validates server configuration using getenv.
 func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
-	listenAddr := envOrDefaultFrom(getenv, "PUNK_ADDR", ":8080")
+	apiKey := strings.TrimSpace(getenv("PUNK_API_KEY"))
+	// Without an API key every request is let through, so listening on the
+	// network takes an explicit PUNK_ADDR.
+	defaultAddr := "127.0.0.1:8080"
+	if apiKey != "" {
+		defaultAddr = ":8080"
+	}
+	listenAddr := envOrDefaultFrom(getenv, "PUNK_ADDR", defaultAddr)
 	_, portStr, err := net.SplitHostPort(listenAddr)
 	if err != nil {
 		return ServerConfig{}, fmt.Errorf("invalid PUNK_ADDR %q: %w", listenAddr, err)
@@ -123,7 +130,7 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 		ListenAddr:          listenAddr,
 		DatabaseURL:         dbURL,
 		StorageBackend:      storage,
-		APIKey:              strings.TrimSpace(getenv("PUNK_API_KEY")),
+		APIKey:              apiKey,
 		EmbeddingProvider:   provider,
 		EmbeddingModel:      strings.TrimSpace(getenv("EMBEDDING_MODEL")),
 		EmbeddingDimensions: dim,
@@ -135,6 +142,20 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 		ExactSearchMaxFacts: exactMax,
 		DefaultContext:      loadDefaultContextFrom(getenv),
 	}, nil
+}
+
+// OpenWithoutAuth reports whether punkd accepts unauthenticated requests from
+// beyond this machine: no API key, and a ListenAddr that is not loopback. A
+// hostname other than localhost is not resolved and counts as open.
+func (c ServerConfig) OpenWithoutAuth() bool {
+	if c.APIKey != "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(c.ListenAddr)
+	if err != nil {
+		return true
+	}
+	return !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback()
 }
 
 // MCPClientConfig configures the standalone stdio MCP client (punk-mcp) talking to punkd.

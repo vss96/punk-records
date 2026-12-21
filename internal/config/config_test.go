@@ -17,7 +17,7 @@ func TestParseServerConfigDefaultsAndValidOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("empty env: %v", err)
 	}
-	if cfg.ListenAddr != ":8080" || cfg.StorageBackend != "memory" || cfg.EmbeddingProvider != "localhash" ||
+	if cfg.ListenAddr != "127.0.0.1:8080" || cfg.StorageBackend != "memory" || cfg.EmbeddingProvider != "localhash" ||
 		cfg.EmbeddingDimensions != 0 || cfg.ExactSearchMaxFacts != -1 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
@@ -52,6 +52,39 @@ func TestParseServerConfigDefaultsAndValidOverrides(t *testing.T) {
 		fullCfg.EmbeddingDimensions != 1536 || fullCfg.ExactSearchMaxFacts != 0 ||
 		fullCfg.DefaultContext.CompanySlug != "acme" || fullCfg.DefaultContext.TeamSlug != "checkout" {
 		t.Fatalf("unexpected parsed config: %+v", fullCfg)
+	}
+}
+
+// Without an API key punkd must not listen on the network unless PUNK_ADDR
+// asks for it, and then OpenWithoutAuth reports it so punkd can warn.
+func TestListenAddrDependsOnAPIKey(t *testing.T) {
+	cases := []struct {
+		name, addr, apiKey string
+		wantAddr           string
+		wantOpen           bool
+	}{
+		{"no key defaults to loopback", "", "", "127.0.0.1:8080", false},
+		{"blank key counts as no key", "", "  ", "127.0.0.1:8080", false},
+		{"key defaults to all interfaces", "", "secret", ":8080", false},
+		{"explicit wildcard without key", ":9000", "", ":9000", true},
+		{"explicit IPv4 wildcard without key", "0.0.0.0:9000", "", "0.0.0.0:9000", true},
+		{"explicit IPv6 wildcard without key", "[::]:9000", "", "[::]:9000", true},
+		{"explicit hostname without key", "punk.internal:9000", "", "punk.internal:9000", true},
+		{"explicit wildcard with key", ":9000", "secret", ":9000", false},
+		{"explicit localhost without key", "localhost:9000", "", "localhost:9000", false},
+		{"explicit loopback without key", "127.0.0.2:9000", "", "127.0.0.2:9000", false},
+		{"explicit IPv6 loopback without key", "[::1]:9000", "", "[::1]:9000", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := ParseServerConfig(envFromMap(map[string]string{"PUNK_ADDR": tc.addr, "PUNK_API_KEY": tc.apiKey}))
+			if err != nil {
+				t.Fatalf("ParseServerConfig: %v", err)
+			}
+			if cfg.ListenAddr != tc.wantAddr || cfg.OpenWithoutAuth() != tc.wantOpen {
+				t.Fatalf("ListenAddr = %q, OpenWithoutAuth = %v; want %q, %v", cfg.ListenAddr, cfg.OpenWithoutAuth(), tc.wantAddr, tc.wantOpen)
+			}
+		})
 	}
 }
 

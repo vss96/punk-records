@@ -78,11 +78,11 @@ go run ./cmd/punkd
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PUNK_ADDR` | `:8080` | Listen address. |
+| `PUNK_ADDR` | `:8080` if `PUNK_API_KEY` is set, else `127.0.0.1:8080` | Listen address. An explicit value always wins; `punkd` logs a warning at startup if it is not a loopback address and there is no API key. The Docker image sets it to `:8080`. |
 | `DATABASE_URL` | unset | PostgreSQL URL. Unset means the in-memory store. |
 | `PUNK_STORAGE` | `postgres` if `DATABASE_URL` is set, else `memory` | Force a storage backend. |
 | `PUNK_EXACT_SEARCH_MAX_FACTS` | `1000` | PostgreSQL only. Searches rank a scope with at most this many matching facts by exact distance, and larger scopes through the HNSW index. Duplicate checks are always exact. See [ADR-0011](adr/0011-exact-dedup-and-guarded-hnsw-cascade-search.md). |
-| `PUNK_API_KEY` | unset | When set, every `/api/v1/*` and `/mcp` request needs `Authorization: Bearer <key>`. Set it anywhere other than your laptop. |
+| `PUNK_API_KEY` | unset | When set, every `/api/v1/*` and `/mcp` request needs `Authorization: Bearer <key>`. Unset means no authentication, so `punkd` then listens only on loopback by default. Set it anywhere other than your laptop. |
 | `EMBEDDING_PROVIDER` | `localhash` | `localhash` (tests and demos only), `openai`, `gemini`, or `ollama`. |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | per provider | Override the model and vector size. Changing either hides facts stored under the old ones. |
 | `OPENAI_API_KEY`, `GEMINI_API_KEY` | unset | Provider credentials. |
@@ -272,6 +272,7 @@ If a fact you found is wrong, store the correction with supersedes_fact_id set t
 
 | Symptom | Cause and fix |
 | --- | --- |
+| Connection refused from another machine | Without `PUNK_API_KEY`, `punkd` listens only on `127.0.0.1`. Set `PUNK_API_KEY` (recommended), or set `PUNK_ADDR` explicitly. |
 | `401 Unauthorized` | `PUNK_API_KEY` is set on `punkd`; send `Authorization: Bearer <key>` (or set `PUNK_API_KEY` for `punk-mcp`). |
 | `404 not found` when storing or searching | A company, team, unit, or function in the caller context doesn't exist: the org isn't seeded, or a slug is misspelled. See [Model your org](#model-your-org). |
 | `404 not found` when getting or archiving a fact by `id` | The fact doesn't exist, or it belongs to a different company than the one in your context. Check `company` / `X-Punk-Company`. |
