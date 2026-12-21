@@ -107,7 +107,9 @@ Check the result with `GET /api/v1/companies/acme/org`, or the `get_org_hierarch
 
 ## Connect agents
 
-Pick one transport per agent. Install `punk-mcp` via `go install github.com/vss96/punk-records/cmd/punk-mcp@latest` (or `make build` from a local checkout). `punk-mcp` holds no database or embedding credentials; it forwards every call to `punkd`. Run `punk-mcp --version` or `punkd --version` to verify your installed build.
+Pick one transport per agent. Install `punk-mcp` onto your `PATH` via `go install github.com/vss96/punk-records/cmd/punk-mcp@latest`, or build locally with `make build` (which writes `./bin/punk-mcp`; pass its absolute path as `command` or add `bin/` to `PATH`). `punk-mcp` holds no database or embedding credentials; it forwards every call to `punkd`. Run `punk-mcp --version` or `punkd --version` to verify your installed build.
+
+> **Keep `PUNK_API_KEY` out of git.** Workspace files such as `.cursor/mcp.json` and `.vscode/mcp.json` are often committed; prefer user-level MCP configs, environment variables, or client secret prompts (like VS Code `${input:...}`) instead of hardcoding `PUNK_API_KEY`.
 
 **Claude Code (stdio or Streamable HTTP):**
 
@@ -115,7 +117,7 @@ Pick one transport per agent. Install `punk-mcp` via `go install github.com/vss9
 # Local stdio via punk-mcp
 claude mcp add punk-records \
   -e PUNK_URL=https://punk.internal \
-  -e PUNK_API_KEY=... \
+  -e "PUNK_API_KEY=$PUNK_API_KEY" \
   -e PUNK_COMPANY=acme \
   -e PUNK_TEAM=checkout \
   -e PUNK_FUNCTION=engineering \
@@ -130,7 +132,7 @@ claude mcp add --transport http punk-records https://punk.internal/mcp \
   -H "X-Punk-Function: engineering"
 ```
 
-**Cursor (`.cursor/mcp.json`), Antigravity, and generic stdio clients:**
+**Cursor (user config `~/.cursor/mcp.json`, or workspace `.cursor/mcp.json` without secrets), Antigravity, and generic stdio clients:**
 
 ```json
 {
@@ -139,7 +141,6 @@ claude mcp add --transport http punk-records https://punk.internal/mcp \
       "command": "punk-mcp",
       "env": {
         "PUNK_URL": "http://localhost:8080",
-        "PUNK_API_KEY": "...",
         "PUNK_COMPANY": "acme",
         "PUNK_TEAM": "checkout",
         "PUNK_FUNCTION": "engineering",
@@ -150,17 +151,25 @@ claude mcp add --transport http punk-records https://punk.internal/mcp \
 }
 ```
 
-**VS Code (`.vscode/mcp.json`):**
+**VS Code (`.vscode/mcp.json`, using an input prompt for `PUNK_API_KEY`):**
 
 ```json
 {
+  "inputs": [
+    {
+      "id": "punkApiKey",
+      "type": "promptString",
+      "description": "Punk Records API key",
+      "password": true
+    }
+  ],
   "servers": {
     "punk-records": {
       "type": "stdio",
       "command": "punk-mcp",
       "env": {
         "PUNK_URL": "http://localhost:8080",
-        "PUNK_API_KEY": "...",
+        "PUNK_API_KEY": "${input:punkApiKey}",
         "PUNK_COMPANY": "acme",
         "PUNK_TEAM": "checkout",
         "PUNK_FUNCTION": "engineering"

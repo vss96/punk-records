@@ -18,7 +18,7 @@ const ServerInstructions = `Punk Records is a shared organizational knowledge st
 Usage guidance:
 - Before starting a non-trivial task, call search_facts with a short natural-language description of what you are working on to recall prior decisions, limits, conventions, and gotchas.
 - When you discover durable knowledge a future session would need, call store_fact with a self-contained sentence that makes sense without this conversation. Default to team scope; use unit, function, or company only when the fact applies beyond the current team.
-- If a fact you found is outdated or wrong, store the replacement with supersedes_fact_id set to that fact's id and scope_type matching the original fact's scope. Use archive_fact to retire obsolete facts with no replacement.
+- If a fact you found is outdated or wrong, store the replacement with supersedes_fact_id set to that fact's id and match both scope_type and the original scope's slug (pass the original team, unit, or function override, keeping team and unit consistent) so the replacement stays in the same scope. Use archive_fact to retire obsolete facts with no replacement.
 - Call get_org_hierarchy if you need to check valid unit, team, or function slugs or confirm this session's default org context.`
 
 // Backend defines the operations required by the MCP server.
@@ -285,7 +285,7 @@ func registerStoreFact(server *mcp.Server, backend Backend, defaults domain.Call
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Store Fact",
 			ReadOnlyHint:    false,
-			DestructiveHint: boolPtr(false),
+			DestructiveHint: boolPtr(true),
 			IdempotentHint:  false,
 			OpenWorldHint:   boolPtr(false),
 		},

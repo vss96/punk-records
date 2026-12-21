@@ -108,10 +108,10 @@ Measured with Ollama 0.40.22 on a 4 vCPU Xeon @ 2.1 GHz with 15 GB RAM and no GP
 
 ## MCP Client Configuration
 
-Install `punk-mcp` directly with Go or build from source:
+Install `punk-mcp` onto your `PATH` with Go, or build locally into `./bin/punk-mcp`:
 ```bash
 go install github.com/vss96/punk-records/cmd/punk-mcp@latest
-# or from a local checkout:
+# or from a local checkout (writes ./bin/punk-mcp; use its full path or add bin/ to PATH):
 make build
 ```
 

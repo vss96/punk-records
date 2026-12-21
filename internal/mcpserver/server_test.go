@@ -150,7 +150,10 @@ func TestMCPServerInstructionsAndToolAnnotations(t *testing.T) {
 	defer func() { _ = session.Close() }()
 
 	initRes := session.InitializeResult()
-	if initRes == nil || initRes.Instructions != ServerInstructions {
+	if initRes == nil {
+		t.Fatal("InitializeResult() is nil")
+	}
+	if initRes.Instructions != ServerInstructions {
 		t.Fatalf("InitializeResult().Instructions = %q, want %q", initRes.Instructions, ServerInstructions)
 	}
 
@@ -168,7 +171,7 @@ func TestMCPServerInstructionsAndToolAnnotations(t *testing.T) {
 		"search_facts":      {readOnly: true, idempotent: true},
 		"list_facts":        {readOnly: true, idempotent: true},
 		"get_org_hierarchy": {readOnly: true, idempotent: true},
-		"store_fact":        {readOnly: false, idempotent: false, destructive: boolPtr(false)},
+		"store_fact":        {readOnly: false, idempotent: false, destructive: boolPtr(true)},
 		"archive_fact":      {readOnly: false, idempotent: true, destructive: boolPtr(true)},
 	}
 
