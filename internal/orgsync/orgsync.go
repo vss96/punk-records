@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/vss96/punk-records/internal/domain"
@@ -69,6 +70,10 @@ func Parse(data []byte) (*OrgSpec, error) {
 	dec.KnownFields(true)
 	if err := dec.Decode(&spec); err != nil {
 		return nil, fmt.Errorf("parse org manifest: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("org manifest must contain a single YAML/JSON document")
 	}
 	if err := NormalizeAndValidate(&spec); err != nil {
 		return nil, err

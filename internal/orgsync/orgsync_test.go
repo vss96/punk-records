@@ -100,6 +100,7 @@ func TestParseValidationErrors(t *testing.T) {
 		{"dup team across nested and flat", "company:\n  slug: acme\nunits:\n  - slug: a\n    teams:\n      - slug: t1\nteams:\n  - unit_slug: a\n    slug: t1\n", "duplicate team"},
 		{"unknown unit_slug", "company:\n  slug: acme\nunits:\n  - slug: a\nteams:\n  - unit_slug: missing\n    slug: t1\n", "unknown unit_slug"},
 		{"dup function", "company:\n  slug: acme\nfunctions:\n  - slug: eng\n  - slug: eng\n", "duplicate function"},
+		{"multi-doc YAML", "company:\n  slug: acme\n---\ncompany:\n  slug: globex\n", "single YAML/JSON document"},
 	}
 
 	for _, tc := range cases {

@@ -8,14 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/vss96/punk-records/internal/api"
 	"github.com/vss96/punk-records/internal/domain"
 	"go.yaml.in/yaml/v3"
 )
+
+const maxTTLHours = 876000
 
 func (a *App) runSearch(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("punk search")
@@ -25,9 +30,9 @@ func (a *App) runSearch(ctx context.Context, args []string) error {
 	scopesRaw := fs.String("scopes", "", "Comma-separated scopes to search (team,unit,function,company)")
 	tagsRaw := fs.String("tags", "", "Comma-separated required tags")
 	limit := fs.Int("limit", 10, "Maximum number of results")
-	minSim := fs.Float64("min-similarity", -1, "Minimum cosine similarity threshold in [0, 1]")
+	minSim := fs.Float64("min-similarity", 0, "Minimum cosine similarity threshold in [0, 1]")
 	jsonOut := fs.Bool("json", false, "Output results as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return err
 	}
 	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
@@ -44,8 +49,9 @@ func (a *App) runSearch(ctx context.Context, args []string) error {
 	for _, s := range splitCSV(*scopesRaw) {
 		scopes = append(scopes, domain.ScopeType(s))
 	}
+	seen := visitedFlags(fs)
 	var minSimPtr *float64
-	if *minSim >= 0 {
+	if seen["min-similarity"] {
 		v := *minSim
 		minSimPtr = &v
 	}
@@ -89,11 +95,11 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 	summary := fs.String("summary", "", "Optional short summary")
 	tagsRaw := fs.String("tags", "", "Comma-separated tags")
 	confidence := fs.Float64("confidence", 0, "Confidence score in (0, 1] (default 1.0)")
-	ttlHours := fs.Int("ttl-hours", 0, "Optional TTL in hours")
+	ttlHours := fs.Int("ttl-hours", 0, "Optional TTL in hours (1 to 876000)")
 	dedupMode := fs.String("dedup", "", "Near-duplicate mode: allow (default), skip, or supersede")
 	supersedes := fs.String("supersedes", "", "Optional UUID of an active fact superseded by this one")
 	jsonOut := fs.Bool("json", false, "Output result as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return err
 	}
 	content := strings.TrimSpace(strings.Join(fs.Args(), " "))
@@ -109,8 +115,9 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 		}
 		supersedesID = &parsed
 	}
+	seen := visitedFlags(fs)
 	var ttlPtr *int
-	if *ttlHours > 0 {
+	if seen["ttl-hours"] {
 		v := *ttlHours
 		ttlPtr = &v
 	}
@@ -161,7 +168,10 @@ func (a *App) runList(ctx context.Context, args []string) error {
 	limit := fs.Int("limit", 50, "Maximum number of facts")
 	offset := fs.Int("offset", 0, "Pagination offset")
 	jsonOut := fs.Bool("json", false, "Output results as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
+		return err
+	}
+	if err := requireNoPositionalArgs(fs); err != nil {
 		return err
 	}
 
@@ -204,7 +214,7 @@ func (a *App) runArchive(ctx context.Context, args []string) error {
 	var cf commonFlags
 	a.bindCommonFlags(fs, &cf)
 	jsonOut := fs.Bool("json", false, "Output result as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -256,7 +266,10 @@ func (a *App) runExport(ctx context.Context, args []string) error {
 	allScopes := fs.Bool("all-scopes", false, "Export active facts across every scope in the company")
 	tag := fs.String("tag", "", "Optional tag filter")
 	output := fs.String("output", "", "Output file path (defaults to stdout)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
+		return err
+	}
+	if err := requireNoPositionalArgs(fs); err != nil {
 		return err
 	}
 
@@ -308,16 +321,27 @@ func (a *App) runExport(ctx context.Context, args []string) error {
 		})
 	}
 
+	outPath := strings.TrimSpace(*output)
 	outW := a.Stdout
-	if strings.TrimSpace(*output) != "" {
-		f, err := os.Create(*output)
+	var tmpFile *os.File
+	var tmpPath string
+	if outPath != "" {
+		dir := filepath.Dir(outPath)
+		f, err := os.CreateTemp(dir, ".punk-export-*.tmp")
 		if err != nil {
 			return err
 		}
-		defer func() { _ = f.Close() }()
+		tmpFile = f
+		tmpPath = f.Name()
+		defer func() {
+			if tmpPath != "" {
+				_ = os.Remove(tmpPath)
+			}
+		}()
 		outW = f
 	}
 
+	now := time.Now().UTC()
 	enc := json.NewEncoder(outW)
 	const pageSize = 200
 	exported := 0
@@ -327,9 +351,25 @@ func (a *App) runExport(ctx context.Context, args []string) error {
 			q.Offset = offset
 			page, err := client.ListFacts(ctx, q)
 			if err != nil {
+				if tmpFile != nil {
+					_ = tmpFile.Close()
+				}
 				return err
 			}
 			for _, f := range page {
+				var ttlHours *int
+				if f.ExpiresAt != nil {
+					if rem := f.ExpiresAt.Sub(now); rem > 0 {
+						h := int(math.Ceil(rem.Hours()))
+						if h < 1 {
+							h = 1
+						}
+						if h > maxTTLHours {
+							h = maxTTLHours
+						}
+						ttlHours = &h
+					}
+				}
 				rec := portableFact{
 					Company:         cfg.DefaultContext.CompanySlug,
 					ScopeType:       string(f.Scope.Type()),
@@ -339,11 +379,15 @@ func (a *App) runExport(ctx context.Context, args []string) error {
 					Tags:            f.Tags,
 					Metadata:        f.Metadata,
 					Confidence:      float32(f.Confidence),
+					TTLHours:        ttlHours,
 					CreatedBy:       f.CreatedBy,
 					SourceAgent:     f.SourceAgent,
 					SourceSessionID: f.SourceSessionID,
 				}
 				if err := enc.Encode(rec); err != nil {
+					if tmpFile != nil {
+						_ = tmpFile.Close()
+					}
 					return err
 				}
 				exported++
@@ -353,8 +397,16 @@ func (a *App) runExport(ctx context.Context, args []string) error {
 			}
 		}
 	}
-	if strings.TrimSpace(*output) != "" {
-		_, _ = fmt.Fprintf(a.Stdout, "Exported %d fact(s) to %s\n", exported, *output)
+
+	if tmpFile != nil {
+		if err := tmpFile.Close(); err != nil {
+			return fmt.Errorf("close export file: %w", err)
+		}
+		if err := os.Rename(tmpPath, outPath); err != nil {
+			return fmt.Errorf("write export file %s: %w", outPath, err)
+		}
+		tmpPath = ""
+		_, _ = fmt.Fprintf(a.Stdout, "Exported %d fact(s) to %s\n", exported, outPath)
 	}
 	return nil
 }
@@ -367,7 +419,10 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 	dedupMode := fs.String("dedup", "skip", "Near-duplicate mode: skip (default), allow, or supersede")
 	dryRun := fs.Bool("dry-run", false, "Parse and validate facts without storing")
 	jsonOut := fs.Bool("json", false, "Output summary as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
+		return err
+	}
+	if err := requireNoPositionalArgs(fs); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*filePath) == "" {
@@ -392,13 +447,22 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 		return err
 	}
 
+	inputs := make([]domain.StoreFactInput, len(records))
+	for i, rec := range records {
+		in := recordToStoreInput(rec, cfg.DefaultContext, dedup)
+		if err := validateStoreInput(in); err != nil {
+			return fmt.Errorf("fact #%d (%q): %w", i+1, truncate(rec.Content, 40), err)
+		}
+		inputs[i] = in
+	}
+
 	type importSummary struct {
 		Total        int `json:"total"`
 		Stored       int `json:"stored"`
 		Deduplicated int `json:"deduplicated"`
 		Superseded   int `json:"superseded"`
 	}
-	summary := importSummary{Total: len(records)}
+	summary := importSummary{Total: len(inputs)}
 
 	if *dryRun {
 		if *jsonOut {
@@ -408,11 +472,10 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	for i, rec := range records {
-		input := recordToStoreInput(rec, cfg.DefaultContext, dedup)
+	for i, input := range inputs {
 		res, err := storeImportedFact(ctx, client, input)
 		if err != nil {
-			return fmt.Errorf("fact #%d (%q): %w", i+1, truncate(rec.Content, 40), err)
+			return fmt.Errorf("fact #%d (%q): %w", i+1, truncate(input.Content, 40), err)
 		}
 		if res.Deduplicated {
 			summary.Deduplicated++
@@ -436,43 +499,119 @@ func storeImportedFact(ctx context.Context, client *api.Client, input domain.Sto
 	return client.StoreFact(ctx, input)
 }
 
+func validateStoreInput(in domain.StoreFactInput) error {
+	if strings.TrimSpace(in.Content) == "" {
+		return errors.New("content is required")
+	}
+	if strings.TrimSpace(in.Context.CompanySlug) == "" {
+		return errors.New("company slug is required (set company in record, --company, or PUNK_COMPANY)")
+	}
+	var st domain.ScopeType
+	if in.ScopeType != "" {
+		parsed, err := domain.ParseScopeType(string(in.ScopeType))
+		if err != nil {
+			return err
+		}
+		st = parsed
+	}
+	if _, err := domain.ParseConfidence(in.Confidence); err != nil {
+		return err
+	}
+	if in.TTLHours != nil && (*in.TTLHours < 1 || *in.TTLHours > maxTTLHours) {
+		return fmt.Errorf("ttl_hours must be between 1 and %d, got %d", maxTTLHours, *in.TTLHours)
+	}
+	switch st {
+	case "", domain.ScopeTeam:
+		if strings.TrimSpace(in.Context.TeamSlug) == "" {
+			return errors.New("team scope requires team or scope_slug (or PUNK_TEAM)")
+		}
+	case domain.ScopeUnit:
+		if strings.TrimSpace(in.Context.UnitSlug) == "" && strings.TrimSpace(in.Context.TeamSlug) == "" {
+			return errors.New("unit scope requires unit, scope_slug, or team")
+		}
+	case domain.ScopeFunction:
+		if strings.TrimSpace(in.Context.FunctionSlug) == "" {
+			return errors.New("function scope requires function or scope_slug (or PUNK_FUNCTION)")
+		}
+	case domain.ScopeCompany:
+	}
+	return nil
+}
+
 func recordToStoreInput(rec portableFact, defaults domain.CallerContext, dedup domain.DedupMode) domain.StoreFactInput {
 	scopeType := domain.ScopeType(strings.TrimSpace(rec.ScopeType))
-	override := domain.CallerContext{
-		CompanySlug:  strings.TrimSpace(rec.Company),
-		TeamSlug:     strings.TrimSpace(rec.Team),
-		UnitSlug:     strings.TrimSpace(rec.Unit),
-		FunctionSlug: strings.TrimSpace(rec.Function),
-		User:         strings.TrimSpace(rec.CreatedBy),
-		Agent:        strings.TrimSpace(rec.SourceAgent),
-		SessionID:    strings.TrimSpace(rec.SourceSessionID),
-	}
+	recCompany := strings.TrimSpace(rec.Company)
+	recTeam := strings.TrimSpace(rec.Team)
+	recUnit := strings.TrimSpace(rec.Unit)
+	recFunc := strings.TrimSpace(rec.Function)
+
 	if slug := strings.TrimSpace(rec.ScopeSlug); slug != "" {
 		switch scopeType {
 		case domain.ScopeTeam, "":
-			if override.TeamSlug == "" {
-				override.TeamSlug = slug
+			if recTeam == "" {
+				recTeam = slug
 			}
 		case domain.ScopeUnit:
-			if override.UnitSlug == "" {
-				override.UnitSlug = slug
+			if recUnit == "" {
+				recUnit = slug
 			}
 		case domain.ScopeFunction:
-			if override.FunctionSlug == "" {
-				override.FunctionSlug = slug
+			if recFunc == "" {
+				recFunc = slug
 			}
 		case domain.ScopeCompany:
-			if override.CompanySlug == "" {
-				override.CompanySlug = slug
+			if recCompany == "" {
+				recCompany = slug
 			}
 		}
 	}
-	caller := defaults.Merge(override)
-	// When targeting a unit scope explicitly (without a team in the record),
-	// clear any inherited default team so it doesn't conflict with the target unit.
-	if scopeType == domain.ScopeUnit && override.TeamSlug == "" && override.UnitSlug != "" {
-		caller.TeamSlug = ""
+
+	company := recCompany
+	if company == "" {
+		company = defaults.CompanySlug
 	}
+	sameCompany := company == defaults.CompanySlug
+
+	// Build a clean caller context containing only the company, the org slug(s)
+	// relevant to this record's target scope, and provenance, so unrelated
+	// shell env defaults (like PUNK_UNIT or another company's PUNK_TEAM) never collide.
+	caller := domain.CallerContext{
+		CompanySlug: company,
+		User:        firstNonEmpty(strings.TrimSpace(rec.CreatedBy), defaults.User),
+		Agent:       firstNonEmpty(strings.TrimSpace(rec.SourceAgent), defaults.Agent),
+		SessionID:   firstNonEmpty(strings.TrimSpace(rec.SourceSessionID), defaults.SessionID),
+	}
+
+	switch scopeType {
+	case "", domain.ScopeTeam:
+		caller.TeamSlug = recTeam
+		if caller.TeamSlug == "" && sameCompany {
+			caller.TeamSlug = defaults.TeamSlug
+		}
+		if recUnit != "" {
+			caller.UnitSlug = recUnit
+		}
+	case domain.ScopeUnit:
+		caller.UnitSlug = recUnit
+		caller.TeamSlug = recTeam
+		if caller.UnitSlug == "" && caller.TeamSlug == "" && sameCompany {
+			caller.UnitSlug = defaults.UnitSlug
+			caller.TeamSlug = defaults.TeamSlug
+		}
+	case domain.ScopeFunction:
+		caller.FunctionSlug = recFunc
+		if caller.FunctionSlug == "" && sameCompany {
+			caller.FunctionSlug = defaults.FunctionSlug
+		}
+	case domain.ScopeCompany:
+		// Company scope requires only CompanySlug.
+	default:
+		// Preserve explicit record slugs; invalid scopeType is rejected by validation.
+		caller.TeamSlug = recTeam
+		caller.UnitSlug = recUnit
+		caller.FunctionSlug = recFunc
+	}
+
 	return domain.StoreFactInput{
 		Context:    caller,
 		ScopeType:  scopeType,
@@ -486,27 +625,62 @@ func recordToStoreInput(rec portableFact, defaults domain.CallerContext, dedup d
 	}
 }
 
-// parsePortableFacts parses JSONL (one JSON object per line), a JSON array,
-// or a YAML list / `{facts: [...]}` document.
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// parsePortableFacts parses JSONL (one JSON object per line, with optional leading `#`
+// comments), a JSON array, a single JSON object, a `{facts: [...]}` JSON/YAML wrapper,
+// or a YAML list. Unknown fields are rejected in every format.
 func parsePortableFacts(raw []byte) ([]portableFact, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, errors.New("facts input is empty")
 	}
 
-	// JSON array
-	if trimmed[0] == '[' {
+	firstLine := firstNonCommentLine(raw)
+	if firstLine == "" {
+		return nil, errors.New("no facts found in input")
+	}
+
+	// JSON array: [...]
+	if firstLine[0] == '[' {
 		var list []portableFact
-		if err := json.Unmarshal(trimmed, &list); err != nil {
+		if err := decodeStrictJSON(raw, &list); err != nil {
 			return nil, fmt.Errorf("parse JSON array: %w", err)
 		}
 		return validatePortableFacts(list)
 	}
 
-	// JSONL: first non-comment line starts with '{' and every line is a JSON object.
-	if looksLikeJSONL(trimmed) {
+	// JSON object(s): single JSON object, {"facts": [...]}, or JSONL (with optional # comments).
+	if firstLine[0] == '{' {
+		trimmed := bytes.TrimSpace(raw)
+		if trimmed[0] == '{' {
+			// Try single JSON document first (handles pretty-printed single object and {"facts": [...]}).
+			var probe map[string]json.RawMessage
+			if err := decodeStrictJSON(trimmed, &probe); err == nil {
+				if _, hasFacts := probe["facts"]; hasFacts {
+					var wrapper struct {
+						Facts []portableFact `json:"facts"`
+					}
+					if err := decodeStrictJSON(trimmed, &wrapper); err != nil {
+						return nil, fmt.Errorf("parse JSON facts wrapper: %w", err)
+					}
+					return validatePortableFacts(wrapper.Facts)
+				}
+				var single portableFact
+				if err := decodeStrictJSON(trimmed, &single); err != nil {
+					return nil, fmt.Errorf("parse JSON fact: %w", err)
+				}
+				return validatePortableFacts([]portableFact{single})
+			}
+		}
+
+		// Parse as JSONL (skipping blank and # comment lines).
 		var list []portableFact
-		scanner := bufio.NewScanner(bytes.NewReader(trimmed))
+		scanner := bufio.NewScanner(bytes.NewReader(raw))
 		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 		lineNo := 0
 		for scanner.Scan() {
@@ -516,7 +690,7 @@ func parsePortableFacts(raw []byte) ([]portableFact, error) {
 				continue
 			}
 			var rec portableFact
-			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			if err := decodeStrictJSON([]byte(line), &rec); err != nil {
 				return nil, fmt.Errorf("parse JSONL line %d: %w", lineNo, err)
 			}
 			list = append(list, rec)
@@ -527,32 +701,70 @@ func parsePortableFacts(raw []byte) ([]portableFact, error) {
 		return validatePortableFacts(list)
 	}
 
-	// YAML list or {facts: [...]}
-	var wrapper struct {
-		Facts []portableFact `yaml:"facts"`
-	}
-	if err := yaml.Unmarshal(trimmed, &wrapper); err == nil && len(wrapper.Facts) > 0 {
-		return validatePortableFacts(wrapper.Facts)
-	}
-	var list []portableFact
-	if err := yaml.Unmarshal(trimmed, &list); err != nil {
+	// YAML: either a sequence of facts or a mapping {facts: [...]}.
+	var root yaml.Node
+	if err := yaml.Unmarshal(raw, &root); err != nil {
 		return nil, fmt.Errorf("parse YAML facts: %w", err)
 	}
-	return validatePortableFacts(list)
+	if len(root.Content) == 0 {
+		return nil, errors.New("no facts found in input")
+	}
+	switch root.Content[0].Kind {
+	case yaml.MappingNode:
+		var wrapper struct {
+			Facts []portableFact `yaml:"facts"`
+		}
+		if err := decodeStrictYAML(raw, &wrapper); err != nil {
+			return nil, fmt.Errorf("parse YAML facts wrapper: %w", err)
+		}
+		return validatePortableFacts(wrapper.Facts)
+	case yaml.SequenceNode:
+		var list []portableFact
+		if err := decodeStrictYAML(raw, &list); err != nil {
+			return nil, fmt.Errorf("parse YAML facts: %w", err)
+		}
+		return validatePortableFacts(list)
+	default:
+		return nil, errors.New("unsupported facts document: expected JSONL, JSON array, or YAML list/mapping")
+	}
 }
 
-func looksLikeJSONL(trimmed []byte) bool {
-	if trimmed[0] != '{' {
-		return false
+func firstNonCommentLine(raw []byte) string {
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		return line
 	}
-	// If it's a single multi-line JSON object with a "facts" wrapper, treat it as YAML/JSON wrapper.
-	var probe struct {
-		Facts json.RawMessage `json:"facts"`
+	return ""
+}
+
+func decodeStrictJSON(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
 	}
-	if err := json.Unmarshal(trimmed, &probe); err == nil && len(probe.Facts) > 0 {
-		return false
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected trailing JSON data")
 	}
-	return true
+	return nil
+}
+
+func decodeStrictYAML(raw []byte, dst any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("facts file must contain a single YAML document")
+	}
+	return nil
 }
 
 func validatePortableFacts(list []portableFact) ([]portableFact, error) {
@@ -581,10 +793,11 @@ func splitCSV(raw string) []string {
 	return out
 }
 
-func truncate(s string, max int) string {
+func truncate(s string, maxRunes int) string {
 	s = strings.TrimSpace(s)
-	if len(s) <= max {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
 		return s
 	}
-	return s[:max] + "..."
+	return string(runes[:maxRunes]) + "..."
 }

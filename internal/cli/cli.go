@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/vss96/punk-records/internal/api"
@@ -157,6 +158,60 @@ func (a *App) bindCommonFlags(fs *flag.FlagSet, cf *commonFlags) {
 	fs.StringVar(&cf.agent, "agent", "", "Agent provenance (default: PUNK_AGENT)")
 }
 
+// parseFlagsInterspersed parses flags anywhere in args (including after positional
+// arguments) while respecting `--` as an explicit end-of-flags delimiter.
+func parseFlagsInterspersed(fs *flag.FlagSet, args []string) error {
+	var flagArgs, posArgs []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			posArgs = append(posArgs, args[i+1:]...)
+			break
+		}
+		if len(arg) > 1 && arg[0] == '-' {
+			flagArgs = append(flagArgs, arg)
+			name := strings.TrimLeft(arg, "-")
+			if name == "" || strings.Contains(name, "=") {
+				continue
+			}
+			f := fs.Lookup(name)
+			if f == nil {
+				// Let fs.Parse report the unknown flag cleanly.
+				continue
+			}
+			if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+				continue
+			}
+			if i+1 < len(args) {
+				i++
+				flagArgs = append(flagArgs, args[i])
+			}
+			continue
+		}
+		posArgs = append(posArgs, arg)
+	}
+	if len(posArgs) > 0 {
+		flagArgs = append(flagArgs, "--")
+		flagArgs = append(flagArgs, posArgs...)
+	}
+	return fs.Parse(flagArgs)
+}
+
+func requireNoPositionalArgs(fs *flag.FlagSet) error {
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument(s): %s", strings.Join(fs.Args(), " "))
+	}
+	return nil
+}
+
+func visitedFlags(fs *flag.FlagSet) map[string]bool {
+	seen := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		seen[f.Name] = true
+	})
+	return seen
+}
+
 func (a *App) resolveClientAndContext(cf commonFlags) (*api.Client, config.MCPClientConfig, error) {
 	envFn := func(key string) string {
 		switch key {
@@ -175,7 +230,8 @@ func (a *App) resolveClientAndContext(cf commonFlags) (*api.Client, config.MCPCl
 	if err != nil {
 		return nil, config.MCPClientConfig{}, err
 	}
-	cfg.DefaultContext = cfg.DefaultContext.Merge(domain.CallerContext{
+
+	override := domain.CallerContext{
 		CompanySlug:  strings.TrimSpace(cf.company),
 		TeamSlug:     strings.TrimSpace(cf.team),
 		UnitSlug:     strings.TrimSpace(cf.unit),
@@ -183,7 +239,25 @@ func (a *App) resolveClientAndContext(cf commonFlags) (*api.Client, config.MCPCl
 		User:         strings.TrimSpace(cf.user),
 		SessionID:    strings.TrimSpace(cf.session),
 		Agent:        strings.TrimSpace(cf.agent),
-	})
+	}
+
+	base := cfg.DefaultContext
+	// Switching company via flag invalidates inherited org slugs from the previous company.
+	if override.CompanySlug != "" && override.CompanySlug != base.CompanySlug {
+		base.TeamSlug = ""
+		base.UnitSlug = ""
+		base.FunctionSlug = ""
+	}
+	// Overriding --team without --unit clears inherited PUNK_UNIT (team implies unit).
+	if override.TeamSlug != "" && override.UnitSlug == "" {
+		base.UnitSlug = ""
+	}
+	// Overriding --unit without --team clears inherited PUNK_TEAM to avoid team/unit conflicts.
+	if override.UnitSlug != "" && override.TeamSlug == "" {
+		base.TeamSlug = ""
+	}
+
+	cfg.DefaultContext = base.Merge(override)
 	client := api.NewClient(cfg.ServerURL, cfg.APIKey, a.HTTPClient)
 	return client, cfg, nil
 }
@@ -198,7 +272,10 @@ func (a *App) runDoctor(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("punk doctor")
 	var cf commonFlags
 	a.bindCommonFlags(fs, &cf)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
+		return err
+	}
+	if err := requireNoPositionalArgs(fs); err != nil {
 		return err
 	}
 
@@ -227,6 +304,24 @@ func (a *App) runDoctor(ctx context.Context, args []string) error {
 	check("readyz", readyErr, "storage backend ready", "Check punkd logs and DATABASE_URL connectivity")
 
 	if cfg.DefaultContext.CompanySlug == "" {
+		companies, authErr := client.ListCompanies(ctx)
+		hint := "Verify punkd is reachable"
+		if errors.Is(authErr, domain.ErrUnauthorized) {
+			hint = "Set PUNK_API_KEY (or --api-key) matching punkd's PUNK_API_KEY"
+		}
+		detail := ""
+		if authErr == nil {
+			slugs := make([]string, 0, len(companies))
+			for _, c := range companies {
+				slugs = append(slugs, c.Slug)
+			}
+			if len(slugs) == 0 {
+				detail = "authenticated (no companies seeded yet)"
+			} else {
+				detail = fmt.Sprintf("authenticated (%d company(ies): %s)", len(slugs), strings.Join(slugs, ", "))
+			}
+		}
+		check("auth", authErr, detail, hint)
 		_, _ = fmt.Fprintf(a.Stdout, "[WARN] %-14s PUNK_COMPANY is not set; skipping org context check\n", "context")
 	} else {
 		org, orgErr := client.GetOrgHierarchy(ctx, cfg.DefaultContext.CompanySlug)
@@ -304,8 +399,21 @@ func (a *App) runInit(args []string) error {
 	clientKind := fs.String("client", "cursor", "Target MCP client: claude, cursor, vscode, codex, http, or json")
 	command := fs.String("command", "punk-mcp", "Path or name of the punk-mcp binary")
 	name := fs.String("name", "punk-records", "MCP server name in client config")
-	if err := fs.Parse(args); err != nil {
+	includeAPIKey := fs.Bool("include-api-key", false, "Embed the literal PUNK_API_KEY value in generated output (avoid committing secrets)")
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return err
+	}
+	if err := requireNoPositionalArgs(fs); err != nil {
+		return err
+	}
+
+	serverName := strings.TrimSpace(*name)
+	if serverName == "" {
+		return errors.New("--name must not be empty")
+	}
+	cmdBin := strings.TrimSpace(*command)
+	if cmdBin == "" {
+		return errors.New("--command must not be empty")
 	}
 
 	_, cfg, err := a.resolveClientAndContext(cf)
@@ -313,11 +421,22 @@ func (a *App) runInit(args []string) error {
 		return err
 	}
 
+	kind := strings.ToLower(strings.TrimSpace(*clientKind))
 	envMap := map[string]string{
 		"PUNK_URL": cfg.ServerURL,
 	}
 	if cfg.APIKey != "" {
-		envMap["PUNK_API_KEY"] = cfg.APIKey
+		switch {
+		case *includeAPIKey:
+			envMap["PUNK_API_KEY"] = cfg.APIKey
+			_, _ = fmt.Fprintln(a.Stderr, "warning: output includes literal PUNK_API_KEY; do not commit this file to version control")
+		case kind == "vscode":
+			envMap["PUNK_API_KEY"] = "${input:punkApiKey}"
+		case kind == "claude":
+			envMap["PUNK_API_KEY"] = "$PUNK_API_KEY"
+		default:
+			envMap["PUNK_API_KEY"] = "<set PUNK_API_KEY or pass --include-api-key>"
+		}
 	}
 	if cfg.DefaultContext.CompanySlug != "" {
 		envMap["PUNK_COMPANY"] = cfg.DefaultContext.CompanySlug
@@ -341,12 +460,12 @@ func (a *App) runInit(args []string) error {
 		envMap["PUNK_AGENT"] = cfg.DefaultContext.Agent
 	}
 
-	switch strings.ToLower(strings.TrimSpace(*clientKind)) {
+	switch kind {
 	case "cursor", "antigravity", "json":
 		doc := map[string]any{
 			"mcpServers": map[string]any{
-				*name: map[string]any{
-					"command": *command,
+				serverName: map[string]any{
+					"command": cmdBin,
 					"env":     envMap,
 				},
 			},
@@ -355,28 +474,43 @@ func (a *App) runInit(args []string) error {
 	case "vscode":
 		doc := map[string]any{
 			"servers": map[string]any{
-				*name: map[string]any{
+				serverName: map[string]any{
 					"type":    "stdio",
-					"command": *command,
+					"command": cmdBin,
 					"env":     envMap,
 				},
 			},
 		}
+		if cfg.APIKey != "" && !*includeAPIKey {
+			doc["inputs"] = []map[string]any{
+				{
+					"id":          "punkApiKey",
+					"type":        "promptString",
+					"description": "Punk Records API key",
+					"password":    true,
+				},
+			}
+		}
 		return writeIndentedJSON(a.Stdout, doc)
 	case "claude":
 		var b strings.Builder
-		fmt.Fprintf(&b, "claude mcp add %s", shellQuote(*name))
+		fmt.Fprintf(&b, "claude mcp add %s", shellQuote(serverName))
 		for _, k := range orderedEnvKeys(envMap) {
+			if k == "PUNK_API_KEY" && !*includeAPIKey {
+				fmt.Fprintf(&b, " \\\n  -e \"PUNK_API_KEY=$PUNK_API_KEY\"")
+				continue
+			}
 			fmt.Fprintf(&b, " \\\n  -e %s", shellQuote(k+"="+envMap[k]))
 		}
-		fmt.Fprintf(&b, " \\\n  -- %s\n", shellQuote(*command))
+		fmt.Fprintf(&b, " \\\n  -- %s\n", shellQuote(cmdBin))
 		_, err := io.WriteString(a.Stdout, b.String())
 		return err
 	case "codex":
+		tomlKey := formatTOMLKey(serverName)
 		var b strings.Builder
-		fmt.Fprintf(&b, "[mcp_servers.%s]\n", *name)
-		fmt.Fprintf(&b, "command = %q\n\n", *command)
-		fmt.Fprintf(&b, "[mcp_servers.%s.env]\n", *name)
+		fmt.Fprintf(&b, "[mcp_servers.%s]\n", tomlKey)
+		fmt.Fprintf(&b, "command = %q\n\n", cmdBin)
+		fmt.Fprintf(&b, "[mcp_servers.%s.env]\n", tomlKey)
 		for _, k := range orderedEnvKeys(envMap) {
 			fmt.Fprintf(&b, "%s = %q\n", k, envMap[k])
 		}
@@ -385,7 +519,11 @@ func (a *App) runInit(args []string) error {
 	case "http":
 		headers := map[string]string{}
 		if cfg.APIKey != "" {
-			headers["Authorization"] = "Bearer " + cfg.APIKey
+			if *includeAPIKey {
+				headers["Authorization"] = "Bearer " + cfg.APIKey
+			} else {
+				headers["Authorization"] = "Bearer <set PUNK_API_KEY or pass --include-api-key>"
+			}
 		}
 		if cfg.DefaultContext.CompanySlug != "" {
 			headers["X-Punk-Company"] = cfg.DefaultContext.CompanySlug
@@ -417,13 +555,24 @@ func (a *App) runInit(args []string) error {
 		}
 		doc := map[string]any{
 			"mcpServers": map[string]any{
-				*name: entry,
+				serverName: entry,
 			},
 		}
 		return writeIndentedJSON(a.Stdout, doc)
 	default:
 		return fmt.Errorf("unknown --client %q (supported: claude, cursor, vscode, codex, http, json)", *clientKind)
 	}
+}
+
+func formatTOMLKey(k string) string {
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		bare := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+		if !bare {
+			return strconv.Quote(k)
+		}
+	}
+	return k
 }
 
 func orderedEnvKeys(m map[string]string) []string {

@@ -38,7 +38,10 @@ func (a *App) runOrgApply(ctx context.Context, args []string) error {
 	filePath := fs.String("f", "", "Path to YAML/JSON org manifest (or - for stdin)")
 	dryRun := fs.Bool("dry-run", false, "Validate manifest and print summary without applying")
 	jsonOut := fs.Bool("json", false, "Output result as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
+		return err
+	}
+	if err := requireNoPositionalArgs(fs); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*filePath) == "" {
@@ -94,7 +97,10 @@ func (a *App) runOrgShow(ctx context.Context, args []string) error {
 	var cf commonFlags
 	a.bindCommonFlags(fs, &cf)
 	format := fs.String("format", "text", "Output format: text, yaml, or json")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
+		return err
+	}
+	if err := requireNoPositionalArgs(fs); err != nil {
 		return err
 	}
 
