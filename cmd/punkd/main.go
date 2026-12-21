@@ -46,6 +46,11 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	if cfg.OpenWithoutAuth() {
+		logger.Warn("PUNK_API_KEY is not set and punkd is not limited to loopback; anyone who can reach this address can read and write every fact (set PUNK_API_KEY, or a loopback PUNK_ADDR)",
+			"addr", cfg.ListenAddr)
+	}
+
 	emb, err := embedder.New(embedder.Config{
 		Provider:      cfg.EmbeddingProvider,
 		Model:         cfg.EmbeddingModel,

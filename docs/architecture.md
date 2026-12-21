@@ -87,7 +87,7 @@ Each branch only uses the HNSW index when its scope holds more than `PUNK_EXACT_
 
 ## Security, Configuration & Operations
 
-- **Authentication**: When `PUNK_API_KEY` is non-empty, [`internal/api/server.go`](../internal/api/server.go) protects all `/api/v1/*` routes and `/mcp` with constant-time Bearer token comparison (`subtle.ConstantTimeCompare`), leaving `GET /healthz` unauthenticated for probes.
+- **Authentication**: When `PUNK_API_KEY` is non-empty, [`internal/api/server.go`](../internal/api/server.go) protects all `/api/v1/*` routes and `/mcp` with constant-time Bearer token comparison (`subtle.ConstantTimeCompare`), leaving `GET /healthz` unauthenticated for probes. When it is empty, `punkd` listens on loopback only unless `PUNK_ADDR` is set, and warns at startup if that address is not loopback.
 - **Context Merging**: Explicit request body fields and MCP tool arguments override `X-Punk-*` headers. On `/mcp`, headers in turn override `punkd`'s `PUNK_*` defaults; REST calls don't use those defaults.
 - **Startup & Shutdown**: [`cmd/punkd/main.go`](../cmd/punkd/main.go) runs migrations on a plain `pgx.Connect` before creating the `pgxpool` with `pgxvec.RegisterTypes` (avoiding type-lookup errors before `CREATE EXTENSION vector` exists), falls back to `memory.Store` when `DATABASE_URL` is unset, and shuts down gracefully on `SIGINT`/`SIGTERM`.
 - **Testing Strategy** ([docs/testing.md](testing.md), [ADR-0009](adr/0009-layered-testing-with-property-based-tests.md)):
