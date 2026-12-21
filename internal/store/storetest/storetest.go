@@ -453,6 +453,22 @@ func testArchive(t *testing.T, st store.Store) {
 		t.Fatalf("search after archive: %v (nil=%v), %v; want empty non-nil slice", res, res == nil, err)
 	}
 
+	// Archiving an archived fact again is fine: the result is the same.
+	if err := st.ArchiveFact(ctx, o.company.ID, f.ID); err != nil {
+		t.Errorf("archive an archived fact: %v", err)
+	}
+
+	// A superseded fact is already retired and points at its replacement.
+	// Archiving it is ErrConflict and leaves that trail as it was.
+	old := insert(t, st, newFact(o, domain.CompanyScope(), "old", emb), nil)
+	replacement := insert(t, st, newFact(o, domain.CompanyScope(), "new", emb), &old.ID)
+	if err := st.ArchiveFact(ctx, o.company.ID, old.ID); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("archive a superseded fact: want ErrConflict, got %v", err)
+	}
+	if got, err := st.GetFact(ctx, o.company.ID, old.ID); err != nil || got.Status != domain.StatusSuperseded || got.SupersededBy == nil || *got.SupersededBy != replacement.ID {
+		t.Errorf("after archiving a superseded fact, it is %+v, %v; want still superseded by %s", got, err, replacement.ID)
+	}
+
 	missing := uuid.New()
 	if err := st.ArchiveFact(ctx, o.company.ID, missing); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("archive unknown fact: want ErrNotFound, got %v", err)

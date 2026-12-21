@@ -120,6 +120,9 @@ func (s *Store) ArchiveFact(_ context.Context, companyID, id uuid.UUID) error {
 	if !ok || rec.fact.CompanyID != companyID {
 		return fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
 	}
+	if err := store.CheckArchivable(id, rec.fact.Status); err != nil {
+		return err
+	}
 	rec.fact.Status = domain.StatusArchived
 	rec.fact.UpdatedAt = time.Now().UTC()
 	s.facts[id] = rec

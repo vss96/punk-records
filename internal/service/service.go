@@ -207,7 +207,8 @@ func (s *Service) GetFact(ctx context.Context, caller domain.CallerContext, id u
 }
 
 // ArchiveFact marks a fact of the caller's company as archived so it no longer
-// appears in searches. A fact of another company is reported as ErrNotFound.
+// appears in searches. A fact of another company is reported as ErrNotFound,
+// and a superseded one, which is already retired, as ErrConflict.
 func (s *Service) ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error {
 	companyID, err := s.resolveCompany(ctx, caller)
 	if err != nil {

@@ -168,7 +168,15 @@ func runModel(t *rapid.T, st store.Store) {
 		},
 		"archive": func(t *rapid.T) {
 			f := pickFact(t)
-			if err := st.ArchiveFact(ctx, o.company.ID, f.fact.ID); err != nil {
+			err := st.ArchiveFact(ctx, o.company.ID, f.fact.ID)
+			if f.fact.Status == domain.StatusSuperseded {
+				// Already retired, and its trail must stay intact.
+				if !errors.Is(err, domain.ErrConflict) {
+					t.Fatalf("archiving superseded fact %s: want ErrConflict, got %v", f.fact.ID, err)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatalf("ArchiveFact: %v", err)
 			}
 			f.fact.Status = domain.StatusArchived

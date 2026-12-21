@@ -65,6 +65,16 @@ func CheckTeamUnit(teamSlug, teamUnitSlug, unitSlug string) error {
 	return nil
 }
 
+// CheckArchivable returns the ErrConflict that ArchiveFact reports for a
+// superseded fact: it is already retired, and marking it archived would hide
+// that it was replaced. Archiving an archived fact again is allowed.
+func CheckArchivable(id uuid.UUID, status domain.FactStatus) error {
+	if status == domain.StatusSuperseded {
+		return fmt.Errorf("fact %s is already superseded, so it cannot be archived; archive its replacement if that is obsolete too: %w", id, domain.ErrConflict)
+	}
+	return nil
+}
+
 // CheckSupersedable reports why InsertFact may not supersede the fact id, whose
 // scope and status are given, with a new fact in newScope.
 //

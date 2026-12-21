@@ -421,7 +421,7 @@ func registerArchiveFact(server *mcp.Server, backend Backend, defaults domain.Ca
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "archive_fact",
 		Title:       "Archive Fact",
-		Description: "Archive an outdated or incorrect fact by its UUID so it no longer appears in search results.",
+		Description: "Archive an outdated or incorrect fact by its UUID so it no longer appears in search results. A fact already superseded is a conflict: it no longer appears either.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Archive Fact",
 			ReadOnlyHint:    false,

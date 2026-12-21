@@ -287,18 +287,33 @@ func (s *Store) GetFact(ctx context.Context, companyID, id uuid.UUID) (*domain.F
 }
 
 func (s *Store) ArchiveFact(ctx context.Context, companyID, id uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE facts
-		SET status = 'archived', updated_at = now()
-		WHERE id = $1 AND company_id = $2
-	`, id, companyID)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Lock the fact, so a concurrent supersede of it either finishes first and
+	// is seen here, or waits and then finds the fact archived.
+	var status domain.FactStatus
+	err = tx.QueryRow(ctx, `SELECT status FROM facts WHERE id = $1 AND company_id = $2 FOR UPDATE`, id, companyID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
+	}
 	if err != nil {
 		return mapPGError(err)
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
+	if err := store.CheckArchivable(id, status); err != nil {
+		return err
 	}
-	return nil
+	if _, err := tx.Exec(ctx, `
+		UPDATE facts
+		SET status = 'archived', updated_at = now()
+		WHERE id = $1 AND company_id = $2
+	`, id, companyID); err != nil {
+		return mapPGError(err)
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) ListFacts(ctx context.Context, filter store.ListFilter) ([]domain.Fact, error) {
