@@ -58,6 +58,8 @@ EMBEDDING_PROVIDER=localhash go run ./cmd/punkd
 docker compose --profile ollama up -d
 ```
 
+Compose publishes `punkd`, PostgreSQL, and Ollama on `127.0.0.1` only. To let other machines reach `punkd`, set `PUNK_API_KEY` and `PUNK_BIND=0.0.0.0`.
+
 **Run it for a team** with PostgreSQL + pgvector and a real embedding model:
 
 ```bash
