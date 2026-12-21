@@ -117,6 +117,8 @@ type Store interface {
 	InsertFact(ctx context.Context, fact domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error)
 	// GetFact and ArchiveFact see only facts of companyID: a fact of another
 	// company is reported as ErrNotFound, exactly like a missing one.
+	// Archiving a superseded fact is ErrConflict (see CheckArchivable);
+	// archiving an archived one again succeeds.
 	GetFact(ctx context.Context, companyID, id uuid.UUID) (*domain.Fact, error)
 	ArchiveFact(ctx context.Context, companyID, id uuid.UUID) error
 	ListFacts(ctx context.Context, filter ListFilter) ([]domain.Fact, error)
