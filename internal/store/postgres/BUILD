@@ -26,6 +26,7 @@ go_test(
         "postgres_integration_test.go",
         "postgres_test.go",
     ],
+    env = {"TEST_DATABASE_URL": CONFIG.TEST_DATABASE_URL},
     deps = [
         ":postgres",
         "///third_party/go/github.com_google_uuid//:uuid",

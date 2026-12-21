@@ -31,6 +31,7 @@ go_repo(
 )
 
 go_repo(
+    licences = ["MIT"],
     module = "github.com/pgvector/pgvector-go/pgx",
     version = "v0.4.1",
 )

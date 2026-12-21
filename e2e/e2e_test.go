@@ -34,6 +34,10 @@ import (
 
 const apiKey = "e2e-secret"
 
+// PUNK_E2E_PUNKD_BIN and PUNK_E2E_PUNK_MCP_BIN let callers (such as Please)
+// supply prebuilt binaries instead of compiling them via `go build`. When
+// running via `go test ./e2e/...`, pass absolute paths because Go executes
+// tests with CWD set to `e2e/`.
 var (
 	punkdBin   string
 	punkMCPBin string
@@ -44,11 +48,18 @@ func TestMain(m *testing.M) {
 	punkMCPBin = strings.TrimSpace(os.Getenv("PUNK_E2E_PUNK_MCP_BIN"))
 
 	var tmpDir string
+	fail := func(format string, args ...any) {
+		fmt.Fprintf(os.Stderr, format+"\n", args...)
+		if tmpDir != "" {
+			_ = os.RemoveAll(tmpDir)
+		}
+		os.Exit(1)
+	}
+
 	if punkdBin == "" || punkMCPBin == "" {
 		dir, err := os.MkdirTemp("", "punk-e2e-bin-")
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fail("%v", err)
 		}
 		tmpDir = dir
 		for _, spec := range []struct {
@@ -65,8 +76,7 @@ func TestMain(m *testing.M) {
 			build := exec.Command("go", "build", "-o", outPath, "./cmd/"+spec.name)
 			build.Dir = ".."
 			if out, err := build.CombinedOutput(); err != nil {
-				fmt.Fprintf(os.Stderr, "build %s: %v\n%s", spec.name, err, out)
-				os.Exit(1)
+				fail("build %s: %v\n%s", spec.name, err, out)
 			}
 			*spec.dst = outPath
 		}
@@ -74,12 +84,10 @@ func TestMain(m *testing.M) {
 
 	var err error
 	if punkdBin, err = filepath.Abs(punkdBin); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		fail("%v", err)
 	}
 	if punkMCPBin, err = filepath.Abs(punkMCPBin); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		fail("%v", err)
 	}
 
 	code := m.Run()
