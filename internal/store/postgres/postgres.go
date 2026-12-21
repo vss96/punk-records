@@ -235,16 +235,26 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 		// Lock the old fact, so concurrent supersedes of it queue here and only
 		// the first finds it still active. This comes after the INSERT, like
 		// the memory store's order: a bad scope is reported before the target.
-		var status domain.FactStatus
-		err := tx.QueryRow(ctx, `SELECT status FROM facts WHERE id = $1 AND company_id = $2 FOR UPDATE`,
-			*supersedeID, nf.CompanyID).Scan(&status)
+		var (
+			status                              domain.FactStatus
+			scopeType                           domain.ScopeType
+			oldTeamID, oldUnitID, oldFunctionID *uuid.UUID
+		)
+		err := tx.QueryRow(ctx, `
+			SELECT status, scope_type, team_id, unit_id, function_id
+			FROM facts WHERE id = $1 AND company_id = $2 FOR UPDATE
+		`, *supersedeID, nf.CompanyID).Scan(&status, &scopeType, &oldTeamID, &oldUnitID, &oldFunctionID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("supersedes_fact_id %s: %w", *supersedeID, domain.ErrNotFound)
 		}
 		if err != nil {
 			return nil, mapPGError(err)
 		}
-		if err := store.CheckSupersedable(*supersedeID, status); err != nil {
+		oldScope, err := domain.ScopeFromColumns(scopeType, oldTeamID, oldUnitID, oldFunctionID)
+		if err != nil {
+			return nil, fmt.Errorf("fact %s: %w", *supersedeID, err)
+		}
+		if err := store.CheckSupersedable(*supersedeID, oldScope, status, nf.Scope); err != nil {
 			return nil, err
 		}
 		// The row is locked and active; the status guard is a backstop.

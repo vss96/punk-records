@@ -65,11 +65,20 @@ func CheckTeamUnit(teamSlug, teamUnitSlug, unitSlug string) error {
 	return nil
 }
 
-// CheckSupersedable returns the ErrConflict that InsertFact reports when the
-// fact named by supersedes_fact_id is not active. Only an active fact can be
+// CheckSupersedable reports why InsertFact may not supersede the fact id, whose
+// scope and status are given, with a new fact in newScope.
+//
+// A fact in any other scope is ErrInvalidInput: a team's fact must not retire
+// one the whole company, or another team, relies on (ADR-0014). It is checked
+// first, since no change of status would make that write valid.
+//
+// A fact that is not active is ErrConflict. Only an active fact can be
 // superseded: a superseded fact already points at its replacement, and an
 // archived one was retired on purpose, so neither may be rewritten.
-func CheckSupersedable(id uuid.UUID, status domain.FactStatus) error {
+func CheckSupersedable(id uuid.UUID, scope domain.Scope, status domain.FactStatus, newScope domain.Scope) error {
+	if scope != newScope {
+		return fmt.Errorf("supersedes_fact_id %s is in scope %s, but the new fact is in %s; store the replacement in the same scope: %w", id, scope, newScope, domain.ErrInvalidInput)
+	}
 	if status != domain.StatusActive {
 		return fmt.Errorf("supersedes_fact_id %s is %s, not active: %w", id, status, domain.ErrConflict)
 	}

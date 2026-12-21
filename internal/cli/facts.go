@@ -97,7 +97,7 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 	confidence := fs.Float64("confidence", 0, "Confidence score in (0, 1] (default 1.0)")
 	ttlHours := fs.Int("ttl-hours", 0, "Optional TTL in hours (1 to 876000)")
 	dedupMode := fs.String("dedup", "", "Near-duplicate mode: allow (default), skip, or supersede")
-	supersedes := fs.String("supersedes", "", "Optional UUID of an active fact superseded by this one")
+	supersedes := fs.String("supersedes", "", "Optional UUID of an active fact in the same scope superseded by this one")
 	jsonOut := fs.Bool("json", false, "Output result as JSON")
 	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return err

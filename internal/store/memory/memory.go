@@ -87,7 +87,7 @@ func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uu
 		if !ok || old.fact.CompanyID != f.CompanyID {
 			return nil, fmt.Errorf("supersedes_fact_id %s: %w", *supersedeID, domain.ErrNotFound)
 		}
-		if err := store.CheckSupersedable(old.fact.ID, old.fact.Status); err != nil {
+		if err := store.CheckSupersedable(old.fact.ID, old.fact.Scope, old.fact.Status, f.Scope); err != nil {
 			return nil, err
 		}
 		newID := f.ID
