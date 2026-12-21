@@ -274,7 +274,7 @@ If a fact you found is wrong, store the correction with supersedes_fact_id set t
 
 | Symptom | Cause and fix |
 | --- | --- |
-| Connection refused from another machine | Without `PUNK_API_KEY`, `punkd` listens only on `127.0.0.1`. Set `PUNK_API_KEY` (recommended), or set `PUNK_ADDR` explicitly. |
+| Connection refused from another machine | Without `PUNK_API_KEY`, `punkd` listens only on `127.0.0.1`. Set `PUNK_API_KEY` (recommended), or set `PUNK_ADDR` explicitly. With Docker Compose, set `PUNK_API_KEY` and `PUNK_BIND=0.0.0.0` instead. |
 | `401 Unauthorized` | `PUNK_API_KEY` is set on `punkd`; send `Authorization: Bearer <key>` (or set `PUNK_API_KEY` for `punk-mcp`). |
 | `404 not found` when storing or searching | A company, team, unit, or function in the caller context doesn't exist: the org isn't seeded, or a slug is misspelled. See [Model your org](#model-your-org). |
 | `404 not found` when getting or archiving a fact by `id` | The fact doesn't exist, or it belongs to a different company than the one in your context. Check `company` / `X-Punk-Company`. |
