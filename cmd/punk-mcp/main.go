@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -11,9 +13,17 @@ import (
 	"github.com/vss96/punk-records/internal/api"
 	"github.com/vss96/punk-records/internal/config"
 	"github.com/vss96/punk-records/internal/mcpserver"
+	"github.com/vss96/punk-records/internal/version"
 )
 
 func main() {
+	showVersion := flag.Bool("version", false, "Print version information and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println(version.Format("punk-mcp"))
+		return
+	}
+
 	// Stdio transport uses stdout strictly for JSON-RPC frames; log only to stderr.
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	cfg, err := config.LoadMCPClientConfig()

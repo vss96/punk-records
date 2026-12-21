@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -19,9 +21,17 @@ import (
 	"github.com/vss96/punk-records/internal/store"
 	"github.com/vss96/punk-records/internal/store/memory"
 	"github.com/vss96/punk-records/internal/store/postgres"
+	"github.com/vss96/punk-records/internal/version"
 )
 
 func main() {
+	showVersion := flag.Bool("version", false, "Print version information and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println(version.Format("punkd"))
+		return
+	}
+
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
 	if err := run(logger); err != nil {
@@ -108,6 +118,7 @@ func run(logger *slog.Logger) error {
 	serveErr := make(chan error, 1)
 	go func() {
 		logger.Info("starting punkd",
+			"version", version.Short(),
 			"addr", cfg.ListenAddr,
 			"storage", cfg.StorageBackend,
 			"embedder", emb.Name(),

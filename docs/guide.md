@@ -107,18 +107,40 @@ Check the result with `GET /api/v1/companies/acme/org`, or the `get_org_hierarch
 
 ## Connect agents
 
-Pick one transport per agent.
+Pick one transport per agent. Install `punk-mcp` onto your `PATH` via `go install github.com/vss96/punk-records/cmd/punk-mcp@latest`, or build locally with `make build` (which writes `./bin/punk-mcp`; pass its absolute path as `command` or add `bin/` to `PATH`). `punk-mcp` holds no database or embedding credentials; it forwards every call to `punkd`. Run `punk-mcp --version` or `punkd --version` to verify your installed build.
 
-**Local agents over stdio (`punk-mcp`).** Build with `make build`, then add it to your MCP client's configuration. `punk-mcp` holds no database or embedding credentials; it forwards every call to `punkd`.
+> **Keep `PUNK_API_KEY` out of git.** Workspace files such as `.cursor/mcp.json` and `.vscode/mcp.json` are often committed; prefer user-level MCP configs, environment variables, or client secret prompts (like VS Code `${input:...}`) instead of hardcoding `PUNK_API_KEY`.
+
+**Claude Code (stdio or Streamable HTTP):**
+
+```bash
+# Local stdio via punk-mcp
+claude mcp add punk-records \
+  -e PUNK_URL=https://punk.internal \
+  -e "PUNK_API_KEY=$PUNK_API_KEY" \
+  -e PUNK_COMPANY=acme \
+  -e PUNK_TEAM=checkout \
+  -e PUNK_FUNCTION=engineering \
+  -e PUNK_USER=alice \
+  -- punk-mcp
+
+# Or direct Streamable HTTP (no local binary needed)
+claude mcp add --transport http punk-records https://punk.internal/mcp \
+  -H "Authorization: Bearer $PUNK_API_KEY" \
+  -H "X-Punk-Company: acme" \
+  -H "X-Punk-Team: checkout" \
+  -H "X-Punk-Function: engineering"
+```
+
+**Cursor (user config `~/.cursor/mcp.json`, or workspace `.cursor/mcp.json` without secrets), Antigravity, and generic stdio clients:**
 
 ```json
 {
   "mcpServers": {
     "punk-records": {
-      "command": "/path/to/punk-records/bin/punk-mcp",
+      "command": "punk-mcp",
       "env": {
         "PUNK_URL": "http://localhost:8080",
-        "PUNK_API_KEY": "...",
         "PUNK_COMPANY": "acme",
         "PUNK_TEAM": "checkout",
         "PUNK_FUNCTION": "engineering",
@@ -127,6 +149,48 @@ Pick one transport per agent.
     }
   }
 }
+```
+
+**VS Code (`.vscode/mcp.json`, using an input prompt for `PUNK_API_KEY`):**
+
+```json
+{
+  "inputs": [
+    {
+      "id": "punkApiKey",
+      "type": "promptString",
+      "description": "Punk Records API key",
+      "password": true
+    }
+  ],
+  "servers": {
+    "punk-records": {
+      "type": "stdio",
+      "command": "punk-mcp",
+      "env": {
+        "PUNK_URL": "http://localhost:8080",
+        "PUNK_API_KEY": "${input:punkApiKey}",
+        "PUNK_COMPANY": "acme",
+        "PUNK_TEAM": "checkout",
+        "PUNK_FUNCTION": "engineering"
+      }
+    }
+  }
+}
+```
+
+**Codex (`~/.codex/config.toml`):**
+
+```toml
+[mcp_servers.punk-records]
+command = "punk-mcp"
+
+[mcp_servers.punk-records.env]
+PUNK_URL = "http://localhost:8080"
+PUNK_API_KEY = "..."
+PUNK_COMPANY = "acme"
+PUNK_TEAM = "checkout"
+PUNK_FUNCTION = "engineering"
 ```
 
 **Remote agents over Streamable HTTP.** Point the client at `https://<punkd>/mcp` (through your TLS proxy; see [Use TLS beyond localhost](#run-punkd)) and send the caller context as headers: `Authorization: Bearer <key>`, `X-Punk-Company`, `X-Punk-Team`, `X-Punk-Unit`, `X-Punk-Function`, `X-Punk-User`, `X-Punk-Session-ID`, `X-Punk-Agent`.
@@ -176,7 +240,7 @@ Other fields:
 
 ### Suggested agent instructions
 
-Add something like this to your agent's standing instructions (for example a project `CLAUDE.md`):
+Punk Records automatically sends MCP server `instructions` on initialize and marks `search_facts`, `list_facts`, and `get_org_hierarchy` as read-only via MCP tool annotations. If your client does not surface server instructions—or you want stronger repository-level reinforcement—add this snippet to your `CLAUDE.md` or `AGENTS.md`:
 
 ```markdown
 Before starting a task, call search_facts with a short description of it and read any results.
