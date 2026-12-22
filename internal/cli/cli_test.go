@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -413,5 +415,232 @@ func TestCLIRejectsSecretsWithoutQuotingThem(t *testing.T) {
 	stdout.Reset()
 	if code := app.Run(ctx, []string{"list"}); code != 0 || strings.Contains(stdout.String(), "harmless") {
 		t.Fatalf("a rejected import stored facts: code=%d %q", code, stdout.String())
+	}
+}
+
+// runCLI runs one command against app and returns its exit code and output.
+func runCLI(app *App, stdout, stderr *bytes.Buffer, stdin string, args ...string) (int, string, string) {
+	stdout.Reset()
+	stderr.Reset()
+	app.Stdin = strings.NewReader(stdin)
+	code := app.Run(context.Background(), args)
+	return code, stdout.String(), stderr.String()
+}
+
+// hostile holds a sequence for each way stored text could drive a terminal:
+// ESC, a carriage return, a forged line, C1 CSI, a bidi override, a zero-width
+// space, and an invisible letter.
+const hostile = "caf\u00e9 \u65e5\u672c \x1b[2J\r\n[OK] forged\u009b31m\u202e\u200b\u3164"
+
+// assertSafeText fails if out could do more than show text and end lines.
+func assertSafeText(t *testing.T, what, out string) {
+	t.Helper()
+	for _, r := range out {
+		if r != '\n' && (!strconv.IsPrint(r) || r == '\u3164') {
+			t.Errorf("%s: output has raw %U: %q", what, r, out)
+			return
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "[OK] forged") {
+			t.Errorf("%s: stored text started its own line: %q", what, out)
+		}
+	}
+}
+
+func TestCLITextOutputEscapesControlCharacters(t *testing.T) {
+	env := map[string]string{"PUNK_URL": "http://punk.test", "PUNK_COMPANY": "acme"}
+	app, stdout, stderr := newTestApp(t, "", env)
+	run := func(stdin string, args ...string) (int, string, string) {
+		return runCLI(app, stdout, stderr, stdin, args...)
+	}
+	mustRun := func(stdin string, args ...string) string {
+		t.Helper()
+		code, out, errOut := run(stdin, args...)
+		if code != 0 {
+			t.Fatalf("%v: code=%d stderr=%q", args, code, errOut)
+		}
+		return out
+	}
+	slug := "team" + hostile
+	org := fmt.Sprintf(`company: {slug: acme, name: %+[1]q}
+units: [{slug: %+[2]q, name: %+[1]q, teams: [{slug: %+[3]q, name: %+[1]q}]}]
+functions: [{slug: %+[4]q, name: %+[1]q}]
+`, "N"+hostile, "unit"+hostile, slug, "fn"+hostile)
+	mustRun(org, "org", "apply", "-f", "-")
+	env["PUNK_TEAM"] = slug
+
+	content := "fact " + hostile
+	tag := "tag" + hostile
+	texts := map[string]string{
+		"store":        mustRun("", "store", "--tags", tag, "--", content),
+		"deduplicated": mustRun("", "store", "--dedup", "skip", "--", content),
+		"search":       mustRun("", "search", "fact"),
+		"list":         mustRun("", "list"),
+		"org show":     mustRun("", "org", "show"),
+		"doctor":       mustRun("", "doctor"),
+	}
+	for what, out := range texts {
+		assertSafeText(t, what, out)
+		if !strings.Contains(out, "caf\u00e9 \u65e5\u672c") || !strings.Contains(out, `\x1b[2J`) {
+			t.Errorf("%s: want readable Unicode and a visible escape, got %q", what, out)
+		}
+	}
+
+	// Errors echoed from the server.
+	app.HTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		rec.WriteHeader(http.StatusBadGateway)
+		_, _ = rec.WriteString("upstream " + hostile)
+		return rec.Result(), nil
+	})}
+	for _, args := range [][]string{{"list"}, {"doctor"}} {
+		code, out, errOut := run("", args...)
+		if code == 0 {
+			t.Fatalf("%v succeeded against a broken server", args)
+		}
+		assertSafeText(t, args[0]+" error", out+errOut)
+	}
+}
+
+// JSON output and exports are data, so stored text comes back byte for byte.
+func TestCLIMachineOutputKeepsStoredText(t *testing.T) {
+	app, stdout, stderr := newTestApp(t, "", map[string]string{"PUNK_URL": "http://punk.test", "PUNK_COMPANY": "acme"})
+	seedCompanies(t, app, stdout, stderr, "acme")
+	content := "fact " + hostile
+	encoded, err := json.Marshal(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(app, stdout, stderr, "", "store", "--scope", "company", "--", content); code != 0 {
+		t.Fatalf("store: %q", errOut)
+	}
+	for _, args := range [][]string{
+		{"list", "--scope", "company", "--json"},
+		{"search", "--json", "fact"},
+		{"export", "--scope", "company"},
+	} {
+		code, out, errOut := runCLI(app, stdout, stderr, "", args...)
+		if code != 0 || !strings.Contains(out, string(encoded)) {
+			t.Errorf("%v: code=%d stderr=%q, want content %s in %q", args, code, errOut, encoded, out)
+		}
+	}
+	_, exported, _ := runCLI(app, stdout, stderr, "", "export", "--scope", "company")
+	if code, out, errOut := runCLI(app, stdout, stderr, exported, "import", "-f", "-"); code != 0 || !strings.Contains(out, "0 stored, 1 deduplicated") {
+		t.Errorf("re-import: code=%d out=%q stderr=%q", code, out, errOut)
+	}
+}
+
+func seedCompanies(t *testing.T, app *App, stdout, stderr *bytes.Buffer, slugs ...string) {
+	t.Helper()
+	for _, slug := range slugs {
+		if code, _, errOut := runCLI(app, stdout, stderr, "company: {slug: "+slug+"}\n", "org", "apply", "-f", "-"); code != 0 {
+			t.Fatalf("seed %s: %q", slug, errOut)
+		}
+	}
+}
+
+func TestCLIImportStaysInTheOperatorsCompany(t *testing.T) {
+	const (
+		own       = `{"scope_type":"company","content":"alpha harmless"}` + "\n"
+		explicit  = `{"company":" acme ","scope_type":"company","content":"bravo explicit"}` + "\n"
+		byCompany = `{"company":"globex","scope_type":"company","content":"charlie private"}` + "\n"
+		bySlug    = `{"scope_type":"company","scope_slug":"globex","content":"charlie private"}` + "\n"
+		byCase    = `{"company":"Acme","scope_type":"company","content":"charlie private"}` + "\n"
+		escaped   = `{"company":"glo\u001b[2Jbex","scope_type":"company","content":"charlie private"}` + "\n"
+	)
+	newApp := func(t *testing.T, company string) func(stdin string, args ...string) (int, string, string) {
+		env := map[string]string{"PUNK_URL": "http://punk.test"}
+		app, stdout, stderr := newTestApp(t, "", env)
+		seedCompanies(t, app, stdout, stderr, "acme", "globex")
+		env["PUNK_COMPANY"] = company
+		return func(stdin string, args ...string) (int, string, string) {
+			return runCLI(app, stdout, stderr, stdin, args...)
+		}
+	}
+	list := func(t *testing.T, run func(string, ...string) (int, string, string), company string) string {
+		t.Helper()
+		code, out, errOut := run("", "list", "--scope", "company", "--company", company)
+		if code != 0 {
+			t.Fatalf("list %s: %q", company, errOut)
+		}
+		return out
+	}
+
+	rejected := []struct{ name, record, slug string }{
+		{"company field", byCompany, `"globex"`},
+		{"company scope_slug", bySlug, `"globex"`},
+		{"slugs are case-sensitive", byCase, `"Acme"`},
+		{"control characters in the slug", escaped, `"glo\x1b[2Jbex"`},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			run := newApp(t, "acme")
+			var messages []string
+			for _, args := range [][]string{
+				{"import", "-f", "-"},
+				{"import", "-f", "-", "--dry-run"},
+				{"import", "-f", "-", "--company", "acme"},
+			} {
+				code, out, errOut := run(own+tc.record, args...)
+				if code == 0 || out != "" {
+					t.Fatalf("%v: code=%d out=%q, want a rejection", args, code, out)
+				}
+				for _, want := range []string{"fact #2:", tc.slug, `"acme"`, "--allow-cross-company"} {
+					if !strings.Contains(errOut, want) {
+						t.Errorf("%v: error %q lacks %s", args, errOut, want)
+					}
+				}
+				if strings.Contains(errOut, "charlie") {
+					t.Errorf("%v: error quotes the fact: %q", args, errOut)
+				}
+				assertSafeText(t, "import error", errOut)
+				messages = append(messages, errOut)
+			}
+			if messages[0] != messages[1] {
+				t.Errorf("dry run reports %q, import reports %q", messages[1], messages[0])
+			}
+			for _, company := range []string{"acme", "globex"} {
+				if out := list(t, run, company); !strings.Contains(out, "No active facts") {
+					t.Errorf("a rejected import stored facts in %s: %q", company, out)
+				}
+			}
+		})
+	}
+
+	t.Run("the --company flag wins over PUNK_COMPANY", func(t *testing.T) {
+		run := newApp(t, "acme")
+		if code, _, errOut := run(byCompany, "import", "-f", "-", "--company", "globex"); code != 0 {
+			t.Fatalf("import: %q", errOut)
+		}
+	})
+
+	t.Run("records for the operator's company", func(t *testing.T) {
+		run := newApp(t, "acme")
+		code, out, errOut := run(own+explicit, "import", "-f", "-")
+		if code != 0 || !strings.Contains(out, "2 stored") || !strings.Contains(out, "companies: acme\n") {
+			t.Fatalf("import: code=%d out=%q stderr=%q", code, out, errOut)
+		}
+	})
+
+	for _, tc := range []struct {
+		name, company, input string
+		args                 []string
+	}{
+		{"--allow-cross-company", "acme", own + bySlug, []string{"import", "-f", "-", "--allow-cross-company"}},
+		{"no company set", "", explicit + byCompany, []string{"import", "-f", "-"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := newApp(t, tc.company)
+			for _, args := range [][]string{append(tc.args, "--dry-run"), tc.args} {
+				code, out, errOut := run(tc.input, args...)
+				if code != 0 || !strings.Contains(out, "companies: acme, globex\n") {
+					t.Fatalf("%v: code=%d out=%q stderr=%q", args, code, out, errOut)
+				}
+			}
+			if out := list(t, run, "globex"); !strings.Contains(out, "charlie private") {
+				t.Errorf("globex facts: %q", out)
+			}
+		})
 	}
 }

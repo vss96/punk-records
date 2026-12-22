@@ -38,6 +38,7 @@ This document defines the ubiquitous domain language, structural invariants, and
 7. **Stores Are Interchangeable**: Every `store.Store` passes the contract in `internal/store/storetest`, including deterministic ordering (`created_at` newest first, then `id`) and the same default limits. See [docs/testing.md](docs/testing.md).
 
 8. **No Recognisable Secrets**: `StoreFactInput.RejectSecrets` returns `ErrInvalidInput` when the content, summary, tags, or metadata hold a known credential format or a URL password. `Service.StoreFact` applies it to every write path before the embedder or the store sees the fact, and errors never repeat the value. See [ADR-0015](docs/adr/0015-reject-secrets-on-store.md).
+9. **Imports Stay in the Operator's Company**: When `--company` or `PUNK_COMPANY` is set, `punk import` rejects the whole file, before storing anything, if any fact resolves to another company, unless `--allow-cross-company` is passed. With no company set, facts choose their own. This is a check in the CLI, not in `punkd`.
 
 ## Package & Entrypoint Map
 
@@ -46,7 +47,7 @@ This document defines the ubiquitous domain language, structural invariants, and
 | [`cmd/punkd/main.go`](cmd/punkd/main.go) | Daemon entrypoint: loads config, initializes embedder + Postgres/memory store, serves REST API + `/mcp` Streamable HTTP MCP endpoint. |
 | [`cmd/punk-mcp/main.go`](cmd/punk-mcp/main.go) | Stdio MCP entrypoint: forwards MCP tool calls over HTTP to `punkd`; logs strictly to `os.Stderr`. |
 | [`cmd/punk/main.go`](cmd/punk/main.go) | Operator & developer CLI entrypoint (`doctor`, `init`, `org apply`/`show`, `search`, `store`, `list`, `archive`, `export`, `import`). |
-| [`internal/cli/`](internal/cli/cli.go) | Implementation of the `punk` CLI commands on top of `api.Client`. |
+| [`internal/cli/`](internal/cli/cli.go) | Implementation of the `punk` CLI commands on top of `api.Client`. Text output goes through `printText` ([`text.go`](internal/cli/text.go)), which escapes control, bidi, and invisible characters; JSON, YAML, and exports are written unchanged. |
 | [`internal/orgsync/`](internal/orgsync/orgsync.go) | Declarative YAML/JSON organization hierarchy parser, validator, applier, and exporter. |
 | [`internal/domain/`](internal/domain/) | Pure domain types: typed values (`Scope`, `Embedding`, `Confidence`), enums (`ScopeType`, `FactStatus`, `DedupMode`) with their parsers, `Fact`/`NewFact`, default weights, and sentinel errors (`ErrNotFound`, `ErrInvalidInput`, `ErrConflict`, `ErrUnauthorized`). |
 | [`internal/config/config.go`](internal/config/config.go) | Environment variable loading for `punkd` (`ServerConfig`) and `punk-mcp` (`MCPClientConfig`). |

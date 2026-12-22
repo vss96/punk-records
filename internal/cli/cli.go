@@ -95,7 +95,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
-		_, _ = fmt.Fprintf(a.Stderr, "error: %v\n", err)
+		printText(a.Stderr, "error: %v\n", err)
 		return 1
 	}
 	return 0
@@ -287,13 +287,13 @@ func (a *App) runDoctor(ctx context.Context, args []string) error {
 	ok := true
 	check := func(name string, checkErr error, detail, hint string) {
 		if checkErr == nil {
-			_, _ = fmt.Fprintf(a.Stdout, "[OK]   %-14s %s\n", name, detail)
+			printText(a.Stdout, "[OK]   %-14s %s\n", name, detail)
 			return
 		}
 		ok = false
-		_, _ = fmt.Fprintf(a.Stdout, "[FAIL] %-14s %v\n", name, checkErr)
+		printText(a.Stdout, "[FAIL] %-14s %v\n", name, checkErr)
 		if hint != "" {
-			_, _ = fmt.Fprintf(a.Stdout, "       hint: %s\n", hint)
+			printText(a.Stdout, "       hint: %s\n", hint)
 		}
 	}
 
@@ -322,7 +322,7 @@ func (a *App) runDoctor(ctx context.Context, args []string) error {
 			}
 		}
 		check("auth", authErr, detail, hint)
-		_, _ = fmt.Fprintf(a.Stdout, "[WARN] %-14s PUNK_COMPANY is not set; skipping org context check\n", "context")
+		printText(a.Stdout, "[WARN] %-14s PUNK_COMPANY is not set; skipping org context check\n", "context")
 	} else {
 		org, orgErr := client.GetOrgHierarchy(ctx, cfg.DefaultContext.CompanySlug)
 		hint := "Seed your org with `punk org apply -f org.yaml` or check PUNK_API_KEY"
