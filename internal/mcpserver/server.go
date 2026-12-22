@@ -9,7 +9,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vss96/punk-records/internal/domain"
+	"github.com/vss96/punk-records/internal/version"
 )
+
+// ServerInstructions guides connected MCP clients on when and how to use Punk Records tools.
+const ServerInstructions = `Punk Records is a shared organizational knowledge store organized into scopes: team (default), unit, function, and company.
+
+Usage guidance:
+- Before starting a non-trivial task, call search_facts with a short natural-language description of what you are working on to recall prior decisions, limits, conventions, and gotchas.
+- When you discover durable knowledge a future session would need, call store_fact with a self-contained sentence that makes sense without this conversation. Default to team scope; use unit, function, or company only when the fact applies beyond the current team.
+- If a fact you found is outdated or wrong, store the replacement with supersedes_fact_id set to that fact's id and match both scope_type and the original scope's slug (pass the original team, unit, or function override, keeping team and unit consistent) so the replacement stays in the same scope. Use archive_fact to retire obsolete facts with no replacement.
+- Call get_org_hierarchy if you need to check valid unit, team, or function slugs or confirm this session's default org context.`
 
 // Backend defines the operations required by the MCP server.
 // Both *service.Service and *api.Client implement this interface.
@@ -21,12 +31,16 @@ type Backend interface {
 	GetOrgHierarchy(ctx context.Context, companySlug string) (*domain.OrgHierarchy, error)
 }
 
+func boolPtr(v bool) *bool { return &v }
+
 // NewServer constructs an MCP server exposing the 5 fact store tools with session default context.
 func NewServer(backend Backend, defaults domain.CallerContext) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "punk-records",
-		Version: "1.0.0",
-	}, nil)
+		Version: version.Short(),
+	}, &mcp.ServerOptions{
+		Instructions: ServerInstructions,
+	})
 
 	registerSearchFacts(server, backend, defaults)
 	registerStoreFact(server, backend, defaults)
@@ -189,7 +203,14 @@ type searchFactsOut struct {
 func registerSearchFacts(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "search_facts",
+		Title:       "Search Facts",
 		Description: "Search organizational facts using weighted upward cascade (team > unit > function > company by default). Use team_only=true to restrict strictly to the caller's team.",
+		Annotations: &mcp.ToolAnnotations{
+			Title:          "Search Facts",
+			ReadOnlyHint:   true,
+			IdempotentHint: true,
+			OpenWorldHint:  boolPtr(false),
+		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args searchFactsArgs) (*mcp.CallToolResult, searchFactsOut, error) {
 		caller := defaults.Merge(domain.CallerContext{
 			CompanySlug:  args.Company,
@@ -245,7 +266,7 @@ type storeFactArgs struct {
 	Metadata         map[string]any `json:"metadata,omitempty" jsonschema:"Optional structured metadata"`
 	Confidence       float32        `json:"confidence,omitempty" jsonschema:"Confidence score in (0, 1] (default 1.0)"`
 	TTLHours         *int           `json:"ttl_hours,omitempty" jsonschema:"Optional expiration time in hours"`
-	SupersedesFactID string         `json:"supersedes_fact_id,omitempty" jsonschema:"Optional UUID of an older, still active fact superseded by this one; a fact already superseded or archived is a conflict"`
+	SupersedesFactID string         `json:"supersedes_fact_id,omitempty" jsonschema:"Optional UUID of an older, still active fact superseded by this one, which must be in the same scope as the new fact; a fact already superseded or archived is a conflict"`
 	DedupMode        string         `json:"dedup_mode,omitempty" jsonschema:"Near-duplicate handling: allow (default), skip, or supersede"`
 	Company          string         `json:"company,omitempty" jsonschema:"Company slug override"`
 	Team             string         `json:"team,omitempty" jsonschema:"Team slug override"`
@@ -259,7 +280,15 @@ type storeFactArgs struct {
 func registerStoreFact(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "store_fact",
+		Title:       "Store Fact",
 		Description: "Store a new organizational fact with vector embeddings so future agent sessions can discover it. Defaults to team scope.",
+		Annotations: &mcp.ToolAnnotations{
+			Title:           "Store Fact",
+			ReadOnlyHint:    false,
+			DestructiveHint: boolPtr(true),
+			IdempotentHint:  false,
+			OpenWorldHint:   boolPtr(false),
+		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args storeFactArgs) (*mcp.CallToolResult, storeFactOut, error) {
 		caller := defaults.Merge(domain.CallerContext{
 			CompanySlug:  args.Company,
@@ -334,7 +363,14 @@ type listFactsOut struct {
 func registerListFacts(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "list_facts",
+		Title:       "List Facts",
 		Description: "List active facts in an organizational scope (defaults to team).",
+		Annotations: &mcp.ToolAnnotations{
+			Title:          "List Facts",
+			ReadOnlyHint:   true,
+			IdempotentHint: true,
+			OpenWorldHint:  boolPtr(false),
+		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args listFactsArgs) (*mcp.CallToolResult, listFactsOut, error) {
 		caller := defaults.Merge(domain.CallerContext{
 			CompanySlug:  args.Company,
@@ -384,7 +420,15 @@ type archiveFactOut struct {
 func registerArchiveFact(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "archive_fact",
-		Description: "Archive an outdated or incorrect fact by its UUID so it no longer appears in search results.",
+		Title:       "Archive Fact",
+		Description: "Archive an outdated or incorrect fact by its UUID so it no longer appears in search results. A fact already superseded is a conflict: it no longer appears either.",
+		Annotations: &mcp.ToolAnnotations{
+			Title:           "Archive Fact",
+			ReadOnlyHint:    false,
+			DestructiveHint: boolPtr(true),
+			IdempotentHint:  true,
+			OpenWorldHint:   boolPtr(false),
+		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args archiveFactArgs) (*mcp.CallToolResult, archiveFactOut, error) {
 		id, err := uuid.Parse(strings.TrimSpace(args.ID))
 		if err != nil {
@@ -412,7 +456,14 @@ type getOrgHierarchyOut struct {
 func registerGetOrgHierarchy(server *mcp.Server, backend Backend, defaults domain.CallerContext) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get_org_hierarchy",
+		Title:       "Get Org Hierarchy",
 		Description: "Return the company's units, teams, functions, and this session's default org context.",
+		Annotations: &mcp.ToolAnnotations{
+			Title:          "Get Org Hierarchy",
+			ReadOnlyHint:   true,
+			IdempotentHint: true,
+			OpenWorldHint:  boolPtr(false),
+		},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args getOrgHierarchyArgs) (*mcp.CallToolResult, getOrgHierarchyOut, error) {
 		company := strings.TrimSpace(args.Company)
 		if company == "" {

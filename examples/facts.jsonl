@@ -1,0 +1,4 @@
+{"scope_type":"team","scope_slug":"checkout","content":"Checkout service requires pgxpool max 20 connections per pod","tags":["postgres","checkout"]}
+{"scope_type":"unit","scope_slug":"payments","content":"Payments services freeze production deploys during Friday peak hours (16:00-20:00 UTC)","tags":["deploy","payments"]}
+{"scope_type":"function","scope_slug":"engineering","content":"Engineering repositories use conventional commits for changelog generation","tags":["git","conventions"]}
+{"scope_type":"company","scope_slug":"acme","content":"Incident postmortem template lives in Notion under Engineering > Postmortems","tags":["incidents","process"]}

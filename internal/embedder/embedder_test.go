@@ -264,6 +264,36 @@ func TestNewPassesOllamaTaskPromptsSetting(t *testing.T) {
 	}
 }
 
+func TestOllamaDefaultDimensionsByModel(t *testing.T) {
+	cases := []struct {
+		model string
+		want  int
+	}{
+		{"", 768},
+		{"nomic-embed-text", 768},
+		{"nomic-embed-text:latest", 768},
+		{"all-minilm", 384},
+		{"all-minilm:l6-v2", 384},
+		{"snowflake-arctic-embed:s", 384},
+		{"snowflake-arctic-embed:m", 768},
+		{"snowflake-arctic-embed", 1024},
+		{"embeddinggemma", 768},
+		{"qwen3-embedding:0.6b", 1024},
+		{"mxbai-embed-large", 1024},
+		{"bge-m3", 1024},
+		{"custom-unknown-model", 768},
+	}
+	for _, tc := range cases {
+		e, err := NewOllama("http://ollama.mock", tc.model, 0, true, nil)
+		if err != nil {
+			t.Fatalf("NewOllama(%q): %v", tc.model, err)
+		}
+		if e.Dimensions() != tc.want {
+			t.Errorf("NewOllama(%q).Dimensions() = %d, want %d", tc.model, e.Dimensions(), tc.want)
+		}
+	}
+}
+
 type fixedProvider struct{ vec []float32 }
 
 func (fixedProvider) name() string    { return "fixed" }

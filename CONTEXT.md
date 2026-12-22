@@ -34,7 +34,7 @@ This document defines the ubiquitous domain language, structural invariants, and
 3. **Automatic `Team → Unit` Derivation**: When a `CallerContext` specifies `TeamSlug`, `Store.ResolveContext` resolves the team's parent `UnitID` and `UnitSlug` automatically. If `UnitSlug` is also supplied and disagrees with the team's unit, `ErrInvalidInput` is returned.
 4. **Embedding Model & Dimension Isolation**: Every stored fact records `embedding_model` and `embedding_dim`. Searches filter to rows matching the active embedder's `Model()` and `Dimensions()` so incompatible vector spaces are never compared.
 5. **Non-Zero Finite Vectors**: `domain.NewEmbedding` rejects empty vectors, dimension mismatches, `NaN`/`Inf` values, and zero-L2-norm vectors, and every `embedder.Embedder` returns a `domain.Embedding` validated through it, so no invalid vector reaches a store (preventing `NaN` cosine distances in `pgvector`).
-6. **Immutable Supersede Trail**: Superseding a fact executes inside a single transaction (`Store.InsertFact` with `supersedeID`), inserting the new fact and marking the prior fact `status = 'superseded'` with `superseded_by = new.id`. Only an `active` fact can be superseded: superseding a superseded or archived fact is `ErrConflict` and stores nothing, so `superseded_by` is written once and each fact has at most one replacement, even under concurrent writers (the PostgreSQL store locks the prior row with `SELECT ... FOR UPDATE`).
+6. **Immutable Supersede Trail**: Archiving a superseded fact is `ErrConflict`, so the trail is never overwritten. Superseding a fact executes inside a single transaction (`Store.InsertFact` with `supersedeID`), inserting the new fact and marking the prior fact `status = 'superseded'` with `superseded_by = new.id`. The prior fact must be in the new fact's exact scope, else `ErrInvalidInput` ([ADR-0014](docs/adr/0014-supersede-only-within-the-same-scope.md)). Only an `active` fact can be superseded: superseding a superseded or archived fact is `ErrConflict` and stores nothing, so `superseded_by` is written once and each fact has at most one replacement, even under concurrent writers (the PostgreSQL store locks the prior row with `SELECT ... FOR UPDATE`).
 7. **Stores Are Interchangeable**: Every `store.Store` passes the contract in `internal/store/storetest`, including deterministic ordering (`created_at` newest first, then `id`) and the same default limits. See [docs/testing.md](docs/testing.md).
 
 ## Package & Entrypoint Map
@@ -43,6 +43,9 @@ This document defines the ubiquitous domain language, structural invariants, and
 | --- | --- |
 | [`cmd/punkd/main.go`](cmd/punkd/main.go) | Daemon entrypoint: loads config, initializes embedder + Postgres/memory store, serves REST API + `/mcp` Streamable HTTP MCP endpoint. |
 | [`cmd/punk-mcp/main.go`](cmd/punk-mcp/main.go) | Stdio MCP entrypoint: forwards MCP tool calls over HTTP to `punkd`; logs strictly to `os.Stderr`. |
+| [`cmd/punk/main.go`](cmd/punk/main.go) | Operator & developer CLI entrypoint (`doctor`, `init`, `org apply`/`show`, `search`, `store`, `list`, `archive`, `export`, `import`). |
+| [`internal/cli/`](internal/cli/cli.go) | Implementation of the `punk` CLI commands on top of `api.Client`. |
+| [`internal/orgsync/`](internal/orgsync/orgsync.go) | Declarative YAML/JSON organization hierarchy parser, validator, applier, and exporter. |
 | [`internal/domain/`](internal/domain/) | Pure domain types: typed values (`Scope`, `Embedding`, `Confidence`), enums (`ScopeType`, `FactStatus`, `DedupMode`) with their parsers, `Fact`/`NewFact`, default weights, and sentinel errors (`ErrNotFound`, `ErrInvalidInput`, `ErrConflict`, `ErrUnauthorized`). |
 | [`internal/config/config.go`](internal/config/config.go) | Environment variable loading for `punkd` (`ServerConfig`) and `punk-mcp` (`MCPClientConfig`). |
 | [`internal/embedder/`](internal/embedder/) | `Embedder` interface (returning validated `domain.Embedding`), `Config`/`New`, and `openai`, `gemini`, `ollama`, and `localhash` implementations. |
@@ -52,7 +55,8 @@ This document defines the ubiquitous domain language, structural invariants, and
 | [`internal/store/storetest/`](internal/store/storetest/) | The store contract every `Store` adapter must pass, including the model-based property test. |
 | [`internal/service/`](internal/service/service.go) | Core business logic: request parsing (`request.go`), context resolution, embedding orchestration, similarity deduplication, supersede transactions, and weighted cascade search. |
 | [`internal/api/`](internal/api/) | HTTP REST server (`Server`), Bearer auth middleware, `X-Punk-*` header extraction, JSON error mapping, and typed HTTP `Client`. |
-| [`internal/mcpserver/`](internal/mcpserver/server.go) | MCP server exposing `search_facts`, `store_fact`, `list_facts`, `archive_fact`, and `get_org_hierarchy` over a shared `Backend` interface. |
-| [`migrations/`](migrations/) | Embedded SQL schema (`001_init.sql`) and `embed.FS` package. |
+| [`internal/mcpserver/`](internal/mcpserver/server.go) | MCP server exposing `search_facts`, `store_fact`, `list_facts`, `archive_fact`, and `get_org_hierarchy` over a shared `Backend` interface, with server instructions and tool annotations. |
+| [`internal/version/`](internal/version/version.go) | Build version metadata populated via `-ldflags` or Go module build info (`--version` output and MCP server version). |
+| [`migrations/`](migrations/) | Embedded SQL migrations (`001_init.sql` onwards, applied in order) and `embed.FS` package. |
 | [`e2e/`](e2e/) | End-to-end tests over the built `punkd` and `punk-mcp` binaries (build tag `e2e`). |
 | [`scripts/docker-smoke-test.sh`](scripts/docker-smoke-test.sh) | Smoke test for the `punkd` container image, run by CI and before each release. |

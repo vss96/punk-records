@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/vss96/punk-records/internal/domain"
 	"github.com/vss96/punk-records/internal/store"
 	"github.com/vss96/punk-records/internal/store/storetest"
@@ -362,10 +363,6 @@ func TestSupersedeWaitsForAConcurrentStatusChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var holder int
-	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holder); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := tx.Exec(ctx, "UPDATE facts SET status = 'superseded', updated_at = now() WHERE id = $1", target.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -376,21 +373,7 @@ func TestSupersedeWaitsForAConcurrentStatusChange(t *testing.T) {
 		done <- err
 	}()
 
-	// Wait until InsertFact is blocked on the uncommitted update.
-	for blocked := false; !blocked; {
-		select {
-		case err := <-done:
-			t.Fatalf("InsertFact finished (%v) without waiting for the open transaction on its target", err)
-		case <-ctx.Done():
-			t.Fatal("timed out waiting for InsertFact to block on the target row")
-		case <-time.After(10 * time.Millisecond):
-		}
-		if err := st.pool.QueryRow(ctx,
-			"SELECT count(*) > 0 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", holder,
-		).Scan(&blocked); err != nil {
-			t.Fatal(err)
-		}
-	}
+	waitUntilBlocking(ctx, t, st, tx, done)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -404,6 +387,75 @@ func TestSupersedeWaitsForAConcurrentStatusChange(t *testing.T) {
 	}
 	if active, err := st.ListFacts(ctx, store.ListFilter{CompanyID: co.ID, Scope: team}); err != nil || len(active) != 0 {
 		t.Fatalf("active facts = %d, %v; want none stored", len(active), err)
+	}
+}
+
+// TestArchiveWaitsForAConcurrentSupersede pins the row lock in ArchiveFact, as
+// TestSupersedeWaitsForAConcurrentStatusChange does for InsertFact. Without
+// it, the archive reads the old "active" status, waits only at its UPDATE, and
+// then overwrites the supersede that committed meanwhile.
+func TestArchiveWaitsForAConcurrentSupersede(t *testing.T) {
+	st := openTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	co, team := newTeam(t, st)
+	emb, err := domain.NewEmbedding("lock-check", []float32{1, 0, 0, 0}, storetest.Dim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(content string) *domain.Fact {
+		f, err := st.InsertFact(ctx, domain.NewFact{CompanyID: co.ID, Scope: team, Content: content,
+			Confidence: domain.DefaultConfidence, Embedding: emb}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	target, replacement := insert("contended"), insert("replacement")
+
+	tx, err := st.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "UPDATE facts SET status = 'superseded', superseded_by = $1 WHERE id = $2", replacement.ID, target.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- st.ArchiveFact(ctx, co.ID, target.ID) }()
+	waitUntilBlocking(ctx, t, st, tx, done)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-done; !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("archive of a fact superseded meanwhile: want ErrConflict, got %v", err)
+	}
+	got, err := st.GetFact(ctx, co.ID, target.ID)
+	if err != nil || got.Status != domain.StatusSuperseded || got.SupersededBy == nil || *got.SupersededBy != replacement.ID {
+		t.Fatalf("target = %+v, %v; want still superseded by %s", got, err, replacement.ID)
+	}
+}
+
+// waitUntilBlocking returns once another connection waits for a lock tx holds.
+// It fails the test if the operation reporting to done finishes first.
+func waitUntilBlocking(ctx context.Context, t *testing.T, st *Store, tx pgx.Tx, done <-chan error) {
+	t.Helper()
+	holder := tx.Conn().PgConn().PID()
+	for blocked := false; !blocked; {
+		select {
+		case err := <-done:
+			t.Fatalf("operation finished (%v) without waiting for the open transaction on its target", err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for the operation to block on the target row")
+		case <-time.After(10 * time.Millisecond):
+		}
+		if err := st.pool.QueryRow(ctx,
+			"SELECT count(*) > 0 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", int32(holder),
+		).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -494,8 +546,7 @@ func TestHNSWPathFallsBackWhenTheIndexMissesFacts(t *testing.T) {
 	const model = "island-check"
 
 	// 15 distinct {0,1}^4 vectors (padded to dim 5), 800 copies each, in one
-	// fixed company that later runs reuse rather than delete and re-create
-	// (deleting thousands of facts is slow: superseded_by has no index).
+	// fixed company that later runs reuse rather than delete and re-create.
 	const noiseFacts = 12000
 	noise, err := st.UpsertCompany(ctx, "storetest-islands", "Islands")
 	if err != nil {

@@ -34,25 +34,66 @@ import (
 
 const apiKey = "e2e-secret"
 
-var binDir string
+// PUNK_E2E_PUNKD_BIN and PUNK_E2E_PUNK_MCP_BIN let callers (such as Please)
+// supply prebuilt binaries instead of compiling them via `go build`. When
+// running via `go test ./e2e/...`, pass absolute paths because Go executes
+// tests with CWD set to `e2e/`.
+var (
+	punkdBin   string
+	punkMCPBin string
+)
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "punk-e2e-bin-")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	punkdBin = strings.TrimSpace(os.Getenv("PUNK_E2E_PUNKD_BIN"))
+	punkMCPBin = strings.TrimSpace(os.Getenv("PUNK_E2E_PUNK_MCP_BIN"))
+
+	var tmpDir string
+	fail := func(format string, args ...any) {
+		fmt.Fprintf(os.Stderr, format+"\n", args...)
+		if tmpDir != "" {
+			_ = os.RemoveAll(tmpDir)
+		}
 		os.Exit(1)
 	}
-	binDir = dir
-	for _, cmd := range []string{"punkd", "punk-mcp"} {
-		build := exec.Command("go", "build", "-o", filepath.Join(dir, cmd), "./cmd/"+cmd)
-		build.Dir = ".."
-		if out, err := build.CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "build %s: %v\n%s", cmd, err, out)
-			os.Exit(1)
+
+	if punkdBin == "" || punkMCPBin == "" {
+		dir, err := os.MkdirTemp("", "punk-e2e-bin-")
+		if err != nil {
+			fail("%v", err)
+		}
+		tmpDir = dir
+		for _, spec := range []struct {
+			name string
+			dst  *string
+		}{
+			{"punkd", &punkdBin},
+			{"punk-mcp", &punkMCPBin},
+		} {
+			if *spec.dst != "" {
+				continue
+			}
+			outPath := filepath.Join(dir, spec.name)
+			build := exec.Command("go", "build", "-o", outPath, "./cmd/"+spec.name)
+			build.Dir = ".."
+			if out, err := build.CombinedOutput(); err != nil {
+				fail("build %s: %v\n%s", spec.name, err, out)
+			}
+			*spec.dst = outPath
 		}
 	}
+
+	var err error
+	if punkdBin, err = filepath.Abs(punkdBin); err != nil {
+		fail("%v", err)
+	}
+	if punkMCPBin, err = filepath.Abs(punkMCPBin); err != nil {
+		fail("%v", err)
+	}
+
 	code := m.Run()
-	_ = os.RemoveAll(dir)
+	if tmpDir != "" {
+		_ = os.RemoveAll(tmpDir)
+	}
 	os.Exit(code)
 }
 
@@ -211,7 +252,7 @@ func seed(t *testing.T, ctx context.Context, c *api.Client, company string) {
 func startPunkd(t *testing.T, storageEnv []string) string {
 	t.Helper()
 	addr := freeAddr(t)
-	cmd := exec.Command(filepath.Join(binDir, "punkd"))
+	cmd := exec.Command(punkdBin)
 	cmd.Env = append(cleanEnv(), append(storageEnv,
 		"PUNK_ADDR="+addr,
 		"PUNK_API_KEY="+apiKey,
@@ -262,7 +303,7 @@ func startPunkd(t *testing.T, storageEnv []string) string {
 // stdioAgent starts punk-mcp as an agent client would, with its org defaults in the environment.
 func stdioAgent(t *testing.T, ctx context.Context, baseURL, company, team string) *mcp.ClientSession {
 	t.Helper()
-	cmd := exec.Command(filepath.Join(binDir, "punk-mcp"))
+	cmd := exec.Command(punkMCPBin)
 	cmd.Env = append(cleanEnv(),
 		"PUNK_URL="+baseURL,
 		"PUNK_API_KEY="+apiKey,

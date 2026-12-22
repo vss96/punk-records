@@ -1,0 +1,97 @@
+name: Release Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version label to embed (e.g. v0.1.0-test); dry-run without publishing unless run on a tag'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet and run unit tests
+        run: |
+          make vet
+          make test
+          make test-e2e
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Determine release version
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            ver="${GITHUB_REF_NAME}"
+            publish="true"
+          else
+            ver="${INPUT_VERSION}"
+            if [[ -z "${ver}" ]]; then
+              ver="dev-${GITHUB_SHA::12}"
+            fi
+            publish="false"
+          fi
+          if [[ ! "${ver}" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+            echo "Invalid version label: ${ver}" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "${ver}" >> "${GITHUB_OUTPUT}"
+          printf 'publish=%s\n' "${publish}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build cross-platform release archives
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          chmod +x scripts/build-release.sh
+          ./scripts/build-release.sh
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: punk-records-${{ steps.meta.outputs.version }}
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.version }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            flags=(--title "Punk Records ${TAG}" --generate-notes)
+            if [[ "${TAG}" == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "${TAG}" dist/* "${flags[@]}"
+          fi

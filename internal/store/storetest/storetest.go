@@ -330,6 +330,37 @@ func testSupersede(t *testing.T, st store.Store) {
 		t.Errorf("after rejected supersedes, active facts = %v, %v; want only the replacement", ids(listed), err)
 	}
 
+	// Only a fact in the new fact's exact scope can be superseded: anything
+	// else is ErrInvalidInput, whether the target is a level up, a level down,
+	// or a sibling, and leaves the target active with nothing stored.
+	for _, target := range o.scopes() {
+		victim := insert(t, st, newFact(o, target.scope, "victim", emb), nil)
+		for _, from := range o.scopes() {
+			if from.scope == target.scope {
+				continue
+			}
+			before, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: from.scope})
+			if err != nil {
+				t.Fatalf("list %s: %v", from.scope, err)
+			}
+			if _, err := st.InsertFact(ctx, newFact(o, from.scope, "cross-scope", emb), &victim.ID); !errors.Is(err, domain.ErrInvalidInput) {
+				t.Errorf("supersede %s fact from %s: want ErrInvalidInput, got %v", target.scope, from.scope, err)
+			}
+			after, err := st.ListFacts(ctx, store.ListFilter{CompanyID: o.company.ID, Scope: from.scope})
+			if err != nil || len(after) != len(before) {
+				t.Errorf("after rejected cross-scope supersede, %s has %d active facts, %v; want %d", from.scope, len(after), err, len(before))
+			}
+		}
+		if got, err := st.GetFact(ctx, o.company.ID, victim.ID); err != nil || got.Status != domain.StatusActive || got.SupersededBy != nil {
+			t.Errorf("after rejected cross-scope supersedes, target = %+v, %v; want still active", got, err)
+		}
+	}
+
+	// A scope mismatch is reported before the target's status, in every store.
+	if _, err := st.InsertFact(ctx, newFact(o, domain.CompanyScope(), "wrong scope", emb), &old.ID); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Errorf("supersede a superseded fact from another scope: want ErrInvalidInput, got %v", err)
+	}
+
 	// A bad new fact is reported before a bad target, in every store: a scope
 	// naming another company's team is ErrNotFound even when the target is
 	// also unsupersedable.
@@ -420,6 +451,22 @@ func testArchive(t *testing.T, st store.Store) {
 	})
 	if err != nil || res == nil || len(res) != 0 {
 		t.Fatalf("search after archive: %v (nil=%v), %v; want empty non-nil slice", res, res == nil, err)
+	}
+
+	// Archiving an archived fact again is fine: the result is the same.
+	if err := st.ArchiveFact(ctx, o.company.ID, f.ID); err != nil {
+		t.Errorf("archive an archived fact: %v", err)
+	}
+
+	// A superseded fact is already retired and points at its replacement.
+	// Archiving it is ErrConflict and leaves that trail as it was.
+	old := insert(t, st, newFact(o, domain.CompanyScope(), "old", emb), nil)
+	replacement := insert(t, st, newFact(o, domain.CompanyScope(), "new", emb), &old.ID)
+	if err := st.ArchiveFact(ctx, o.company.ID, old.ID); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("archive a superseded fact: want ErrConflict, got %v", err)
+	}
+	if got, err := st.GetFact(ctx, o.company.ID, old.ID); err != nil || got.Status != domain.StatusSuperseded || got.SupersededBy == nil || *got.SupersededBy != replacement.ID {
+		t.Errorf("after archiving a superseded fact, it is %+v, %v; want still superseded by %s", got, err, replacement.ID)
 	}
 
 	missing := uuid.New()

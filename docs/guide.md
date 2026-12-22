@@ -46,11 +46,19 @@ Scopes organise retrieval; they are not access control. Any caller can name any 
 
 `punkd` is one daemon: the REST API, the Streamable HTTP MCP endpoint at `/mcp`, and the embedding calls.
 
-**Try it locally** (no database, no API key, data lost on restart):
+**Try it locally with zero setup** (in-memory store, `localhash`, data lost on restart):
 
 ```bash
 EMBEDDING_PROVIDER=localhash go run ./cmd/punkd
 ```
+
+**Try it locally with real semantic search** (PostgreSQL + `pgvector` + Ollama + `punkd`, no external API keys):
+
+```bash
+docker compose --profile ollama up -d
+```
+
+Compose publishes `punkd`, PostgreSQL, and Ollama on `127.0.0.1` only. To let other machines reach `punkd`, set `PUNK_API_KEY` and `PUNK_BIND=0.0.0.0`.
 
 **Run it for a team** with PostgreSQL + pgvector and a real embedding model:
 
@@ -72,11 +80,11 @@ go run ./cmd/punkd
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PUNK_ADDR` | `:8080` | Listen address. |
+| `PUNK_ADDR` | `:8080` if `PUNK_API_KEY` is set, else `127.0.0.1:8080` | Listen address. An explicit value always wins; `punkd` logs a warning at startup if it is not a loopback address and there is no API key. The Docker image sets it to `:8080`. |
 | `DATABASE_URL` | unset | PostgreSQL URL. Unset means the in-memory store. |
 | `PUNK_STORAGE` | `postgres` if `DATABASE_URL` is set, else `memory` | Force a storage backend. |
 | `PUNK_EXACT_SEARCH_MAX_FACTS` | `1000` | PostgreSQL only. Searches rank a scope with at most this many matching facts by exact distance, and larger scopes through the HNSW index. Duplicate checks are always exact. See [ADR-0011](adr/0011-exact-dedup-and-guarded-hnsw-cascade-search.md). |
-| `PUNK_API_KEY` | unset | When set, every `/api/v1/*` and `/mcp` request needs `Authorization: Bearer <key>`. Set it anywhere other than your laptop. |
+| `PUNK_API_KEY` | unset | When set, every `/api/v1/*` and `/mcp` request needs `Authorization: Bearer <key>`. Unset means no authentication, so `punkd` then listens only on loopback by default. Set it anywhere other than your laptop. |
 | `EMBEDDING_PROVIDER` | `localhash` | `localhash` (tests and demos only), `openai`, `gemini`, or `ollama`. |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | per provider | Override the model and vector size. Changing either hides facts stored under the old ones. |
 | `OPENAI_API_KEY`, `GEMINI_API_KEY` | unset | Provider credentials. |
@@ -92,34 +100,69 @@ On start, `punkd` runs its migrations and creates the vector index for the confi
 
 ## Model your org
 
-Agents can only store facts in teams, units, and functions that exist, so create the hierarchy first. Every call is an upsert keyed by slug, so re-running a seed script is safe.
+Agents can only store facts in teams, units, and functions that exist, so create the hierarchy first. Every call is an upsert keyed by slug, so re-running is safe.
+
+**Declaratively with `punk` (recommended for GitOps):** define your org in YAML or JSON (see [`examples/org.yaml`](../examples/org.yaml)) and apply it:
 
 ```bash
-punk() { curl -sS -X POST "http://localhost:8080/api/v1/companies$1" -H "Authorization: Bearer $PUNK_API_KEY" -H 'Content-Type: application/json' -d "$2"; echo; }
-punk ""                     '{"slug":"acme","name":"Acme Corp"}'
-punk /acme/units            '{"slug":"payments","name":"Payments"}'
-punk /acme/teams            '{"unit_slug":"payments","slug":"checkout","name":"Checkout"}'
-punk /acme/functions        '{"slug":"engineering","name":"Engineering"}'
+punk org apply -f examples/org.yaml
+punk org show --company acme
 ```
 
-To move a team to another unit, upsert it again with the new `unit_slug`. Its team facts move with it, and from then on it sees the new unit's facts instead of the old one's.
+To inspect an existing org as YAML (ready to check into git), run `punk org show --company acme --format yaml`.
 
-Check the result with `GET /api/v1/companies/acme/org`, or the `get_org_hierarchy` MCP tool.
+**Or directly via HTTP:**
+
+```bash
+punk_api() { curl -sS -X POST "http://localhost:8080/api/v1/companies$1" -H "Authorization: Bearer $PUNK_API_KEY" -H 'Content-Type: application/json' -d "$2"; echo; }
+punk_api ""                 '{"slug":"acme","name":"Acme Corp"}'
+punk_api /acme/units        '{"slug":"payments","name":"Payments"}'
+punk_api /acme/teams        '{"unit_slug":"payments","slug":"checkout","name":"Checkout"}'
+punk_api /acme/functions    '{"slug":"engineering","name":"Engineering"}'
+```
+
+To move a team to another unit, update its parent unit in `org.yaml` (or upsert it with the new `unit_slug`). Its team facts move with it, and from then on it sees the new unit's facts instead of the old one's.
+
+You can also bulk-seed initial facts from JSONL or YAML (`punk import -f examples/facts.jsonl`), export active facts (`punk export --all-scopes > backup.jsonl`), verify connectivity and org context (`punk doctor`), and generate MCP client configs (`punk init --client claude|cursor|vscode|codex|http`).
+
+Check the result with `punk org show`, `GET /api/v1/companies/acme/org`, or the `get_org_hierarchy` MCP tool.
 
 ## Connect agents
 
-Pick one transport per agent.
+Pick one transport per agent. Install `punk-mcp` onto your `PATH` via `go install github.com/vss96/punk-records/cmd/punk-mcp@latest`, or build locally with `make build` (which writes `./bin/punk-mcp`; pass its absolute path as `command` or add `bin/` to `PATH`). `punk-mcp` holds no database or embedding credentials; it forwards every call to `punkd`. Run `punk-mcp --version` or `punkd --version` to verify your installed build.
 
-**Local agents over stdio (`punk-mcp`).** Build with `make build`, then add it to your MCP client's configuration. `punk-mcp` holds no database or embedding credentials; it forwards every call to `punkd`.
+> **Keep `PUNK_API_KEY` out of git.** Workspace files such as `.cursor/mcp.json` and `.vscode/mcp.json` are often committed; prefer user-level MCP configs, environment variables, or client secret prompts (like VS Code `${input:...}`) instead of hardcoding `PUNK_API_KEY`.
+
+**Claude Code (stdio or Streamable HTTP):**
+
+```bash
+# Local stdio via punk-mcp
+claude mcp add punk-records \
+  -e PUNK_URL=https://punk.internal \
+  -e "PUNK_API_KEY=$PUNK_API_KEY" \
+  -e PUNK_COMPANY=acme \
+  -e PUNK_TEAM=checkout \
+  -e PUNK_FUNCTION=engineering \
+  -e PUNK_USER=alice \
+  -- punk-mcp
+
+# Or direct Streamable HTTP (no local binary needed)
+claude mcp add --transport http punk-records https://punk.internal/mcp \
+  -H "Authorization: Bearer $PUNK_API_KEY" \
+  -H "X-Punk-Company: acme" \
+  -H "X-Punk-Team: checkout" \
+  -H "X-Punk-Function: engineering"
+```
+
+**Cursor (user config `~/.cursor/mcp.json`, or workspace `.cursor/mcp.json` without secrets), Antigravity, and generic stdio clients:**
 
 ```json
 {
   "mcpServers": {
     "punk-records": {
-      "command": "/path/to/punk-records/bin/punk-mcp",
+      "command": "punk-mcp",
       "env": {
         "PUNK_URL": "http://localhost:8080",
-        "PUNK_API_KEY": "...",
         "PUNK_COMPANY": "acme",
         "PUNK_TEAM": "checkout",
         "PUNK_FUNCTION": "engineering",
@@ -128,6 +171,48 @@ Pick one transport per agent.
     }
   }
 }
+```
+
+**VS Code (`.vscode/mcp.json`, using an input prompt for `PUNK_API_KEY`):**
+
+```json
+{
+  "inputs": [
+    {
+      "id": "punkApiKey",
+      "type": "promptString",
+      "description": "Punk Records API key",
+      "password": true
+    }
+  ],
+  "servers": {
+    "punk-records": {
+      "type": "stdio",
+      "command": "punk-mcp",
+      "env": {
+        "PUNK_URL": "http://localhost:8080",
+        "PUNK_API_KEY": "${input:punkApiKey}",
+        "PUNK_COMPANY": "acme",
+        "PUNK_TEAM": "checkout",
+        "PUNK_FUNCTION": "engineering"
+      }
+    }
+  }
+}
+```
+
+**Codex (`~/.codex/config.toml`):**
+
+```toml
+[mcp_servers.punk-records]
+command = "punk-mcp"
+
+[mcp_servers.punk-records.env]
+PUNK_URL = "http://localhost:8080"
+PUNK_API_KEY = "..."
+PUNK_COMPANY = "acme"
+PUNK_TEAM = "checkout"
+PUNK_FUNCTION = "engineering"
 ```
 
 **Remote agents over Streamable HTTP.** Point the client at `https://<punkd>/mcp` (through your TLS proxy; see [Use TLS beyond localhost](#run-punkd)) and send the caller context as headers: `Authorization: Bearer <key>`, `X-Punk-Company`, `X-Punk-Team`, `X-Punk-Unit`, `X-Punk-Function`, `X-Punk-User`, `X-Punk-Session-ID`, `X-Punk-Agent`.
@@ -167,17 +252,17 @@ Other fields:
   - `allow` (default) stores it anyway and returns the near-duplicates in `similar_existing`.
   - `skip` returns the existing fact and stores nothing. Use it in loops that may run more than once.
   - `supersede` replaces the closest existing fact.
-- `supersedes_fact_id` replaces a specific fact. Use it when you correct a fact you found by search, and store the correction in the same scope as the original (see below).
+- `supersedes_fact_id` replaces a specific fact. Use it when you correct a fact you found by search, and store the correction in the same scope as the original; any other scope is rejected (see below).
 
 ### Correct and retire
 
-- To correct a fact, store the corrected version with `supersedes_fact_id`. The old one is marked `superseded` and points at the new one. Give the correction the original's `scope_type` (and its team, unit, or function, if your context differs). Otherwise it lands in your team by default, and everyone else who relied on the original loses it without seeing the correction.
-- To retire a fact that is simply wrong or obsolete, use `archive_fact` with its `id`.
+- To correct a fact, store the corrected version with `supersedes_fact_id`. The old one is marked `superseded` and points at the new one. Give the correction the original's `scope_type` (and its team, unit, or function, if your context differs). Otherwise it would land in your team by default, and everyone else who relied on the original would lose it without seeing the correction, so `punkd` rejects it with `400`. To move a fact to another scope, store it there and archive the original.
+- To retire a fact that is simply wrong or obsolete, use `archive_fact` with its `id`. A fact that was already superseded can't be archived (`409`); it is out of searches anyway, so archive its replacement if that is obsolete too.
 - `list_facts` shows the active facts in a scope (your team by default), newest first.
 
 ### Suggested agent instructions
 
-Add something like this to your agent's standing instructions (for example a project `CLAUDE.md`):
+Punk Records automatically sends MCP server `instructions` on initialize and marks `search_facts`, `list_facts`, and `get_org_hierarchy` as read-only via MCP tool annotations. If your client does not surface server instructions—or you want stronger repository-level reinforcement—add this snippet to your `CLAUDE.md` or `AGENTS.md`:
 
 ```markdown
 Before starting a task, call search_facts with a short description of it and read any results.
@@ -190,6 +275,7 @@ If a fact you found is wrong, store the correction with supersedes_fact_id set t
 
 | Symptom | Cause and fix |
 | --- | --- |
+| Connection refused from another machine | Without `PUNK_API_KEY`, `punkd` listens only on `127.0.0.1`. Set `PUNK_API_KEY` (recommended), or set `PUNK_ADDR` explicitly. With Docker Compose, set `PUNK_API_KEY` and `PUNK_BIND=0.0.0.0` instead. |
 | `401 Unauthorized` | `PUNK_API_KEY` is set on `punkd`; send `Authorization: Bearer <key>` (or set `PUNK_API_KEY` for `punk-mcp`). |
 | `404 not found` when storing or searching | A company, team, unit, or function in the caller context doesn't exist: the org isn't seeded, or a slug is misspelled. See [Model your org](#model-your-org). |
 | `404 not found` when getting or archiving a fact by `id` | The fact doesn't exist, or it belongs to a different company than the one in your context. Check `company` / `X-Punk-Company`. |
@@ -197,6 +283,7 @@ If a fact you found is wrong, store the correction with supersedes_fact_id set t
 | `400` with `scope_type is required when no team is in context` or `scope needs a team` | The call (a store or a listing) has no team. Set `PUNK_TEAM` / `X-Punk-Team`, pass `team`, or pick another `scope_type`. |
 | `400` with `team "x" belongs to unit "a", not "b"` | The context names both a team and a unit that disagree. Drop the unit; it is derived from the team. |
 | `400` on `confidence`, `ttl_hours`, `min_similarity`, or `weights` | The value is out of range; see [the API reference](api.md#error-mapping). |
+| `400` with `supersedes_fact_id ... is in scope ..., but the new fact is in ...` | A fact can only be superseded from its own scope. Pass the original's `scope_type`, and its `team`, `unit`, or `function` if your context differs. |
 | `409` with `supersedes_fact_id ... is superseded, not active` (or `archived`), or `near-duplicate fact ..., picked by dedup_mode supersede, was superseded or archived` | The fact was already replaced or retired, perhaps by another session just now. With `dedup_mode: supersede`, the server picked the near-duplicate itself and another write retired it between that search and this store; nothing was stored. Search again and supersede the current fact instead. To keep both facts, store again with `dedup_mode: allow` and no `supersedes_fact_id`: with `dedup_mode: supersede` the store can still pick a near-duplicate and replace it. |
 | Search finds nothing you know exists | Check the fact's scope is on your path, `min_similarity` isn't too high, and the fact was embedded by the model `punkd` uses now (`embedding_model` on the fact). Superseded, archived, and expired facts never appear. |
 | Facts vanish after a restart | `punkd` is using the in-memory store. Set `DATABASE_URL`, and unset `PUNK_STORAGE` (or set it to `postgres`): `PUNK_STORAGE=memory` wins over `DATABASE_URL`. |

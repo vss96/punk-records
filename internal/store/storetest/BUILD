@@ -1,0 +1,18 @@
+go_library(
+    name = "storetest",
+    srcs = [
+        "model.go",
+        "org_contract.go",
+        "storetest.go",
+    ],
+    visibility = [
+        "//internal/store/memory:all",
+        "//internal/store/postgres:all",
+    ],
+    deps = [
+        "///third_party/go/github.com_google_uuid//:uuid",
+        "///third_party/go/pgregory.net_rapid//:rapid",
+        "//internal/domain",
+        "//internal/store",
+    ],
+)

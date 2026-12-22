@@ -19,11 +19,19 @@ company (e.g. "acme")                         [weight: 0.78]
 
 ## Components
 
-- **`cmd/punkd`**: Shared HTTP REST API + Streamable HTTP MCP server (`/mcp`). Uses PostgreSQL + `pgvector` (auto-runs `migrations/001_init.sql` and creates an HNSW index for dimensions `<= 2000`), or falls back to an in-memory store when `DATABASE_URL` is unset.
+- **`cmd/punkd`**: Shared HTTP REST API + Streamable HTTP MCP server (`/mcp`). Uses PostgreSQL + `pgvector` (auto-runs [`migrations/`](migrations/) and creates an HNSW index for dimensions `<= 2000`), or falls back to an in-memory store when `DATABASE_URL` is unset.
 - **`cmd/punk-mcp`**: Lightweight stdio MCP server for local agent clients (Claude Code, Cursor, Antigravity) that forwards tool calls to `punkd` with session org defaults.
+- **`cmd/punk`**: Operator & developer CLI for declarative org sync (`org apply` / `org show`), diagnostics (`doctor`), MCP config generation (`init`), terminal search/store/list/archive, and bulk `import`/`export`.
 
 ## Quickstart
 
+**Option A — One-command local semantic search (PostgreSQL + `pgvector` + Ollama + `punkd`):**
+```bash
+docker compose --profile ollama up -d
+```
+This pulls `nomic-embed-text` into Ollama automatically and exposes `punkd` on `http://localhost:8080` with real semantic embeddings and zero API keys. Set `OLLAMA_EMBED_MODEL=all-minilm` for a smaller, faster CPU model (for unlisted custom models whose output size isn't 768, also set `EMBEDDING_DIMENSIONS`).
+
+**Option B — Run `punkd` locally with Go:**
 1. **Start PostgreSQL with `pgvector`**:
    ```bash
    docker compose up -d postgres
@@ -36,42 +44,21 @@ company (e.g. "acme")                         [weight: 0.78]
    go run ./cmd/punkd
    ```
 
-3. **Seed your org hierarchy**:
+3. **Seed your org hierarchy** (declaratively with `punk`, or via REST):
    ```bash
-   curl -sX POST http://localhost:8080/api/v1/companies \
-     -H 'Content-Type: application/json' \
-     -d '{"slug":"acme","name":"Acme Corp"}'
-
-   curl -sX POST http://localhost:8080/api/v1/companies/acme/units \
-     -H 'Content-Type: application/json' \
-     -d '{"slug":"payments","name":"Payments Unit"}'
-
-   curl -sX POST http://localhost:8080/api/v1/companies/acme/teams \
-     -H 'Content-Type: application/json' \
-     -d '{"unit_slug":"payments","slug":"checkout","name":"Checkout Team"}'
-
-   curl -sX POST http://localhost:8080/api/v1/companies/acme/functions \
-     -H 'Content-Type: application/json' \
-     -d '{"slug":"engineering","name":"Engineering"}'
+   go run ./cmd/punk org apply -f examples/org.yaml
+   ```
+   Or import starter facts and verify your setup:
+   ```bash
+   export PUNK_COMPANY=acme PUNK_TEAM=checkout PUNK_FUNCTION=engineering
+   go run ./cmd/punk import -f examples/facts.jsonl
+   go run ./cmd/punk doctor
+   go run ./cmd/punk search "postgres connection pool limit"
    ```
 
-4. **Store & search facts via HTTP**:
+4. **Generate MCP client config**:
    ```bash
-   curl -sX POST http://localhost:8080/api/v1/facts \
-     -H 'Content-Type: application/json' \
-     -d '{
-       "context": {"company":"acme","team":"checkout","function":"engineering","session_id":"session-1","user":"alice"},
-       "scope_type": "team",
-       "content": "Checkout service requires pgxpool max 20 connections per pod",
-       "tags": ["postgres", "checkout"]
-     }'
-
-   curl -sX POST http://localhost:8080/api/v1/facts/search \
-     -H 'Content-Type: application/json' \
-     -d '{
-       "context": {"company":"acme","team":"checkout","function":"engineering"},
-       "query": "postgres connection pool limit"
-     }'
+   go run ./cmd/punk init --client claude   # or: cursor, vscode, codex, http
    ```
 
 ## Embedding Providers
@@ -110,17 +97,41 @@ Measured with Ollama 0.40.22 on a 4 vCPU Xeon @ 2.1 GHz with 15 GB RAM and no GP
 
 ## MCP Client Configuration
 
-Build the binaries:
+Download prebuilt `punk-mcp`, `punk`, and `punkd` archives from [GitHub Releases](https://github.com/vss96/punk-records/releases), install onto your `PATH` via Go, or build locally into `./bin/`:
 ```bash
+go install github.com/vss96/punk-records/cmd/punk-mcp@latest
+go install github.com/vss96/punk-records/cmd/punk@latest
+# or from a local checkout (writes ./bin/punk-mcp; use its full path or add bin/ to PATH):
 make build
 ```
 
-### Stdio (`punk-mcp`)
+Both `punkd` and `punk-mcp` send built-in MCP server `instructions` and tool annotations (`readOnlyHint` on `search_facts`, `list_facts`, and `get_org_hierarchy`), so clients can auto-approve memory lookups and guide agents without extra prompting.
+
+### Claude Code
+```bash
+# Stdio via punk-mcp
+claude mcp add punk-records \
+  -e PUNK_URL=http://localhost:8080 \
+  -e PUNK_COMPANY=acme \
+  -e PUNK_TEAM=checkout \
+  -e PUNK_FUNCTION=engineering \
+  -e PUNK_USER=alice \
+  -- punk-mcp
+
+# Or Streamable HTTP directly against punkd
+claude mcp add --transport http punk-records http://localhost:8080/mcp \
+  -H "X-Punk-Company: acme" \
+  -H "X-Punk-Team: checkout" \
+  -H "X-Punk-Function: engineering"
+```
+
+### Cursor / Antigravity / Generic Stdio (`punk-mcp`)
+Add to `.cursor/mcp.json` (or your MCP client config):
 ```json
 {
   "mcpServers": {
     "punk-records": {
-      "command": "/path/to/punk-records/bin/punk-mcp",
+      "command": "punk-mcp",
       "env": {
         "PUNK_URL": "http://localhost:8080",
         "PUNK_COMPANY": "acme",
@@ -133,17 +144,35 @@ make build
 }
 ```
 
+### VS Code (`.vscode/mcp.json`)
+```json
+{
+  "servers": {
+    "punk-records": {
+      "type": "stdio",
+      "command": "punk-mcp",
+      "env": {
+        "PUNK_URL": "http://localhost:8080",
+        "PUNK_COMPANY": "acme",
+        "PUNK_TEAM": "checkout",
+        "PUNK_FUNCTION": "engineering"
+      }
+    }
+  }
+}
+```
+
 ### Streamable HTTP (`/mcp` on `punkd`)
 Point an HTTP-capable MCP client at `http://localhost:8080/mcp` and pass optional headers:
 - `Authorization: Bearer <PUNK_API_KEY>` (when `PUNK_API_KEY` is set)
 - `X-Punk-Company`, `X-Punk-Team`, `X-Punk-Unit`, `X-Punk-Function`, `X-Punk-User`, `X-Punk-Session-ID`, `X-Punk-Agent`
 
 ### Exposed MCP Tools
-- `search_facts`: Weighted upward cascade across `team > unit > function > company` (or `team_only: true`).
+- `search_facts` *(read-only)*: Weighted upward cascade across `team > unit > function > company` (or `team_only: true`).
 - `store_fact`: Store a fact (defaults to `team` scope; supports `dedup_mode`: `allow`, `skip`, `supersede`, plus `ttl_hours` and `supersedes_fact_id`).
-- `list_facts`: List active facts in a scope.
+- `list_facts` *(read-only)*: List active facts in a scope.
 - `archive_fact`: Archive an outdated fact by UUID.
-- `get_org_hierarchy`: Inspect available units, teams, functions, and session defaults.
+- `get_org_hierarchy` *(read-only)*: Inspect available units, teams, functions, and session defaults.
 
 ## Development & Tests
 
@@ -156,11 +185,23 @@ make test-e2e          # real punkd + punk-mcp binaries
 make docker-build docker-smoke  # build the image and smoke-test it
 ```
 
+### Building with Please (`please.build`)
+
+Punk Records ships with a pinned `.plzconfig`, `pleasew` wrapper, `please-build/go-rules`, and `puku`-managed `BUILD` files so teams using [Please](https://please.build) (e.g. Thought Machine) can build, test, or consume `//cmd/punkd`, `//cmd/punk-mcp`, and `//cmd/punk` directly:
+
+```bash
+./pleasew build //cmd/...          # builds punkd, punk-mcp, and punk hermetically
+./pleasew test //...               # runs unit, property, and e2e tests
+./pleasew puku sync -w             # sync go.mod changes into third_party/go/BUILD
+./pleasew puku fmt //...           # regenerate/format Go BUILD files
+./pleasew puku lint                # verify BUILD files are up to date
+```
+
 See [Testing](docs/testing.md) for the test layers and how to work with the property tests.
 
 ### Releases
 
-Pushing a tag such as `v1.2.3` runs [the release workflow](.github/workflows/release.yml), which smoke-tests the image and publishes `ghcr.io/vss96/punk-records:1.2.3`, `:1.2` and `:latest` for `linux/amd64` and `linux/arm64`. Dependabot opens weekly PRs for Go modules, GitHub Actions, and the Dockerfile's base images.
+Pushing a tag such as `v1.2.3` runs [the release workflow](.github/workflows/release.yml), which smoke-tests the image and publishes `ghcr.io/vss96/punk-records:1.2.3`, `:1.2` and `:latest` for `linux/amd64` and `linux/arm64`. The same tag runs [a separate workflow](.github/workflows/release-binaries.yml) that attaches the prebuilt archives to a GitHub Release; the two do not wait for each other, so check that both passed. Dependabot opens weekly PRs for Go modules, GitHub Actions, and the Dockerfile's base images.
 
 ## Documentation & ADRs
 
@@ -170,3 +211,7 @@ Pushing a tag such as `v1.2.3` runs [the release workflow](.github/workflows/rel
 - [Architecture Overview](docs/architecture.md)
 - [HTTP & MCP API Reference](docs/api.md)
 - [Architecture Decision Records (ADRs)](docs/adr/README.md)
+
+## License
+
+[MIT](LICENSE)

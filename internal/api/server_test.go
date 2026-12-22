@@ -259,3 +259,37 @@ func TestClientSendsContextThatIsNotAValidHeaderValue(t *testing.T) {
 		t.Fatalf("ArchiveFact: %v", err)
 	}
 }
+
+func TestClientHealthAndReady(t *testing.T) {
+	ctx := context.Background()
+	svc := service.New(memory.New(), embedder.NewLocalHash(64))
+
+	readyErr := errors.New("db down")
+	var currentErr error
+	srv := NewServer(svc, "secret-token", nil, WithReadinessCheck(func(context.Context) error {
+		return currentErr
+	}))
+	handler := srv.Handler()
+	httpCli := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			return rec.Result(), nil
+		}),
+	}
+
+	// Probes work without auth token and report ok when healthy.
+	client := NewClient("http://punkd.local", "", httpCli)
+	if err := client.Health(ctx); err != nil {
+		t.Fatalf("Health() unexpected error: %v", err)
+	}
+	if err := client.Ready(ctx); err != nil {
+		t.Fatalf("Ready() unexpected error: %v", err)
+	}
+
+	// Ready fails when dependency probe fails (HTTP 503).
+	currentErr = readyErr
+	if err := client.Ready(ctx); err == nil {
+		t.Fatal("Ready() succeeded when readiness check failed; want error")
+	}
+}

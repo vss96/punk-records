@@ -1,10 +1,14 @@
 # Keep the build context to what the image build needs.
 .git
 .github
-bin
-docs
 .env
+.plzconfig.local
 .worktrees
 .fastembed_cache
+bin
+dist
+plz-out
+docs
+examples
 coverage.out
 *.test
