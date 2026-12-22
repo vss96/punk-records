@@ -25,8 +25,7 @@ type taskPrompts struct {
 // model as given, so these must be added here; Gemini takes the task as an
 // API field instead, and OpenAI's models are symmetric. Models not listed
 // (all-minilm, bge-m3, ...) need no prompt and are embedded unchanged, as are
-// references this cannot match, such as Hugging Face GGUF repositories
-// (hf.co/<org>/<repo>), whose names vary.
+// Hugging Face GGUF repositories (see isHuggingFaceModel).
 //
 // Prompted vectors are stored under the model name plus promptsLabelSuffix
 // (ADR-0013), so they are never compared with vectors made without them.
@@ -64,6 +63,14 @@ func ollamaBaseModel(model string) string {
 	return name
 }
 
+// isHuggingFaceModel reports whether model names a Hugging Face repository
+// (hf.co/<org>/<repo>). Those names vary too much to match reliably, so none
+// gets prompts, not even one named like a listed model (ADR-0013).
+func isHuggingFaceModel(model string) bool {
+	ref := strings.ToLower(strings.TrimSpace(model))
+	return strings.HasPrefix(ref, "hf.co/") || strings.HasPrefix(ref, "huggingface.co/")
+}
+
 // ollama embeds text using a local or remote Ollama /api/embed server.
 type ollama struct {
 	baseURL    string
@@ -97,7 +104,7 @@ func NewOllama(baseURL, model string, dimensions int, taskPrompts bool, client *
 		dims:       dimensions,
 		httpClient: client,
 	}
-	if taskPrompts {
+	if taskPrompts && !isHuggingFaceModel(model) {
 		if tp, ok := ollamaTaskPrompts[ollamaBaseModel(model)]; ok {
 			p.prompts = &tp
 			p.label = model + promptsLabelSuffix

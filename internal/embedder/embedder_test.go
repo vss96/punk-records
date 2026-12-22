@@ -207,6 +207,10 @@ func TestOllamaTaskPrompts(t *testing.T) {
 		{"arctic embed 2", "snowflake-arctic-embed2:568m", true, "snowflake-arctic-embed2:568m+prompts-v1", "query: pool size", "pool size"},
 		{"symmetric model", "all-minilm", true, "all-minilm", "pool size", "pool size"},
 		{"lookalike name", "nomic-embed-text-v1.5-custom", true, "nomic-embed-text-v1.5-custom", "pool size", "pool size"},
+		{"hugging face repo named like a listed model", "hf.co/acme/nomic-embed-text:Q4_K_M", true,
+			"hf.co/acme/nomic-embed-text:Q4_K_M", "pool size", "pool size"},
+		{"hugging face long host", "huggingface.co/acme/Nomic-Embed-Text", true,
+			"huggingface.co/acme/Nomic-Embed-Text", "pool size", "pool size"},
 		{"prompts disabled", "nomic-embed-text", false, "nomic-embed-text", "pool size", "pool size"},
 	}
 	for _, tc := range cases {
