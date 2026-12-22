@@ -17,6 +17,7 @@ This directory documents the key architectural decisions made when designing **P
 | [0011](0011-exact-dedup-and-guarded-hnsw-cascade-search.md) | Exact Dedup Search and a Guarded HNSW Path for Cascade Search | Accepted (amends 0006, 0007) | 2026-12-13 | Dedup (`FindSimilarInScope`) is always exact; cascade search uses HNSW only for scopes above a size threshold and falls back to exact when HNSW comes up short, because duplicate vectors split the HNSW graph into islands. |
 | [0012](0012-deepened-store-and-embedder-seams.md) | Deepened Store, Embedder, and HTTP Client Seams | Accepted (amends 0002, 0004, 0008) | 2026-12-13 | Return `domain.Embedding` directly from `embedder.Embedder`, move slug-keyed org + `ResolveContext` + `Close` behind `store.Store`, unify `Store.Search`, and enforce full `api.Client` parity. |
 | [0014](0014-supersede-only-within-the-same-scope.md) | Supersede Only Within the Same Scope | Accepted (amends 0006, 0010) | 2026-12-21 | A fact can be superseded only by a new fact in its exact scope (`400` otherwise), in line with automatic dedup; archive by ID stays company-wide. |
+| [0015](0015-reject-secrets-on-store.md) | Reject Secrets on Store | Accepted | 2026-12-22 | `StoreFact` rejects facts holding a known credential format or a URL password (`400`) before embedding; the error names the field and kind, never the value. |
 
 ## Convention
 

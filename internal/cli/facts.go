@@ -447,11 +447,12 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 		return err
 	}
 
+	// Errors give a fact's position, never its content, which may hold a secret.
 	inputs := make([]domain.StoreFactInput, len(records))
 	for i, rec := range records {
 		in := recordToStoreInput(rec, cfg.DefaultContext, dedup)
 		if err := validateStoreInput(in); err != nil {
-			return fmt.Errorf("fact #%d (%q): %w", i+1, truncate(rec.Content, 40), err)
+			return fmt.Errorf("fact #%d: %w", i+1, err)
 		}
 		inputs[i] = in
 	}
@@ -475,7 +476,7 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 	for i, input := range inputs {
 		res, err := storeImportedFact(ctx, client, input)
 		if err != nil {
-			return fmt.Errorf("fact #%d (%q): %w", i+1, truncate(input.Content, 40), err)
+			return fmt.Errorf("fact #%d: %w", i+1, err)
 		}
 		if res.Deduplicated {
 			summary.Deduplicated++
@@ -535,7 +536,9 @@ func validateStoreInput(in domain.StoreFactInput) error {
 		}
 	case domain.ScopeCompany:
 	}
-	return nil
+	// punkd checks this too; checking here keeps the secret on this machine and
+	// stops a bad file before any of its facts are stored.
+	return in.RejectSecrets()
 }
 
 func recordToStoreInput(rec portableFact, defaults domain.CallerContext, dedup domain.DedupMode) domain.StoreFactInput {
@@ -791,13 +794,4 @@ func splitCSV(raw string) []string {
 		}
 	}
 	return out
-}
-
-func truncate(s string, maxRunes int) string {
-	s = strings.TrimSpace(s)
-	runes := []rune(s)
-	if len(runes) <= maxRunes {
-		return s
-	}
-	return string(runes[:maxRunes]) + "..."
 }

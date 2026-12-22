@@ -243,6 +243,8 @@ Each result reports `similarity`, `scope_weight`, and `final_score`, so you can 
 
 Write each fact so it stands alone. A future reader sees only the fact, not your conversation. "Checkout service requires pgxpool max 20 connections per pod" is useful; "we bumped it to 20" is not. Add a `summary` for long facts and `tags` for filtering.
 
+Never store a secret. Facts are shared across the org, may be sent to an external embedding provider, and are never hard-deleted. Store where the secret lives instead: "the checkout Stripe key is in Vault at `kv/checkout/stripe`". `punkd` rejects facts that contain recognisable tokens, private keys, or URL passwords ([full list](api.md#secrets)), but it can't recognise every secret.
+
 Other fields:
 
 - `ttl_hours` (1 to 876000) for facts that go stale on a schedule, like maintenance windows or temporary flags.
@@ -282,6 +284,7 @@ If a fact you found is wrong, store the correction with supersedes_fact_id set t
 | `400` with `scope_type is required when no team is in context` or `scope needs a team` | The call (a store or a listing) has no team. Set `PUNK_TEAM` / `X-Punk-Team`, pass `team`, or pick another `scope_type`. |
 | `400` with `team "x" belongs to unit "a", not "b"` | The context names both a team and a unit that disagree. Drop the unit; it is derived from the team. |
 | `400` on `confidence`, `ttl_hours`, `min_similarity`, or `weights` | The value is out of range; see [the API reference](api.md#error-mapping). |
+| `400` with `... contains a GitHub token` (or another kind of secret) | The named field holds a credential. Replace it with a reference to where the secret lives, and rotate the secret if it was real. `punk import` names the fact by its position in the file and stores nothing from that file. |
 | `400` with `supersedes_fact_id ... is in scope ..., but the new fact is in ...` | A fact can only be superseded from its own scope. Pass the original's `scope_type`, and its `team`, `unit`, or `function` if your context differs. |
 | `409` with `supersedes_fact_id ... is superseded, not active` (or `archived`), or `near-duplicate fact ..., picked by dedup_mode supersede, was superseded or archived` | The fact was already replaced or retired, perhaps by another session just now. With `dedup_mode: supersede`, the server picked the near-duplicate itself and another write retired it between that search and this store; nothing was stored. Search again and supersede the current fact instead. To keep both facts, store again with `dedup_mode: allow` and no `supersedes_fact_id`: with `dedup_mode: supersede` the store can still pick a near-duplicate and replace it. |
 | Search finds nothing you know exists | Check the fact's scope is on your path, `min_similarity` isn't too high, and the fact was embedded by the model `punkd` uses now (`embedding_model` on the fact). Superseded, archived, and expired facts never appear. |

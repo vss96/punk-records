@@ -227,6 +227,21 @@ func runScenario(t *testing.T, storageEnv []string) {
 	if err != nil || !res.IsError {
 		t.Fatalf("invalid scope: got %+v, %v; want a tool error", res, err)
 	}
+
+	// A secret is rejected over both MCP transports, and the error doesn't repeat it.
+	token := "ghp" + "_" + strings.Repeat("a1B2c3", 6) // split so secret scanners ignore this file
+	for name, agent := range map[string]*mcp.ClientSession{"stdio": alice, "http": bob} {
+		res, err := agent.CallTool(ctx, &mcp.CallToolParams{Name: "store_fact", Arguments: map[string]any{
+			"content": "CI deploy token", "metadata": map[string]any{"ci": map[string]any{"token": token}},
+		}})
+		if err != nil || !res.IsError {
+			t.Fatalf("%s: storing a secret: got %+v, %v; want a tool error", name, res, err)
+		}
+		raw, err := json.Marshal(res)
+		if err != nil || !strings.Contains(string(raw), "metadata.ci.token contains a GitHub token") || strings.Contains(string(raw), token) {
+			t.Fatalf("%s: secret rejection = %s, %v; want the field and kind without the value", name, raw, err)
+		}
+	}
 }
 
 func seed(t *testing.T, ctx context.Context, c *api.Client, company string) {
