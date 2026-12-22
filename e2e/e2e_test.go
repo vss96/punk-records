@@ -121,6 +121,10 @@ func runScenario(t *testing.T, storageEnv []string) {
 	admin := api.NewClient(baseURL, apiKey, nil)
 	company := "e2e-" + uuid.NewString()[:8]
 	seed(t, ctx, admin, company)
+	otherCompany := company + "-other"
+	if _, err := admin.UpsertCompany(ctx, otherCompany, "Other Co"); err != nil {
+		t.Fatalf("seed other company: %v", err)
+	}
 
 	// Agent A runs punk-mcp over stdio as checkout/engineering.
 	alice := stdioAgent(t, ctx, baseURL, company, "checkout")
@@ -136,7 +140,7 @@ func runScenario(t *testing.T, storageEnv []string) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "archive_fact,get_org_hierarchy,list_facts,search_facts,store_fact" {
+	if got := strings.Join(names, ","); got != "archive_fact,get_fact,get_org_hierarchy,list_facts,search_facts,store_fact" {
 		t.Fatalf("tools = %s", got)
 	}
 
@@ -210,6 +214,25 @@ func runScenario(t *testing.T, storageEnv []string) {
 	old, err := admin.GetFact(ctx, domain.CallerContext{CompanySlug: company}, uuid.MustParse(teamFact.Fact.ID))
 	if err != nil || old.Status != domain.StatusSuperseded {
 		t.Fatalf("superseded fact over REST: %+v, %v", old, err)
+	}
+
+	// Both transports serve the retired fact by ID, pointing at its replacement.
+	for name, agent := range map[string]*mcp.ClientSession{"stdio": alice, "HTTP": bob} {
+		var got struct {
+			Fact struct {
+				Content      string `json:"content"`
+				Status       string `json:"status"`
+				SupersededBy string `json:"superseded_by"`
+			} `json:"fact"`
+		}
+		call(t, ctx, agent, "get_fact", map[string]any{"id": teamFact.Fact.ID}, &got)
+		if got.Fact.Content != poolFact["content"] || got.Fact.Status != "superseded" || got.Fact.SupersededBy != replaced.Fact.ID {
+			t.Fatalf("get_fact over %s = %+v, want it superseded by %s", name, got, replaced.Fact.ID)
+		}
+		res, err := agent.CallTool(ctx, &mcp.CallToolParams{Name: "get_fact", Arguments: map[string]any{"id": teamFact.Fact.ID, "company": otherCompany}})
+		if err != nil || !res.IsError {
+			t.Fatalf("get_fact over %s from another company: got %+v, %v; want a tool error", name, res, err)
+		}
 	}
 
 	// Archive over MCP; REST listing of the team scope then comes back empty.

@@ -170,6 +170,7 @@ func TestMCPServerInstructionsAndToolAnnotations(t *testing.T) {
 	expected := map[string]wantHint{
 		"search_facts":      {readOnly: true, idempotent: true},
 		"list_facts":        {readOnly: true, idempotent: true},
+		"get_fact":          {readOnly: true, idempotent: true},
 		"get_org_hierarchy": {readOnly: true, idempotent: true},
 		"store_fact":        {readOnly: false, idempotent: false, destructive: boolPtr(true)},
 		"archive_fact":      {readOnly: false, idempotent: true, destructive: boolPtr(true)},

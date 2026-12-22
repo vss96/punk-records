@@ -103,7 +103,7 @@ go install github.com/vss96/punk-records/cmd/punk@latest
 make build
 ```
 
-Both `punkd` and `punk-mcp` send built-in MCP server `instructions` and tool annotations (`readOnlyHint` on `search_facts`, `list_facts`, and `get_org_hierarchy`), so clients can auto-approve memory lookups and guide agents without extra prompting.
+Both `punkd` and `punk-mcp` send built-in MCP server `instructions` and tool annotations (`readOnlyHint` on `search_facts`, `list_facts`, `get_fact`, and `get_org_hierarchy`), so clients can auto-approve memory lookups and guide agents without extra prompting.
 
 ### Claude Code
 ```bash
@@ -169,6 +169,7 @@ Point an HTTP-capable MCP client at `http://localhost:8080/mcp` and pass optiona
 - `search_facts` *(read-only)*: Weighted upward cascade across `team > unit > function > company` (or `team_only: true`).
 - `store_fact`: Store a fact (defaults to `team` scope; supports `dedup_mode`: `allow`, `skip`, `supersede`, plus `ttl_hours` and `supersedes_fact_id`).
 - `list_facts` *(read-only)*: List active facts in a scope.
+- `get_fact` *(read-only)*: Fetch one fact by UUID, with its full content, provenance, and status.
 - `archive_fact`: Archive an outdated fact by UUID.
 - `get_org_hierarchy` *(read-only)*: Inspect available units, teams, functions, and session defaults.
 
