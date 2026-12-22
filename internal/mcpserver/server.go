@@ -323,13 +323,6 @@ func registerStoreFact(server *mcp.Server, backend Backend, defaults domain.Call
 			return nil, storeFactOut{}, err
 		}
 
-		msg := fmt.Sprintf("Stored fact %s in [%s:%s]: %s", res.Fact.ID, res.Fact.Scope.Type(), res.Fact.ScopeSlug, res.Fact.Content)
-		if res.Deduplicated {
-			msg = fmt.Sprintf("Deduplicated against existing fact %s in [%s:%s]: %s", res.Fact.ID, res.Fact.Scope.Type(), res.Fact.ScopeSlug, res.Fact.Content)
-		} else if res.SupersededID != nil {
-			msg += fmt.Sprintf(" (superseded %s)", *res.SupersededID)
-		}
-
 		out := storeFactOut{
 			Fact:            toFactDTO(res.Fact),
 			Deduplicated:    res.Deduplicated,
@@ -337,7 +330,7 @@ func registerStoreFact(server *mcp.Server, backend Backend, defaults domain.Call
 			SimilarExisting: toScoredFactDTOs(res.SimilarExisting),
 		}
 		return &mcp.CallToolResult{
-			Content: []mcp.Content{&mcp.TextContent{Text: msg}},
+			Content: []mcp.Content{&mcp.TextContent{Text: storeFactText(*res)}},
 		}, out, nil
 	})
 }
