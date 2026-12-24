@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -37,7 +38,7 @@ func storeFactText(res domain.StoreFactResult) string {
 	if res.Deduplicated {
 		return "Deduplicated against existing fact. " + factsNotice + "\n" + factEntry(res.Fact, "")
 	}
-	text := fmt.Sprintf("Stored fact %s in [%s]: %s", res.Fact.ID, scopeLabel(res.Fact), excerpt(res.Fact.Content))
+	text := fmt.Sprintf("Stored fact %s in [%s]: %s", res.Fact.ID, scopeLabel(res.Fact), excerpt(res.Fact))
 	if res.SupersededID != nil {
 		text += fmt.Sprintf(" (superseded %s)", *res.SupersededID)
 	}
@@ -73,7 +74,7 @@ func factEntry(f domain.Fact, ranking string) string {
 	if len(f.Tags) > 0 {
 		fmt.Fprintf(&sb, " [tags: %s]", tagList(f.Tags))
 	}
-	sb.WriteString(" " + excerpt(f.Content))
+	sb.WriteString(" " + excerpt(f))
 	return sb.String()
 }
 
@@ -93,8 +94,9 @@ func factDetail(f domain.Fact) string {
 	if !f.CreatedAt.IsZero() {
 		add("created", f.CreatedAt.UTC().Format(minuteLayout))
 	}
-	if !f.UpdatedAt.IsZero() && !f.UpdatedAt.Equal(f.CreatedAt) {
-		add("updated", f.UpdatedAt.UTC().Format(minuteLayout))
+	// Compared as printed, so an update within the same minute adds no line.
+	if updated := f.UpdatedAt.UTC().Format(minuteLayout); !f.UpdatedAt.IsZero() && updated != f.CreatedAt.UTC().Format(minuteLayout) {
+		add("updated", updated)
 	}
 	add("expires", expiryLabel(f))
 	add("by", token(f.CreatedBy))
@@ -103,12 +105,12 @@ func factDetail(f domain.Fact) string {
 	add("confidence", confidenceLabel(f.Confidence))
 	add("tags", tagList(f.Tags))
 	if f.Summary != "" {
-		add("summary", strconv.Quote(f.Summary))
+		add("summary", quote(f.Summary))
 	}
 	if len(f.Metadata) > 0 {
 		add("metadata", metadataJSON(f.Metadata))
 	}
-	add("content", strconv.Quote(f.Content))
+	add("content", quote(f.Content))
 	return sb.String()
 }
 
@@ -146,17 +148,19 @@ func token(s string) string {
 	for _, r := range s {
 		plain := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./@+", r)
 		if !plain {
-			return strconv.Quote(s)
+			return quote(s)
 		}
 	}
 	return s
 }
 
-// excerpt quotes content, cut to maxExcerptRunes with a pointer to get_fact.
-func excerpt(content string) string {
+// excerpt quotes f's content, cut to maxExcerptRunes with a pointer to get_fact.
+// The pointer repeats the id, since store_fact text also names a superseded fact.
+func excerpt(f domain.Fact) string {
+	content := f.Content
 	total := utf8.RuneCountInString(content)
 	if total <= maxExcerptRunes {
-		return strconv.Quote(content)
+		return quote(content)
 	}
 	seen := 0
 	for i := range content {
@@ -166,8 +170,32 @@ func excerpt(content string) string {
 		}
 		seen++
 	}
-	return fmt.Sprintf("%s... [truncated: first %d of %d characters; call get_fact with this id for the full text]",
-		strconv.Quote(content), maxExcerptRunes, total)
+	return fmt.Sprintf("%s... [truncated: first %d of %d characters; call get_fact with id %s for the full text]",
+		quote(content), maxExcerptRunes, total, f.ID)
+}
+
+// quote is strconv.Quote that also escapes the invisible characters Go counts
+// as printable. strconv.Unquote still returns s.
+func quote(s string) string {
+	var sb strings.Builder
+	for _, r := range strconv.Quote(s) {
+		switch {
+		case !isInvisible(r):
+			sb.WriteRune(r)
+		case r > 0xffff:
+			fmt.Fprintf(&sb, `\U%08x`, r)
+		default:
+			fmt.Fprintf(&sb, `\u%04x`, r)
+		}
+	}
+	return sb.String()
+}
+
+// isInvisible reports whether r shows as nothing, other than the emoji and text
+// presentation selectors, which are ordinary text.
+func isInvisible(r rune) bool {
+	return r != '\ufe0e' && r != '\ufe0f' &&
+		unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // metadataJSON encodes m on one line. JSON leaves some line breaks and
@@ -175,11 +203,11 @@ func excerpt(content string) string {
 func metadataJSON(m map[string]any) string {
 	raw, err := json.Marshal(m)
 	if err != nil {
-		return strconv.Quote(fmt.Sprint(m))
+		return quote(fmt.Sprint(m))
 	}
 	var sb strings.Builder
 	for _, r := range string(raw) {
-		if strconv.IsPrint(r) {
+		if strconv.IsPrint(r) && !isInvisible(r) {
 			sb.WriteRune(r)
 			continue
 		}

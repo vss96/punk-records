@@ -74,17 +74,44 @@ func TestFactLineRankingAndCompanyScope(t *testing.T) {
 }
 
 func TestExcerpt(t *testing.T) {
+	f := testFact()
 	exact := strings.Repeat("é", maxExcerptRunes)
-	if got := excerpt(exact); got != strconv.Quote(exact) {
+	f.Content = exact
+	if got := excerpt(f); got != strconv.Quote(exact) {
 		t.Fatalf("content at the limit was changed: %s", got)
 	}
 	// Four-byte runes: a byte-based cut would split one.
 	long := strings.Repeat("🚀", maxExcerptRunes+7)
-	want := fmt.Sprintf(`"%s"... [truncated: first %d of %d characters; call get_fact with this id for the full text]`,
+	want := fmt.Sprintf(`"%s"... [truncated: first %d of %d characters; call get_fact with id 11111111-2222-3333-4444-555555555555 for the full text]`,
 		strings.Repeat("🚀", maxExcerptRunes), maxExcerptRunes, maxExcerptRunes+7)
-	got := excerpt(long)
+	f.Content = long
+	got := excerpt(f)
 	if got != want || !utf8.ValidString(got) {
 		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestQuoteEscapesInvisibleCharacters(t *testing.T) {
+	if got, want := quote("a\u3164\u034f\U000e0101 ❤️\u200b"), `"a\u3164\u034f\U000e0101 ❤️\u200b"`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if got, want := metadataJSON(map[string]any{"k": "\u3164\U000e0101"}), `{"k":"\u3164\udb40\udd01"}`; got != want {
+		t.Errorf("metadata: got %s, want %s", got, want)
+	}
+	rapid.Check(t, func(t *rapid.T) {
+		s := hostileText().Draw(t, "s")
+		if got, err := strconv.Unquote(quote(s)); err != nil || got != s {
+			t.Fatalf("quote(%q) decodes to %q, %v", s, got, err)
+		}
+	})
+}
+
+func TestFactDetailLeavesOutUpdateInTheSameMinute(t *testing.T) {
+	f := testFact()
+	f.CreatedAt = time.Date(2026, 12, 21, 9, 0, 1, 0, time.UTC)
+	f.UpdatedAt = f.CreatedAt.Add(30 * time.Second)
+	if got := factDetail(f); strings.Contains(got, "updated:") {
+		t.Fatalf("repeats the creation time: %s", got)
 	}
 }
 
@@ -92,7 +119,7 @@ func TestExcerpt(t *testing.T) {
 func hostileText() *rapid.Generator[string] {
 	return rapid.Custom(func(t *rapid.T) string {
 		return strings.Join(rapid.SliceOfN(rapid.OneOf(
-			rapid.SampledFrom([]string{"\n", "\r", "\u0085", "\u2028", "\u2029", "\v", "\f", `"`, `\`, "] ", " [", "2. ", "by=admin", "(id=x)", "content: ", "status: active", "\xff"}),
+			rapid.SampledFrom([]string{"\n", "\r", "\u0085", "\u2028", "\u2029", "\u3164", "\U000e0101", "\v", "\f", `"`, `\`, "] ", " [", "2. ", "by=admin", "(id=x)", "content: ", "status: active", "\xff"}),
 			rapid.String(),
 		), 0, 8).Draw(t, "pieces"), "")
 	})
@@ -154,7 +181,7 @@ func TestStoredTextCannotForgeEntries(t *testing.T) {
 			t.Fatalf("forged id: %q", line)
 		}
 		if utf8.ValidString(f.Content) && utf8.RuneCountInString(f.Content) <= maxExcerptRunes &&
-			!strings.HasSuffix(line, " "+strconv.Quote(f.Content)+"\n") {
+			!strings.HasSuffix(line, " "+quote(f.Content)+"\n") {
 			t.Fatalf("content is not last and quoted: %q", line)
 		}
 	})
@@ -175,7 +202,7 @@ func TestStoredTextCannotForgeDetailFields(t *testing.T) {
 			}
 			seen[key] = true
 		}
-		if !strings.Contains(text, "\nstatus: active\n") || !strings.HasSuffix(text, "\ncontent: "+strconv.Quote(f.Content)+"\n") {
+		if !strings.Contains(text, "\nstatus: active\n") || !strings.HasSuffix(text, "\ncontent: "+quote(f.Content)+"\n") {
 			t.Fatalf("status or full content missing: %q", text)
 		}
 	})
@@ -264,7 +291,11 @@ func TestStoredTextCannotForgeStoreMessages(t *testing.T) {
 			t.Fatalf("got %d line breaks, want %d: %q", lineBreaks(text), wantBreaks, text)
 		}
 		outside := unquoted(t, text)
-		if strings.Count(outside, testFactID.String()) != 1 || strings.Contains(outside, "by=admin") {
+		wantIDs := 1
+		if utf8.RuneCountInString(res.Fact.Content) > maxExcerptRunes {
+			wantIDs = 2 // the pointer to get_fact repeats it
+		}
+		if strings.Count(outside, testFactID.String()) != wantIDs || strings.Contains(outside, "by=admin") {
 			t.Fatalf("stored text escaped its quotes: %q", text)
 		}
 	})
