@@ -1,0 +1,20 @@
+{
+  "name": "punk-records-website",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build && node check-links.mjs",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "mermaid": "13.0.0",
+    "vitepress": "1.6.4"
+  },
+  "overrides": {
+    "vite": "6.4.6"
+  }
+}

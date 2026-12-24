@@ -107,7 +107,11 @@ type Config struct {
 	GeminiAPIKey  string
 	GeminiBaseURL string
 	OllamaURL     string
-	HTTPClient    *http.Client // nil means a client with a 30s timeout
+	// DisableOllamaTaskPrompts sends Ollama text without the model's query or
+	// document prompt, as releases before ADR-0013 did, so facts stored then
+	// stay searchable.
+	DisableOllamaTaskPrompts bool
+	HTTPClient               *http.Client // nil means a client with a 30s timeout
 }
 
 // New builds the configured Embedder.
@@ -124,7 +128,7 @@ func New(cfg Config) (Embedder, error) {
 	case "gemini":
 		return NewGemini(cfg.GeminiAPIKey, cfg.GeminiBaseURL, cfg.Model, cfg.Dimensions, httpClient)
 	case "ollama":
-		return NewOllama(cfg.OllamaURL, cfg.Model, cfg.Dimensions, httpClient)
+		return NewOllama(cfg.OllamaURL, cfg.Model, cfg.Dimensions, !cfg.DisableOllamaTaskPrompts, httpClient)
 	default:
 		return nil, fmt.Errorf("unknown embedding provider %q (supported: localhash, openai, gemini, ollama)", cfg.Provider)
 	}

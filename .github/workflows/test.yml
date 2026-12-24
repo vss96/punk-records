@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The release workflow runs these tests before it publishes an image.
+  workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -29,6 +31,10 @@ jobs:
 
       - name: Run govulncheck
         run: make vulncheck
+
+      # shellcheck is preinstalled on GitHub's Ubuntu runners.
+      - name: Run shellcheck
+        run: shellcheck scripts/*.sh
 
   test:
     runs-on: ubuntu-latest
@@ -85,3 +91,17 @@ jobs:
 
       - name: Run unit, property, and e2e tests with Please
         run: ./pleasew test //...
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Builds the release image's Dockerfile and runs it, so a broken image fails here, not at release.
+      - name: Build image
+        run: make docker-build
+
+      - name: Smoke-test image
+        run: make docker-smoke

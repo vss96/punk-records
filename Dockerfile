@@ -1,11 +1,18 @@
-FROM golang:1.27-alpine AS builder
+# The builder runs on the build machine's platform and cross-compiles for the
+# target, so a multi-platform build never emulates the Go compiler.
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/punkd ./cmd/punkd && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/punk-mcp ./cmd/punk-mcp && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/punk ./cmd/punk
+# .git is not in the build context, so the version has to be passed in.
+ARG VERSION=dev
+ARG COMMIT=
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/vss96/punk-records/internal/version.Version=$VERSION -X github.com/vss96/punk-records/internal/version.Commit=$COMMIT" -o /out/punkd ./cmd/punkd && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/vss96/punk-records/internal/version.Version=$VERSION -X github.com/vss96/punk-records/internal/version.Commit=$COMMIT" -o /out/punk-mcp ./cmd/punk-mcp && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/vss96/punk-records/internal/version.Version=$VERSION -X github.com/vss96/punk-records/internal/version.Commit=$COMMIT" -o /out/punk ./cmd/punk
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates && \

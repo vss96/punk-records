@@ -72,6 +72,8 @@ This pulls `nomic-embed-text` into Ollama automatically and exposes `punkd` on `
 
 Override defaults with `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS`. Note: facts are matched only against embeddings created with the same `embedding_model` and `embedding_dim`.
 
+With Ollama, models trained with retrieval prompts (`nomic-embed-text`, `nomic-embed-text-v2-moe`, `embeddinggemma`, `qwen3-embedding`, `mxbai-embed-large`, `snowflake-arctic-embed`, `snowflake-arctic-embed2`) get their query and document prompts added, and their facts are stored under the model name plus `+prompts-v1` (for example `nomic-embed-text+prompts-v1`). **Upgrading from an earlier release with facts already stored under one of those models?** Set `OLLAMA_TASK_PROMPTS=false` to keep them searchable and deduplicated. See [ADR-0013](docs/adr/0013-ollama-task-prompts-and-prompted-model-labels.md).
+
 ### Local Embedding Performance (Ollama, CPU only)
 
 Measured with Ollama 0.40.22 on a 4 vCPU Xeon @ 2.1 GHz with 15 GB RAM and no GPU. Each text was sent as its own `/api/embed` request, which is how `punkd` calls Ollama. Latencies are median / p95 in milliseconds.
@@ -180,6 +182,7 @@ make test              # domain, store contract (memory), service, transport; no
 make up                # PostgreSQL + pgvector in Docker
 make test-integration  # store contract against PostgreSQL
 make test-e2e          # real punkd + punk-mcp binaries
+make docker-build docker-smoke  # build the image and smoke-test it
 ```
 
 ### Building with Please (`please.build`)
@@ -196,7 +199,13 @@ Punk Records ships with a pinned `.plzconfig`, `pleasew` wrapper, `please-build/
 
 See [Testing](docs/testing.md) for the test layers and how to work with the property tests.
 
+### Releases
+
+Pushing a tag such as `v1.2.3` runs [the release workflow](.github/workflows/release.yml), which smoke-tests the image and publishes `ghcr.io/vss96/punk-records:1.2.3`, `:1.2` and `:latest` for `linux/amd64` and `linux/arm64`. The same tag runs [a separate workflow](.github/workflows/release-binaries.yml) that attaches the prebuilt archives to a GitHub Release; the two do not wait for each other, so check that both passed. Dependabot opens weekly PRs for GitHub Actions and the Dockerfile's base images. Go modules are updated by hand, followed by `./pleasew puku sync -w`.
+
 ## Documentation & ADRs
+
+These pages are also published at <https://vss96.github.io/punk-records/>. To preview the site, with Node.js 22 or newer: `cd website && npm ci && npm run build && npm run preview`.
 
 - [Using Punk Records](docs/guide.md): running `punkd`, modelling your org, connecting agents, and using the tools well
 - [Testing](docs/testing.md)

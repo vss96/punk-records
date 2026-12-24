@@ -64,6 +64,8 @@ func TestRejectSecretsFindsEachKind(t *testing.T) {
 		{"URL password with an unescaped at sign", "URL with an embedded password", "https://bob:hun@ter2" + "@acme.internal/x"},
 		{"URL password equal to the user, off the machine", "URL with an embedded password", "postgres://app:app" + "@db/app"},
 		{"URL password with one remote host in the list", "URL with an embedded password", "postgres://app:hunter2" + "@localhost:5432,db.acme.internal:5432/app"},
+		{"URL password between two bracketed parts", "URL with an embedded password", "postgres://app:[a]hunter2[b]" + "@db.acme.internal/app"},
+		{"URL password between two variables", "URL with an embedded password", "postgres://app:${A}hunter2${B}" + "@db.acme.internal/app"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -130,6 +132,8 @@ func TestRejectSecretsAllowsNearMisses(t *testing.T) {
 		"environment variable":      "postgres://app:$DB_PASSWORD@db.acme.internal/app",
 		"angle-bracket placeholder": "postgres://app:<password>@db.acme.internal/app",
 		"brace placeholder":         "postgres://app:{password}@db.acme.internal/app",
+		"template placeholder":      "postgres://app:{{password}}@db.acme.internal/app",
+		"workflow placeholder":      "postgres://app:${{secrets.DB}}@db.acme.internal/app",
 		"bracket placeholder":       "postgres://app:[YOUR-PASSWORD]@db.acme.internal/app",
 		"word placeholder":          "postgres://user:password@db.acme.internal/app",
 		"masked password":           "postgres://app:****@db.acme.internal/app",
@@ -175,6 +179,8 @@ func TestRejectSecretsChecksEveryField(t *testing.T) {
 		{"nested metadata value", "metadata.ci.steps[1].env", StoreFactInput{Content: "ok", Metadata: map[string]any{
 			"ci": map[string]any{"steps": []any{1.5, map[string]any{"env": token}, nil, true}},
 		}}},
+		{"typed metadata slice", "metadata.env[1]", StoreFactInput{Content: "ok", Metadata: map[string]any{"env": []string{"ok", token}}}},
+		{"typed metadata map", "metadata.env.token", StoreFactInput{Content: "ok", Metadata: map[string]any{"env": map[string]string{"token": token}}}},
 		{"metadata key", "a key in metadata", StoreFactInput{Content: "ok", Metadata: map[string]any{token: "x"}}},
 		{"nested metadata key", "a key in metadata.ci", StoreFactInput{Content: "ok", Metadata: map[string]any{
 			"ci": map[string]any{token: token},
