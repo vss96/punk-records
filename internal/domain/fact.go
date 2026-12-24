@@ -292,6 +292,23 @@ type StoreFactResult struct {
 	SimilarExisting []ScoredFact `json:"similar_existing,omitempty"`
 }
 
+// NearDuplicates returns the similar facts left next to the stored one:
+// SimilarExisting without the fact this write superseded. It is empty for a
+// deduplicated write, which stored nothing. The list may be incomplete, and a
+// fact in it may have been retired since the search that found it.
+func (r StoreFactResult) NearDuplicates() []ScoredFact {
+	if r.Deduplicated {
+		return nil
+	}
+	var out []ScoredFact
+	for _, s := range r.SimilarExisting {
+		if r.SupersededID == nil || s.Fact.ID != *r.SupersededID {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // SearchFactsInput is the raw request for a weighted cascade semantic fact search.
 type SearchFactsInput struct {
 	Context       CallerContext `json:"context"`

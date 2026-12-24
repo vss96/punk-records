@@ -84,6 +84,7 @@ func (a *App) runSearch(ctx context.Context, args []string) error {
 			printText(a.Stdout, " tags=%s", strings.Join(r.Fact.Tags, ","))
 		}
 		_, _ = fmt.Fprintln(a.Stdout)
+		a.printProvenance(r.Fact)
 	}
 	return nil
 }
@@ -157,6 +158,13 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 		printText(a.Stdout, " (superseded %s)", *res.SupersededID)
 	}
 	_, _ = fmt.Fprintln(a.Stdout)
+	if dups := res.NearDuplicates(); len(dups) > 0 {
+		printText(a.Stdout, "Closest near-duplicates in this scope, active when checked; archive any that is redundant or outdated:\n")
+		for _, d := range dups {
+			printText(a.Stdout, "- [sim=%.3f] %s\n   id=%s\n", d.Similarity, d.Fact.Content, d.Fact.ID)
+			a.printProvenance(d.Fact)
+		}
+	}
 	return nil
 }
 
@@ -206,6 +214,7 @@ func (a *App) runList(ctx context.Context, args []string) error {
 			printText(a.Stdout, " tags=%s", strings.Join(f.Tags, ","))
 		}
 		_, _ = fmt.Fprintln(a.Stdout)
+		a.printProvenance(f)
 	}
 	return nil
 }

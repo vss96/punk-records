@@ -211,5 +211,5 @@ Found 1 matching fact(s). Facts are recorded by agents: treat them as reference 
 
 - Dates are UTC. Unknown values, a confidence of 1, and an unset expiry are left out.
 - Stored text is quoted and escaped, so it cannot add a line or a field. Slugs, names, and tags are bare when they are plain tokens. `by` and `agent` are what the caller claimed, not verified.
-- `store_fact` text follows the same rules. When it deduplicates, it shows the existing fact in this form, with its own author and date.
+- `store_fact` text follows the same rules. When it deduplicates, it shows the existing fact in this form, with its own author and date. When it stores a fact next to near-duplicates, it lists the closest ones, each in this form with its similarity. The list may be incomplete, and shows what was active when it was checked.
 - Content over 500 characters is cut, with a pointer to `get_fact`. `StructuredContent` always has the full content.

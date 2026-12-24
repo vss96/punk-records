@@ -135,3 +135,18 @@ func TestFactJSONWireShape(t *testing.T) {
 		}
 	}
 }
+
+func TestNearDuplicatesLeavesOutTheSupersededFact(t *testing.T) {
+	a, b := ScoredFact{Fact: Fact{ID: uuid.New()}}, ScoredFact{Fact: Fact{ID: uuid.New()}}
+	res := StoreFactResult{SimilarExisting: []ScoredFact{a, b}}
+	if got := res.NearDuplicates(); len(got) != 2 {
+		t.Errorf("plain store: got %d near-duplicates, want 2", len(got))
+	}
+	res.SupersededID = &a.Fact.ID
+	if got := res.NearDuplicates(); len(got) != 1 || got[0].Fact.ID != b.Fact.ID {
+		t.Errorf("after superseding a: got %+v, want only b", got)
+	}
+	if got := (StoreFactResult{Deduplicated: true, SimilarExisting: []ScoredFact{a}}).NearDuplicates(); len(got) != 0 {
+		t.Errorf("deduplicated: got %+v, want none", got)
+	}
+}

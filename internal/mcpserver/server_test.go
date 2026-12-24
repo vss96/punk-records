@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -205,5 +206,70 @@ func TestMCPServerInstructionsAndToolAnnotations(t *testing.T) {
 				t.Errorf("tool %q DestructiveHint = %v, want %v", tool.Name, tool.Annotations.DestructiveHint, *want.destructive)
 			}
 		}
+	}
+}
+
+// Clients may show the model only the text content, so near-duplicates have to
+// be named there and not just in the structured output.
+func TestStoreFactTextNamesNearDuplicates(t *testing.T) {
+	ctx := context.Background()
+	svc := service.New(memory.New(), embedder.NewLocalHash(256))
+	if _, err := svc.UpsertCompany(ctx, "acme", "Acme Corp"); err != nil {
+		t.Fatalf("UpsertCompany: %v", err)
+	}
+	srv := NewServer(svc, domain.CallerContext{CompanySlug: "acme", User: "alice", Agent: "claude-code"})
+	srvTransport, cliTransport := mcp.NewInMemoryTransports()
+	go func() { _ = srv.Run(ctx, srvTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, cliTransport, nil)
+	if err != nil {
+		t.Fatalf("client.Connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	store := func(extra map[string]any) (string, storeFactOut) {
+		t.Helper()
+		args := map[string]any{"content": "Checkout uses pgxpool max 20 connections", "scope_type": "company", "confidence": 0.6}
+		for k, v := range extra {
+			args[k] = v
+		}
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "store_fact", Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("store_fact: err=%v res=%+v", err, res)
+		}
+		var out storeFactOut
+		raw, _ := json.Marshal(res.StructuredContent)
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal store result: %v", err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text, out
+	}
+	// entry is the start of a near-duplicate's line; the id alone may also
+	// appear as the superseded fact.
+	entry := func(id string) string { return "\n- [company:acme | sim=1.000] (id=" + id + ")" }
+
+	text, first := store(nil)
+	if strings.Contains(text, nearDuplicatesNotice) {
+		t.Errorf("first store reports near-duplicates: %q", text)
+	}
+	text, second := store(nil)
+	if !strings.Contains(text, nearDuplicatesNotice) || !strings.Contains(text, entry(first.Fact.ID)) || !strings.Contains(text, "by=alice agent=claude-code confidence=0.6]") {
+		t.Errorf("second store does not show the first with its provenance: %q", text)
+	}
+
+	text, _ = store(map[string]any{"dedup_mode": "skip"})
+	if !strings.HasPrefix(text, "Deduplicated") || strings.Contains(text, nearDuplicatesNotice) {
+		t.Errorf("skip stored nothing, so it has no near-duplicates to report: %q", text)
+	}
+
+	text, third := store(map[string]any{"supersedes_fact_id": first.Fact.ID})
+	if !strings.Contains(text, entry(second.Fact.ID)) || strings.Contains(text, entry(first.Fact.ID)) {
+		t.Errorf("superseding by id should name only the fact still active: %q", text)
+	}
+
+	text, auto := store(map[string]any{"dedup_mode": "supersede"})
+	left := map[string]string{second.Fact.ID: third.Fact.ID, third.Fact.ID: second.Fact.ID}[auto.SupersededID]
+	if left == "" || !strings.Contains(text, entry(left)) || strings.Contains(text, entry(auto.SupersededID)) {
+		t.Errorf("automatic supersede should name only the fact still active: %q", text)
 	}
 }
