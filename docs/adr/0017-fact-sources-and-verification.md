@@ -1,6 +1,6 @@
 # ADR-0017: Fact Sources and Verification
 
-- **Status**: Proposed (would amend [ADR-0002](0002-weighted-upward-cascade-per-scope-retrieval.md), [ADR-0006](0006-fact-lifecycle-dedup-supersede-and-ttl.md), [ADR-0015](0015-reject-secrets-on-store.md), and [ADR-0016](0016-provenance-in-mcp-result-text.md))
+- **Status**: Accepted (amends [ADR-0002](0002-weighted-upward-cascade-per-scope-retrieval.md), [ADR-0006](0006-fact-lifecycle-dedup-supersede-and-ttl.md), [ADR-0015](0015-reject-secrets-on-store.md), [ADR-0016](0016-provenance-in-mcp-result-text.md))
 - **Date**: 2026-12-24
 
 ## Context
@@ -131,10 +131,7 @@ One migration adds five columns to `facts`: `sources JSONB NOT NULL DEFAULT '[]'
 - **Expire facts nobody verifies**, as Copilot does after 28 days: suits facts about one repository. Decisions and policies stay true for years, and `ttl_hours` covers facts known to be short-lived.
 - **Check commits on the server**: callers couldn't skip it, but it needs credentials for every repository and Git host, rules so that it doesn't reveal private repositories, and handling for rate limits and outages. It would still prove only that the file exists or hasn't changed, not that it supports the fact.
 - **Run the local check inside `punk-mcp`**: saves the agent a command, but a stdio server isn't always started in the repository, and `/mcp` on `punkd` could not offer the same tool.
-
-## Open Question
-
-Is the first source on every search line worth its length, or is a count enough, with the rest in `get_fact`?
+- **Show only a count of sources in search and list lines**: keeps them shorter, but an agent would need a `get_fact` call for each fact to learn where to look.
 
 ## References
 
