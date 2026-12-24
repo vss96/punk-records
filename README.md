@@ -198,6 +198,8 @@ See [Testing](docs/testing.md) for the test layers and how to work with the prop
 
 ## Documentation & ADRs
 
+These pages are also published at <https://vss96.github.io/punk-records/>. To preview the site, with Node.js 22 or newer: `cd website && npm ci && npm run build && npm run preview`.
+
 - [Using Punk Records](docs/guide.md): running `punkd`, modelling your org, connecting agents, and using the tools well
 - [Testing](docs/testing.md)
 - [Domain Context & Invariants](CONTEXT.md)
