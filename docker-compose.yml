@@ -36,6 +36,7 @@ services:
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       OLLAMA_URL: "${OLLAMA_URL:-http://host.docker.internal:11434}"
+      OLLAMA_TASK_PROMPTS: "${OLLAMA_TASK_PROMPTS:-}"
     ports:
       # Loopback only: PUNK_API_KEY is empty by default. Set both to serve other machines.
       - "${PUNK_BIND:-127.0.0.1}:${PUNK_PORT:-8080}:8080"
@@ -89,6 +90,7 @@ services:
       EMBEDDING_MODEL: "${OLLAMA_EMBED_MODEL:-nomic-embed-text}"
       EMBEDDING_DIMENSIONS: "${EMBEDDING_DIMENSIONS:-}"
       OLLAMA_URL: "http://ollama:11434"
+      OLLAMA_TASK_PROMPTS: "${OLLAMA_TASK_PROMPTS:-}"
     ports:
       # Loopback only: PUNK_API_KEY is empty by default. Set both to serve other machines.
       - "${PUNK_BIND:-127.0.0.1}:${PUNK_PORT:-8080}:8080"

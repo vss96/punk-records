@@ -1,0 +1,19 @@
+# Weekly dependency update PRs. golangci-lint and govulncheck are pinned in the
+# Makefile, which Dependabot does not read: bump those by hand. Go modules are
+# left out because every go.mod change also needs `./pleasew puku sync -w`, which
+# Dependabot cannot run, so its PRs would fail the `please` CI job.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Base images in the Dockerfile (golang builder, alpine runtime).
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
