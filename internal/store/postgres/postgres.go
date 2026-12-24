@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -342,7 +343,7 @@ func (s *Store) VerifyFact(ctx context.Context, companyID, id uuid.UUID, v store
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	// Lock the fact, as ArchiveFact does, so one that is retired meanwhile is
-	// seen as such. clock_timestamp, unlike now, is read after any wait.
+	// seen as such.
 	var (
 		status     domain.FactStatus
 		rawSources []byte
@@ -354,10 +355,16 @@ func (s *Store) VerifyFact(ctx context.Context, companyID, id uuid.UUID, v store
 	if err != nil {
 		return nil, mapPGError(err)
 	}
-	var isExpired bool
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(expires_at <= clock_timestamp(), false) FROM facts WHERE id = $1`, id).Scan(&isExpired); err != nil {
+	// clock_timestamp, unlike now, is read after any wait for the lock. It is
+	// read once, so a fact can't be verified after the moment it expired.
+	var (
+		checkedAt time.Time
+		expiresAt *time.Time
+	)
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp(), expires_at FROM facts WHERE id = $1`, id).Scan(&checkedAt, &expiresAt); err != nil {
 		return nil, mapPGError(err)
 	}
+	isExpired := expiresAt != nil && !expiresAt.After(checkedAt)
 	var sources []domain.Source
 	if err := json.Unmarshal(rawSources, &sources); err != nil {
 		return nil, fmt.Errorf("fact %s sources: %w", id, err)
@@ -367,10 +374,10 @@ func (s *Store) VerifyFact(ctx context.Context, companyID, id uuid.UUID, v store
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE facts
-		SET last_verified_at = clock_timestamp(), last_verified_by = $1, last_verified_agent = $2,
+		SET last_verified_at = $6, last_verified_by = $1, last_verified_agent = $2,
 		    last_verified_commits = last_verified_commits || $3::jsonb
 		WHERE id = $4 AND company_id = $5
-	`, v.By, v.Agent, commitBytes, id, companyID); err != nil {
+	`, v.By, v.Agent, commitBytes, id, companyID, checkedAt); err != nil {
 		return nil, mapPGError(err)
 	}
 	f, err := scanFact(tx.QueryRow(ctx, `SELECT `+factColumns+` FROM facts f `+factJoins+` WHERE f.id = $1`, id))

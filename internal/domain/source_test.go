@@ -15,7 +15,7 @@ const testCommit = "0123456789abcdef0123456789abcdef01234567"
 func TestParseRepoMakesFormsOfOneRemoteEqual(t *testing.T) {
 	for _, raw := range []string{
 		"github.com/acme/app", "GitHub.com/acme/app/", " github.com/acme/app.git ",
-		"https://github.com/acme/app", "https://github.com/acme/app.git/", "https://github.com:443/acme/app.git",
+		"https://github.com/acme/app", "https://github.com/acme/app.git/", "github.com/acme/app.git.git", "https://github.com:443/acme/app.git",
 		"https://token@github.com/acme/app.git", "http://github.com/acme/app",
 		"git@github.com:acme/app.git", "github.com:acme/app", "ssh://git@github.com/acme/app.git",
 		"ssh://git@github.com:22/acme/app", "git://github.com/acme/app",
@@ -77,6 +77,7 @@ func TestParseSource(t *testing.T) {
 		"line break":          file("a\nb.go", testCommit),
 		"NUL":                 file("a\x00", testCommit),
 		"not UTF-8":           file("a\xff", testCommit),
+		"long once escaped":   {URL: "https://wiki.test/" + strings.Repeat("é", 200)},
 		"long path":           file(strings.Repeat("a", 1025), testCommit),
 		"other scheme":        {URL: "javascript:alert(1)"},
 		"file URL":            {URL: "file:///etc/passwd"},

@@ -160,7 +160,11 @@ func sourceLabel(s domain.Source, commitLen int) string {
 	if !s.IsFile() {
 		return token(s.URL)
 	}
-	return token(s.Repo) + ":" + token(s.Path) + "@" + token(s.Commit[:min(commitLen, len(s.Commit))])
+	file := token(s.Path)
+	if s.Path != strings.TrimSpace(s.Path) { // token would trim it to another file's name
+		file = quote(s.Path)
+	}
+	return token(s.Repo) + ":" + file + "@" + token(s.Commit[:min(commitLen, len(s.Commit))])
 }
 
 func scopeLabel(f domain.Fact) string {

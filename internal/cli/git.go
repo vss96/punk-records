@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/vss96/punk-records/internal/domain"
@@ -16,18 +17,22 @@ import (
 // never through a shell, and never contacts a remote.
 type gitDir string
 
-func (d gitDir) run(ctx context.Context, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", string(d)}, args...)...)
-	for _, kv := range os.Environ() {
-		// Set inside a hook, these would point git at another repository than d.
+// gitEnv is the environment without the variables that, set inside a hook,
+// would point git at another repository than the directory it runs in.
+func gitEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		switch name, _, _ := strings.Cut(kv, "="); name {
 		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE":
-		default:
-			cmd.Env = append(cmd.Env, kv)
+			return true
 		}
-	}
-	// Without this, a partial clone fetches the objects it lacks.
-	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
+		return false
+	})
+}
+
+func (d gitDir) run(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", string(d)}, args...)...)
+	// Without the first, a partial clone fetches the objects it lacks.
+	cmd.Env = append(gitEnv(), "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -127,7 +132,8 @@ func (d gitDir) commit(ctx context.Context, rev string) (string, error) {
 // object returns the ID of what path holds at commit, or "" if nothing is there.
 func (d gitDir) object(ctx context.Context, commit, path string) (string, error) {
 	// Unlike rev-parse commit:path, this tells a missing path from a failure.
-	out, err := d.run(ctx, "ls-tree", "-z", "--full-tree", commit, "--", path)
+	// A path such as ":(top)x" is a file name here, not a pathspec.
+	out, err := d.run(ctx, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", path)
 	if err != nil {
 		return "", err
 	}

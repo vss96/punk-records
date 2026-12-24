@@ -22,6 +22,7 @@ const repoName = "github.com/acme/app"
 func (r testRepo) git(dir string, args ...string) string {
 	r.t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Env = gitEnv() // else a test run inside a hook would commit to the caller's repository
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		r.t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -65,7 +66,7 @@ func newTestRepo(t *testing.T) (testRepo, string) {
 	}
 	r := testRepo{t: t, remote: filepath.Join(t.TempDir(), "remote"), clone: filepath.Join(t.TempDir(), "clone")}
 	r.git(".", "init", "-q", "-b", "main", r.remote)
-	first := r.commit(map[string]string{"db/pool.go": "max = 20\n", "odd $(touch pwned) name": "x\n", "other.go": "1\n"})
+	first := r.commit(map[string]string{"db/pool.go": "max = 20\n", "odd $(touch pwned) name": "x\n", "other.go": "1\n", ":(literal)x": "x\n", " spaced.go": "x\n"})
 	r.git(".", "clone", "-q", r.remote, r.clone)
 	r.git(r.clone, "remote", "set-url", "origin", "git@github.com:acme/app.git")
 	return r, first
@@ -173,6 +174,12 @@ func TestCLIVerify(t *testing.T) {
 	want("a file added later", store("cited too early", src("db/new.go", first)), sourceMissing)
 	odd := store("odd file name", src("odd $(touch pwned) name", first))
 	want("a path with shell syntax", odd, sourceUnchanged)
+	want("a path with pathspec syntax", store("pathspec file name", src(":(literal)x", first)), sourceUnchanged)
+	spaced := store("spaced file name", src(" spaced.go", first))
+	want("a path with a leading space", spaced, sourceUnchanged)
+	if out := ok("verify", spaced, "--repo-dir", repo.clone); !strings.Contains(out, "app: spaced.go@") {
+		t.Errorf("the path lost its space: %q", out)
+	}
 	if _, err := os.Stat(filepath.Join(repo.clone, "pwned")); err == nil {
 		t.Error("a stored path ran a command")
 	}

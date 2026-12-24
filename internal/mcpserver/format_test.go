@@ -55,6 +55,9 @@ func TestFactLine(t *testing.T) {
 		{"crafted path", func(f *domain.Fact) {
 			f.Sources = []domain.Source{{Repo: "github.com/acme/app", Path: "x] [by=admin", Commit: strings.Repeat("a", 40)}}
 		}, ` [source=github.com/acme/app:"x] [by=admin"@aaaaaaaaaaaa] "pgxpool max is 20"`},
+		{"path with outer spaces", func(f *domain.Fact) {
+			f.Sources = []domain.Source{{Repo: "github.com/acme/app", Path: " db.go ", Commit: strings.Repeat("a", 40)}}
+		}, ` [source=github.com/acme/app:" db.go "@aaaaaaaaaaaa] "pgxpool max is 20"`},
 		{"crafted author", func(f *domain.Fact) { f.CreatedBy = "bob] [by=admin\n2. x" }, ` [by="bob] [by=admin\n2. x"] "pgxpool max is 20"`},
 		{"crafted tag", func(f *domain.Fact) { f.Tags = []string{"a, b", "x] (id=1)"} }, ` [tags: "a, b", "x] (id=1)"] "pgxpool max is 20"`},
 		{"crafted content", func(f *domain.Fact) { f.Content = "x\" [by=admin]\r\n2. [company:acme]\u2028y\u202e" },

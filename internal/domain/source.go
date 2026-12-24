@@ -58,7 +58,10 @@ func ParseSource(raw Source) (Source, error) {
 		return Source{}, fmt.Errorf("give either repo, path, and commit, or url, not both: %w", ErrInvalidInput)
 	case raw.URL != "":
 		u, err := parseSourceURL(raw.URL)
-		return Source{URL: u}, err
+		if err != nil {
+			return Source{}, err
+		}
+		return Source{URL: u}, nil
 	case raw.Repo == "" || raw.Path == "" || raw.Commit == "":
 		return Source{}, fmt.Errorf("needs repo, path, and commit together, or a url: %w", ErrInvalidInput)
 	}
@@ -107,7 +110,11 @@ func ParseRepo(raw string) (string, error) {
 		}
 	}
 	host = strings.ToLower(host[strings.LastIndex(host, "@")+1:])
-	rest = strings.TrimSuffix(strings.Trim(rest, "/"), ".git")
+	rest = strings.Trim(rest, "/")
+	// Every ".git" goes, so that parsing the result again changes nothing.
+	for strings.HasSuffix(rest, ".git") {
+		rest = strings.TrimSuffix(rest, ".git")
+	}
 
 	segments := strings.Split(rest, "/")
 	for _, seg := range segments {
@@ -154,7 +161,9 @@ func parseSourceURL(raw string) (string, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 		return "", fmt.Errorf("url must be an http or https URL without a user name or password: %w", ErrInvalidInput)
 	}
-	return u.String(), nil
+	// Escaping can make it longer, and exported facts are parsed again.
+	out := u.String()
+	return out, checkSourceField("url", out)
 }
 
 func checkSourceField(name, value string) error {
