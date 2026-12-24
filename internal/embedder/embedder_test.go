@@ -168,7 +168,7 @@ func TestOllamaProvider(t *testing.T) {
 		})
 	})
 
-	p, err := NewOllama("http://ollama.mock", "nomic-embed-text", 2, httpClient)
+	p, err := NewOllama("http://ollama.mock", "nomic-embed-text", 2, true, httpClient)
 	if err != nil {
 		t.Fatalf("NewOllama: %v", err)
 	}
@@ -178,6 +178,93 @@ func TestOllamaProvider(t *testing.T) {
 	}
 	if emb.Dim() != 2 {
 		t.Fatalf("got dim %d, want 2", emb.Dim())
+	}
+}
+
+// TestOllamaTaskPrompts checks the text each task sends to Ollama and the
+// model name its embeddings are stored under (ADR-0013).
+func TestOllamaTaskPrompts(t *testing.T) {
+	cases := []struct {
+		name      string
+		model     string
+		prompts   bool
+		wantLabel string
+		wantQuery string
+		wantDoc   string
+	}{
+		{"nomic", "nomic-embed-text", true, "nomic-embed-text+prompts-v1", "search_query: pool size", "search_document: pool size"},
+		{"nomic tagged and namespaced", "registry.ollama.ai/library/Nomic-Embed-Text:v1.5", true,
+			"registry.ollama.ai/library/Nomic-Embed-Text:v1.5+prompts-v1", "search_query: pool size", "search_document: pool size"},
+		{"query-only prompt", "mxbai-embed-large:335m", true, "mxbai-embed-large:335m+prompts-v1",
+			"Represent this sentence for searching relevant passages: pool size", "pool size"},
+		{"embeddinggemma", "embeddinggemma", true, "embeddinggemma+prompts-v1",
+			"task: search result | query: pool size", "title: none | text: pool size"},
+		{"qwen3", "qwen3-embedding:0.6b", true, "qwen3-embedding:0.6b+prompts-v1",
+			"Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:pool size", "pool size"},
+		{"pinned by digest", "nomic-embed-text@sha256:0a109f422b47", true, "nomic-embed-text@sha256:0a109f422b47+prompts-v1",
+			"search_query: pool size", "search_document: pool size"},
+		{"nomic v2", "nomic-embed-text-v2-moe", true, "nomic-embed-text-v2-moe+prompts-v1", "search_query: pool size", "search_document: pool size"},
+		{"arctic embed 2", "snowflake-arctic-embed2:568m", true, "snowflake-arctic-embed2:568m+prompts-v1", "query: pool size", "pool size"},
+		{"symmetric model", "all-minilm", true, "all-minilm", "pool size", "pool size"},
+		{"lookalike name", "nomic-embed-text-v1.5-custom", true, "nomic-embed-text-v1.5-custom", "pool size", "pool size"},
+		{"hugging face repo named like a listed model", "hf.co/acme/nomic-embed-text:Q4_K_M", true,
+			"hf.co/acme/nomic-embed-text:Q4_K_M", "pool size", "pool size"},
+		{"hugging face long host", "huggingface.co/acme/Nomic-Embed-Text", true,
+			"huggingface.co/acme/Nomic-Embed-Text", "pool size", "pool size"},
+		{"prompts disabled", "nomic-embed-text", false, "nomic-embed-text", "pool size", "pool size"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotModel, gotInput string
+			client := newHandlerClient(func(w http.ResponseWriter, r *http.Request) {
+				var req ollamaEmbedRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatalf("decode request: %v", err)
+				}
+				gotModel, gotInput = req.Model, req.Input
+				_ = json.NewEncoder(w).Encode(map[string]any{"embeddings": [][]float32{{0.6, 0.8}}})
+			})
+			p, err := NewOllama("http://ollama.mock", tc.model, 2, tc.prompts, client)
+			if err != nil {
+				t.Fatalf("NewOllama: %v", err)
+			}
+			if p.Model() != tc.wantLabel {
+				t.Errorf("Model() = %q, want %q", p.Model(), tc.wantLabel)
+			}
+			for task, want := range map[TaskType]string{TaskQuery: tc.wantQuery, TaskDocument: tc.wantDoc} {
+				emb, err := p.Embed(context.Background(), "  pool size ", task)
+				if err != nil {
+					t.Fatalf("Embed %s: %v", task, err)
+				}
+				if gotInput != want {
+					t.Errorf("%s input = %q, want %q", task, gotInput, want)
+				}
+				// Ollama always gets the model it runs, never the stored label.
+				if gotModel != tc.model {
+					t.Errorf("%s request model = %q, want %q", task, gotModel, tc.model)
+				}
+				if emb.Model() != tc.wantLabel {
+					t.Errorf("%s embedding model = %q, want %q", task, emb.Model(), tc.wantLabel)
+				}
+			}
+		})
+	}
+}
+
+func TestNewPassesOllamaTaskPromptsSetting(t *testing.T) {
+	on, err := New(Config{Provider: "ollama"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if want := defaultOllamaModel + promptsLabelSuffix; on.Model() != want {
+		t.Errorf("default ollama Model() = %q, want %q", on.Model(), want)
+	}
+	off, err := New(Config{Provider: "ollama", DisableOllamaTaskPrompts: true})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if off.Model() != defaultOllamaModel {
+		t.Errorf("ollama without task prompts Model() = %q, want %q", off.Model(), defaultOllamaModel)
 	}
 }
 
@@ -201,7 +288,7 @@ func TestOllamaDefaultDimensionsByModel(t *testing.T) {
 		{"custom-unknown-model", 768},
 	}
 	for _, tc := range cases {
-		e, err := NewOllama("http://ollama.mock", tc.model, 0, nil)
+		e, err := NewOllama("http://ollama.mock", tc.model, 0, true, nil)
 		if err != nil {
 			t.Fatalf("NewOllama(%q): %v", tc.model, err)
 		}

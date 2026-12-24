@@ -1,4 +1,6 @@
+# Keep the build context to what the image build needs.
 .git
+.github
 .env
 .plzconfig.local
 .worktrees
