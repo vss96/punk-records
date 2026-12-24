@@ -37,6 +37,8 @@ This document defines the ubiquitous domain language, structural invariants, and
 6. **Immutable Supersede Trail**: Archiving a superseded fact is `ErrConflict`, so the trail is never overwritten. Superseding a fact executes inside a single transaction (`Store.InsertFact` with `supersedeID`), inserting the new fact and marking the prior fact `status = 'superseded'` with `superseded_by = new.id`. The prior fact must be in the new fact's exact scope, else `ErrInvalidInput` ([ADR-0014](docs/adr/0014-supersede-only-within-the-same-scope.md)). Only an `active` fact can be superseded: superseding a superseded or archived fact is `ErrConflict` and stores nothing, so `superseded_by` is written once and each fact has at most one replacement, even under concurrent writers (the PostgreSQL store locks the prior row with `SELECT ... FOR UPDATE`).
 7. **Stores Are Interchangeable**: Every `store.Store` passes the contract in `internal/store/storetest`, including deterministic ordering (`created_at` newest first, then `id`) and the same default limits. See [docs/testing.md](docs/testing.md).
 
+8. **No Recognisable Secrets**: `StoreFactInput.RejectSecrets` returns `ErrInvalidInput` when the content, summary, tags, or metadata hold a known credential format or a URL password. `Service.StoreFact` applies it to every write path before the embedder or the store sees the fact, and errors never repeat the value. See [ADR-0015](docs/adr/0015-reject-secrets-on-store.md).
+
 ## Package & Entrypoint Map
 
 | Path | Responsibility |

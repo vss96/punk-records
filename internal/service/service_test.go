@@ -477,3 +477,53 @@ func TestSupersedeLosingARaceIsAConflict(t *testing.T) {
 		t.Errorf("active facts = %d, %v; want none: both writes lost the race and stored nothing", len(active), err)
 	}
 }
+
+// countingEmbedder counts the texts handed to the embedding provider.
+type countingEmbedder struct {
+	embedder.Embedder
+	calls int
+}
+
+func (e *countingEmbedder) Embed(ctx context.Context, text string, task embedder.TaskType) (domain.Embedding, error) {
+	e.calls++
+	return e.Embedder.Embed(ctx, text, task)
+}
+
+// A fact holding a secret reaches neither the embedding provider nor the store,
+// whichever field holds it.
+func TestStoreFactRejectsSecretsBeforeEmbedding(t *testing.T) {
+	ctx := context.Background()
+	svc := setupTestService(t)
+	emb := &countingEmbedder{Embedder: svc.embedder}
+	svc.embedder = emb
+	caller := domain.CallerContext{CompanySlug: "acme", TeamSlug: "checkout"}
+	token := "ghp" + "_" + strings.Repeat("a1B2c3", 6) // split so secret scanners ignore this file
+
+	for field, in := range map[string]domain.StoreFactInput{
+		"content":            {Content: "deploy with " + token},
+		"summary":            {Content: "ok", Summary: token},
+		"tags[0]":            {Content: "ok", Tags: []string{token}},
+		"metadata.ci.token":  {Content: "ok", Metadata: map[string]any{"ci": map[string]any{"token": token}}},
+		"a key in metadata":  {Content: "ok", Metadata: map[string]any{token: true}},
+		"metadata.tokens[0]": {Content: "ok", Metadata: map[string]any{"tokens": []any{token}}},
+	} {
+		in.Context = caller
+		_, err := svc.StoreFact(ctx, in)
+		if !errors.Is(err, domain.ErrInvalidInput) || !strings.HasPrefix(err.Error(), field+" contains a GitHub token") {
+			t.Errorf("%s: got %v, want ErrInvalidInput naming the field and kind", field, err)
+		}
+		if err != nil && strings.Contains(err.Error(), token) {
+			t.Errorf("%s: error leaks the token: %v", field, err)
+		}
+	}
+	if emb.calls != 0 {
+		t.Errorf("embedder was called %d times for rejected facts, want 0", emb.calls)
+	}
+	listed, err := svc.ListFacts(ctx, domain.ListFactsInput{Context: caller})
+	if err != nil || len(listed) != 0 {
+		t.Errorf("rejected facts were stored: %v, %v", listed, err)
+	}
+	if _, err := svc.StoreFact(ctx, domain.StoreFactInput{Context: caller, Content: "The deploy token lives in vault at kv/ci/github"}); err != nil || emb.calls != 1 {
+		t.Errorf("a reference to a secret: err %v, %d embedder calls; want it stored with 1", err, emb.calls)
+	}
+}

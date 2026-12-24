@@ -18,6 +18,7 @@ This directory documents the key architectural decisions made when designing **P
 | [0012](0012-deepened-store-and-embedder-seams.md) | Deepened Store, Embedder, and HTTP Client Seams | Accepted (amends 0002, 0004, 0008) | 2026-12-13 | Return `domain.Embedding` directly from `embedder.Embedder`, move slug-keyed org + `ResolveContext` + `Close` behind `store.Store`, unify `Store.Search`, and enforce full `api.Client` parity. |
 | [0013](0013-ollama-task-prompts-and-prompted-model-labels.md) | Ollama Task Prompts and Prompted Model Labels | Accepted (amends 0004) | 2026-12-19 | Add each Ollama retrieval model's documented query/document prompts, store those embeddings under `<model>+prompts-v1` so they never mix with unprompted ones, and let `OLLAMA_TASK_PROMPTS=false` keep the old behaviour. |
 | [0014](0014-supersede-only-within-the-same-scope.md) | Supersede Only Within the Same Scope | Accepted (amends 0006, 0010) | 2026-12-21 | A fact can be superseded only by a new fact in its exact scope (`400` otherwise), in line with automatic dedup; archive by ID stays company-wide. |
+| [0015](0015-reject-secrets-on-store.md) | Reject Secrets on Store | Accepted | 2026-12-22 | `StoreFact` rejects facts holding a known credential format or a URL password (`400`) before embedding; the error names the field and kind, never the value. |
 
 ## Convention
 
