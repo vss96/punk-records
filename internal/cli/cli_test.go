@@ -644,3 +644,40 @@ func TestCLIImportStaysInTheOperatorsCompany(t *testing.T) {
 		})
 	}
 }
+
+func TestCLITextShowsProvenanceAndNearDuplicates(t *testing.T) {
+	ctx := context.Background()
+	app, stdout, stderr := newTestApp(t, "", map[string]string{"PUNK_COMPANY": "acme", "PUNK_USER": "alice"})
+	run := func(args ...string) string {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		if code := app.Run(ctx, args); code != 0 {
+			t.Fatalf("%v: code=%d err=%q", args, code, stderr)
+		}
+		return stdout.String()
+	}
+	app.Stdin = strings.NewReader("company: {slug: acme, name: Acme}\n")
+	run("org", "apply", "-f", "-")
+
+	store := []string{"store", "--scope", "company", "--confidence", "0.6", "Checkout uses pgxpool\x1b[2J max 20"}
+	const notice = "Closest near-duplicates"
+	first := run(store...)
+	if strings.Contains(first, notice) {
+		t.Errorf("first store reports near-duplicates: %q", first)
+	}
+	firstID := strings.Fields(first)[1]
+	second := run(store...)
+	if !strings.Contains(second, notice) || !strings.Contains(second, "\n   id="+firstID+"\n   created=") || strings.Contains(second, "\x1b") {
+		t.Errorf("second store should show the first, escaped: %q", second)
+	}
+	if out := run(append(store, "--dedup", "skip")...); strings.Contains(out, notice) {
+		t.Errorf("skip stored nothing: %q", out)
+	}
+	for _, args := range [][]string{{"search", "checkout pgxpool"}, {"list", "--scope", "company"}} {
+		out := run(args...)
+		if !strings.Contains(out, "\n   created=") || !strings.Contains(out, " by=alice") || !strings.Contains(out, " confidence=0.6\n") {
+			t.Errorf("%v lacks provenance: %q", args, out)
+		}
+	}
+}

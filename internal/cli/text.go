@@ -6,8 +6,11 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/vss96/punk-records/internal/domain"
 )
 
 // printText writes text meant for a person. Stored facts, org names, server
@@ -33,6 +36,40 @@ func isPlainNumber(arg any) bool {
 	}
 	v := reflect.ValueOf(arg)
 	return v.CanInt() || v.CanUint() || v.CanFloat()
+}
+
+// printProvenance prints a line with what tells a reader how far to trust f,
+// leaving out what is unknown, or no line if nothing is known.
+func (a *App) printProvenance(f domain.Fact) {
+	var parts []string
+	add := func(key, value string) {
+		if value != "" {
+			parts = append(parts, key+"="+value)
+		}
+	}
+	if !f.CreatedAt.IsZero() {
+		add("created", f.CreatedAt.UTC().Format(time.DateOnly))
+	}
+	add("by", nameLabel(f.CreatedBy))
+	add("agent", nameLabel(f.SourceAgent))
+	if f.Confidence > 0 && f.Confidence < domain.DefaultConfidence {
+		add("confidence", strconv.FormatFloat(float64(f.Confidence), 'g', -1, 32))
+	}
+	if f.ExpiresAt != nil {
+		add("expires", f.ExpiresAt.UTC().Format("2006-01-02T15:04Z"))
+	}
+	if len(parts) > 0 {
+		printText(a.Stdout, "   %s\n", strings.Join(parts, " "))
+	}
+}
+
+// nameLabel quotes a name that could pass itself off as another field.
+func nameLabel(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.ContainsFunc(s, unicode.IsSpace) || strings.ContainsAny(s, `="`) {
+		return strconv.Quote(s)
+	}
+	return s
 }
 
 // escapeText replaces control, bidi, and invisible characters, and bytes that
