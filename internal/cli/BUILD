@@ -27,6 +27,7 @@ go_test(
     deps = [
         ":cli",
         "//internal/api",
+        "//internal/domain",
         "//internal/embedder",
         "//internal/service",
         "//internal/store/memory",

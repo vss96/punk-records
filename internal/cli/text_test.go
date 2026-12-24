@@ -1,6 +1,22 @@
 package cli
 
-import "testing"
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vss96/punk-records/internal/domain"
+)
+
+func TestPrintTextKeepsNumbersAndEscapesTheRest(t *testing.T) {
+	var sb strings.Builder
+	printText(&sb, "%d %d %.2f %.1f %s %v %s",
+		int64(-3), uint8(7), float32(0.5), domain.Confidence(0.7), 2*time.Second, errors.New("a\x1b"), domain.ScopeType("b\n"))
+	if got, want := sb.String(), `-3 7 0.50 0.7 2s a\x1b b\n`; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
 
 func TestEscapeText(t *testing.T) {
 	for _, tc := range []struct{ name, in, want string }{

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"reflect"
 	"strconv"
 	"strings"
 	"unicode"
@@ -16,13 +17,22 @@ import (
 // data and don't go through here.
 func printText(w io.Writer, format string, args ...any) {
 	for i, arg := range args {
-		switch arg.(type) {
-		case int, float64:
-		default:
+		if !isPlainNumber(arg) {
 			args[i] = escapeText(fmt.Sprint(arg))
 		}
 	}
 	_, _ = fmt.Fprintf(w, format, args...)
+}
+
+// isPlainNumber reports whether arg is a number, of a named type or not, that
+// fmt prints as digits. A type that formats itself could print anything.
+func isPlainNumber(arg any) bool {
+	switch arg.(type) {
+	case fmt.Formatter, fmt.Stringer, error:
+		return false
+	}
+	v := reflect.ValueOf(arg)
+	return v.CanInt() || v.CanUint() || v.CanFloat()
 }
 
 // escapeText replaces control, bidi, and invisible characters, and bytes that
