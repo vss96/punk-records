@@ -7,6 +7,7 @@ go_library(
         "org.go",
         "scope.go",
         "secret.go",
+        "source.go",
     ],
     visibility = [
         "//e2e:all",
@@ -34,6 +35,7 @@ go_test(
         "org_test.go",
         "scope_test.go",
         "secret_test.go",
+        "source_test.go",
     ],
     deps = [
         ":domain",

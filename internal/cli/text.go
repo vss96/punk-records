@@ -58,10 +58,30 @@ func (a *App) printProvenance(f domain.Fact) {
 	if f.ExpiresAt != nil {
 		add("expires", f.ExpiresAt.UTC().Format("2006-01-02T15:04Z"))
 	}
+	if f.LastVerifiedAt != nil {
+		add("verified", f.LastVerifiedAt.UTC().Format(time.DateOnly))
+	}
+	if n := len(f.Sources); n > 0 {
+		first := sourceLabel(f.Sources[0])
+		if n > 1 {
+			first += fmt.Sprintf(" (+%d more)", n-1)
+		}
+		add("source", first)
+	}
 	if len(parts) > 0 {
 		printText(a.Stdout, "   %s\n", strings.Join(parts, " "))
 	}
 }
+
+// sourceLabel renders s as repo:path@commit with a short commit, or as its URL.
+func sourceLabel(s domain.Source) string {
+	if !s.IsFile() {
+		return nameLabel(s.URL)
+	}
+	return nameLabel(s.Repo + ":" + s.Path + "@" + shortCommit(s.Commit))
+}
+
+func shortCommit(commit string) string { return commit[:min(12, len(commit))] }
 
 // nameLabel quotes a name that could pass itself off as another field.
 func nameLabel(s string) string {

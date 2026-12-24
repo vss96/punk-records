@@ -2,6 +2,8 @@ package store
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -91,6 +93,24 @@ func CheckSupersedable(id uuid.UUID, scope domain.Scope, status domain.FactStatu
 	}
 	if status != domain.StatusActive {
 		return fmt.Errorf("supersedes_fact_id %s is %s, not active: %w", id, status, domain.ErrConflict)
+	}
+	return nil
+}
+
+// CheckVerifiable reports why VerifyFact may not verify the fact id. A retired
+// or expired fact is ErrConflict. A commit for a repository that none of its
+// file sources names is ErrInvalidInput: nothing would ever compare with it.
+func CheckVerifiable(id uuid.UUID, status domain.FactStatus, expired bool, sources []domain.Source, commits map[string]string) error {
+	if status != domain.StatusActive {
+		return fmt.Errorf("fact %s is %s, not active, so it cannot be verified: %w", id, status, domain.ErrConflict)
+	}
+	if expired {
+		return fmt.Errorf("fact %s has expired, so it cannot be verified; store it again if it still holds: %w", id, domain.ErrConflict)
+	}
+	for _, repo := range slices.Sorted(maps.Keys(commits)) {
+		if !slices.ContainsFunc(sources, func(s domain.Source) bool { return s.Repo == repo }) {
+			return fmt.Errorf("commits names %s, which no file source of fact %s is in: %w", repo, id, domain.ErrInvalidInput)
+		}
 	}
 	return nil
 }

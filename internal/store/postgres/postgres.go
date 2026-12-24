@@ -169,7 +169,8 @@ const factColumns = `f.id, f.company_id, f.scope_type, f.team_id, f.unit_id, f.f
 		f.content, f.summary, f.tags, f.metadata,
 		f.source_session_id, f.source_agent, f.created_by,
 		f.confidence, f.status, f.superseded_by, f.expires_at,
-		f.embedding_model, f.embedding_dim, f.created_at, f.updated_at`
+		f.embedding_model, f.embedding_dim, f.created_at, f.updated_at,
+		f.sources, f.last_verified_at, f.last_verified_by, f.last_verified_agent, f.last_verified_commits`
 
 // factJoins resolves the scope slug for factColumns.
 const factJoins = `JOIN companies co ON co.id = f.company_id
@@ -196,6 +197,14 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 	if tags == nil {
 		tags = []string{}
 	}
+	sourceBytes := []byte("[]")
+	if len(nf.Sources) > 0 {
+		b, err := json.Marshal(nf.Sources)
+		if err != nil {
+			return nil, fmt.Errorf("marshal sources: %w", err)
+		}
+		sourceBytes = b
+	}
 	teamID, unitID, functionID := nf.Scope.Columns()
 
 	tx, err := s.pool.Begin(ctx)
@@ -211,13 +220,13 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 			content, summary, tags, metadata,
 			source_session_id, source_agent, created_by,
 			confidence, status, expires_at,
-			embedding, embedding_model, embedding_dim
+			embedding, embedding_model, embedding_dim, sources
 		) VALUES (
 			$1, $2, $3, $4, $5,
 			$6, $7, $8, $9,
 			$10, $11, $12,
 			$13, 'active', $14,
-			$15, $16, $17
+			$15, $16, $17, $18
 		)
 		RETURNING id
 	`,
@@ -225,7 +234,7 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 		nf.Content, nf.Summary, tags, metaBytes,
 		nf.SourceSessionID, nf.SourceAgent, nf.CreatedBy,
 		float32(nf.Confidence), nf.ExpiresAt,
-		pgvector.NewVector(nf.Embedding.Vector()), nf.Embedding.Model(), nf.Embedding.Dim(),
+		pgvector.NewVector(nf.Embedding.Vector()), nf.Embedding.Model(), nf.Embedding.Dim(), sourceBytes,
 	).Scan(&id)
 	if err != nil {
 		return nil, mapPGError(err)
@@ -316,6 +325,64 @@ func (s *Store) ArchiveFact(ctx context.Context, companyID, id uuid.UUID) error 
 	return tx.Commit(ctx)
 }
 
+func (s *Store) VerifyFact(ctx context.Context, companyID, id uuid.UUID, v store.Verification) (*domain.Fact, error) {
+	commits := v.Commits
+	if commits == nil {
+		commits = map[string]string{}
+	}
+	commitBytes, err := json.Marshal(commits)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Lock the fact, as ArchiveFact does, so one that is retired meanwhile is
+	// seen as such. clock_timestamp, unlike now, is read after any wait.
+	var (
+		status     domain.FactStatus
+		rawSources []byte
+	)
+	err = tx.QueryRow(ctx, `SELECT status, sources FROM facts WHERE id = $1 AND company_id = $2 FOR UPDATE`, id, companyID).Scan(&status, &rawSources)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
+	}
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	var isExpired bool
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(expires_at <= clock_timestamp(), false) FROM facts WHERE id = $1`, id).Scan(&isExpired); err != nil {
+		return nil, mapPGError(err)
+	}
+	var sources []domain.Source
+	if err := json.Unmarshal(rawSources, &sources); err != nil {
+		return nil, fmt.Errorf("fact %s sources: %w", id, err)
+	}
+	if err := store.CheckVerifiable(id, status, isExpired, sources, v.Commits); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE facts
+		SET last_verified_at = clock_timestamp(), last_verified_by = $1, last_verified_agent = $2,
+		    last_verified_commits = last_verified_commits || $3::jsonb
+		WHERE id = $4 AND company_id = $5
+	`, v.By, v.Agent, commitBytes, id, companyID); err != nil {
+		return nil, mapPGError(err)
+	}
+	f, err := scanFact(tx.QueryRow(ctx, `SELECT `+factColumns+` FROM facts f `+factJoins+` WHERE f.id = $1`, id))
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
+
 func (s *Store) ListFacts(ctx context.Context, filter store.ListFilter) ([]domain.Fact, error) {
 	status := filter.Status
 	if status == "" {
@@ -379,7 +446,7 @@ func (s *Store) Search(ctx context.Context, params store.SearchQuery) ([]domain.
 	out := []domain.ScoredFact{}
 	for rows.Next() {
 		var sf domain.ScoredFact
-		if err := scanFactInto(rows, &sf.Fact, &sf.Similarity, &sf.ScopeWeight, &sf.FinalScore); err != nil {
+		if err := scanFactInto(rows, &sf.Fact, &sf.Similarity, &sf.ScopeWeight, &sf.VerificationWeight, &sf.FinalScore); err != nil {
 			return nil, err
 		}
 		out = append(out, sf)
@@ -450,7 +517,7 @@ func searchSQL(params store.SearchQuery, exactMax int) (string, []any, error) {
 	}
 
 	w := params.Weights
-	args = append(args, w.Team, w.Unit, w.Function, w.Company, params.MinSimilarity, limit)
+	args = append(args, w.Team, w.Unit, w.Function, w.Company, params.MinSimilarity, params.UnverifiedWeight, limit)
 	n := len(args)
 	query := fmt.Sprintf(`
 		WITH %s,
@@ -468,13 +535,14 @@ func searchSQL(params store.SearchQuery, exactMax int) (string, []any, error) {
 			FROM candidates c
 			WHERE c.similarity >= $%d
 		)
-		SELECT %s, w.similarity, w.scope_weight, (w.similarity * w.scope_weight) AS final_score
+		SELECT %s, w.similarity, w.scope_weight, v.weight, (w.similarity * w.scope_weight * v.weight) AS final_score
 		FROM weighted w
 		JOIN facts f ON f.id = w.id
+		CROSS JOIN LATERAL (SELECT CASE WHEN f.last_verified_at IS NULL THEN $%d::double precision ELSE 1 END AS weight) v
 		%s
 		ORDER BY final_score DESC, f.created_at DESC, f.id
 		LIMIT $%d
-	`, strings.Join(ctes, ",\n\t\t"), strings.Join(branches, "\n\t\t\tUNION ALL\n\t\t\t"), n-5, n-4, n-3, n-2, n-1, factColumns, factJoins, n)
+	`, strings.Join(ctes, ",\n\t\t"), strings.Join(branches, "\n\t\t\tUNION ALL\n\t\t\t"), n-6, n-5, n-4, n-3, n-2, factColumns, n-1, factJoins, n)
 	return query, args, nil
 }
 
@@ -579,6 +647,7 @@ func scanFactInto(row rowScanner, f *domain.Fact, extra ...any) error {
 		scopeType                  domain.ScopeType
 		teamID, unitID, functionID *uuid.UUID
 		rawMeta                    []byte
+		rawSources, rawCommits     []byte
 		confidence                 float32
 	)
 	dest := []any{
@@ -588,6 +657,7 @@ func scanFactInto(row rowScanner, f *domain.Fact, extra ...any) error {
 		&f.SourceSessionID, &f.SourceAgent, &f.CreatedBy,
 		&confidence, &f.Status, &f.SupersededBy, &f.ExpiresAt,
 		&f.EmbeddingModel, &f.EmbeddingDim, &f.CreatedAt, &f.UpdatedAt,
+		&rawSources, &f.LastVerifiedAt, &f.LastVerifiedBy, &f.LastVerifiedAgent, &rawCommits,
 	}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return err
@@ -608,6 +678,18 @@ func scanFactInto(row rowScanner, f *domain.Fact, extra ...any) error {
 	}
 	if len(f.Tags) == 0 {
 		f.Tags = nil
+	}
+	if err := json.Unmarshal(rawSources, &f.Sources); err != nil {
+		return fmt.Errorf("fact %s sources: %w", f.ID, err)
+	}
+	if len(f.Sources) == 0 {
+		f.Sources = nil
+	}
+	if err := json.Unmarshal(rawCommits, &f.LastVerifiedCommits); err != nil {
+		return fmt.Errorf("fact %s last_verified_commits: %w", f.ID, err)
+	}
+	if len(f.LastVerifiedCommits) == 0 {
+		f.LastVerifiedCommits = nil
 	}
 	return nil
 }

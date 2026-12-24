@@ -3,8 +3,10 @@ go_library(
     srcs = [
         "cli.go",
         "facts.go",
+        "git.go",
         "org.go",
         "text.go",
+        "verify.go",
     ],
     visibility = ["//cmd/punk:all"],
     deps = [
@@ -23,6 +25,7 @@ go_test(
     srcs = [
         "cli_test.go",
         "text_test.go",
+        "verify_test.go",
     ],
     deps = [
         ":cli",

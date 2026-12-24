@@ -88,7 +88,8 @@ func TestSearchesCanUseHNSWIndexUnderGenericPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	cascade, _, err := searchSQL(store.SearchQuery{
-		CompanyID: uuid.New(), Scopes: scopes, Query: query, Tags: []string{"db"}, Weights: domain.DefaultScopeWeights(),
+		UnverifiedWeight: 1,
+		CompanyID:        uuid.New(), Scopes: scopes, Query: query, Tags: []string{"db"}, Weights: domain.DefaultScopeWeights(),
 	}, DefaultExactSearchMaxFacts)
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +186,7 @@ func TestHNSWPathAnswersACrowdedTeam(t *testing.T) {
 		}
 	}
 	query := vec([]float32{1}, 4, 0)
-	q := store.SearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: query,
+	q := store.SearchQuery{UnverifiedWeight: 1, CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: query,
 		MinSimilarity: 0.5, Limit: 5, PerScopeLimit: 5, Weights: domain.DefaultScopeWeights()}
 
 	for iter := range 10 { // past the ~5 executions after which a generic plan can take over
@@ -287,7 +288,7 @@ func TestHNSWPathFallsBackWhenTheIndexComesUpShort(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	q := store.SearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: query,
+	q := store.SearchQuery{UnverifiedWeight: 1, CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: query,
 		MinSimilarity: -1, Limit: 4, PerScopeLimit: 4, Weights: domain.DefaultScopeWeights()}
 
 	exact, err := st.Search(ctx, store.SimilarInScopeQuery(co.ID, team, query, -1, 4))
@@ -327,7 +328,7 @@ func TestExactSearchMaxFactsAtTheInt64Limit(t *testing.T) {
 		Confidence: domain.DefaultConfidence, Embedding: emb}, nil); err != nil {
 		t.Fatal(err)
 	}
-	res, err := st.Search(ctx, store.SearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: emb,
+	res, err := st.Search(ctx, store.SearchQuery{UnverifiedWeight: 1, CompanyID: co.ID, Scopes: []domain.Scope{team}, Query: emb,
 		MinSimilarity: 0.5, Limit: 1, Weights: domain.DefaultScopeWeights()})
 	if err != nil || len(res) != 1 {
 		t.Fatalf("Search (cascade) with the largest threshold: got %d results (%v), want 1", len(res), err)
@@ -435,6 +436,56 @@ func TestArchiveWaitsForAConcurrentSupersede(t *testing.T) {
 	got, err := st.GetFact(ctx, co.ID, target.ID)
 	if err != nil || got.Status != domain.StatusSuperseded || got.SupersededBy == nil || *got.SupersededBy != replacement.ID {
 		t.Fatalf("target = %+v, %v; want still superseded by %s", got, err, replacement.ID)
+	}
+}
+
+// TestVerifyWaitsForAConcurrentSupersede pins the row lock in VerifyFact. Without
+// it, the verification reads the old "active" status, waits only at its UPDATE,
+// and then marks a fact verified that was replaced meanwhile.
+func TestVerifyWaitsForAConcurrentSupersede(t *testing.T) {
+	st := openTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	co, team := newTeam(t, st)
+	emb, err := domain.NewEmbedding("lock-check", []float32{1, 0, 0, 0}, storetest.Dim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(content string) *domain.Fact {
+		f, err := st.InsertFact(ctx, domain.NewFact{CompanyID: co.ID, Scope: team, Content: content,
+			Confidence: domain.DefaultConfidence, Embedding: emb}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	target, replacement := insert("contended"), insert("replacement")
+
+	tx, err := st.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "UPDATE facts SET status = 'superseded', superseded_by = $1 WHERE id = $2", replacement.ID, target.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := st.VerifyFact(ctx, co.ID, target.ID, store.Verification{By: "alice"})
+		done <- err
+	}()
+	waitUntilBlocking(ctx, t, st, tx, done)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-done; !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("verification of a fact superseded meanwhile: want ErrConflict, got %v", err)
+	}
+	got, err := st.GetFact(ctx, co.ID, target.ID)
+	if err != nil || got.Status != domain.StatusSuperseded || got.LastVerifiedAt != nil || got.SupersededBy == nil || *got.SupersededBy != replacement.ID {
+		t.Fatalf("target = %+v, %v; want it superseded by %s and not verified", got, err, replacement.ID)
 	}
 }
 
@@ -603,7 +654,8 @@ func TestHNSWPathFallsBackWhenTheIndexMissesFacts(t *testing.T) {
 		t.Fatalf("Search (similar in scope): got %d results (%v), want the one fact", len(similar), err)
 	}
 	cascade, err := st.Search(ctx, store.SearchQuery{
-		CompanyID: co.ID, Scopes: []domain.Scope{domain.TeamScope(team.ID)}, Query: query,
+		UnverifiedWeight: 1,
+		CompanyID:        co.ID, Scopes: []domain.Scope{domain.TeamScope(team.ID)}, Query: query,
 		MinSimilarity: 0.5, Limit: 1, PerScopeLimit: 1, Weights: domain.DefaultScopeWeights(),
 	})
 	if err != nil || len(cascade) != 1 || cascade[0].Fact.ID != fact.ID {
@@ -663,7 +715,7 @@ func TestHNSWPathRecall(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ann, err := st.Search(ctx, store.SearchQuery{CompanyID: co.ID, Scopes: []domain.Scope{scope}, Query: q,
+		ann, err := st.Search(ctx, store.SearchQuery{UnverifiedWeight: 1, CompanyID: co.ID, Scopes: []domain.Scope{scope}, Query: q,
 			MinSimilarity: -1, Limit: k, PerScopeLimit: k, Weights: domain.DefaultScopeWeights()})
 		if err != nil {
 			t.Fatal(err)

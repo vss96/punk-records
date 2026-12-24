@@ -192,3 +192,67 @@ func TestStoreFactTextQuotesStoredContent(t *testing.T) {
 		}
 	})
 }
+
+func TestVerifyFact(t *testing.T) {
+	cited, checked := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	onBothBackends(t, func(t *testing.T, s *mcp.ClientSession) {
+		type out struct {
+			Fact struct {
+				ID             string            `json:"id"`
+				Sources        []domain.Source   `json:"sources"`
+				LastVerifiedAt string            `json:"last_verified_at"`
+				LastVerifiedBy string            `json:"last_verified_by"`
+				Agent          string            `json:"last_verified_agent"`
+				Commits        map[string]string `json:"last_verified_commits"`
+			} `json:"fact"`
+		}
+		var stored, plain, verified out
+		callOK(t, s, "store_fact", map[string]any{"content": "pgxpool max is 20", "sources": []map[string]any{
+			{"repo": "git@github.com:acme/app.git", "path": "db/pool.go", "commit": cited}, {"url": "https://wiki.test/pool"},
+		}}, &stored)
+		if len(stored.Fact.Sources) != 2 || stored.Fact.Sources[0].Repo != "github.com/acme/app" || stored.Fact.LastVerifiedAt != "" {
+			t.Fatalf("stored = %+v", stored.Fact)
+		}
+
+		// Never verified, both facts match equally; the newer one ranks first.
+		callOK(t, s, "store_fact", map[string]any{"content": "pgxpool max is 20", "dedup_mode": "allow"}, &plain)
+		type results struct {
+			Results []struct {
+				Fact   struct{ ID string }
+				Weight float64 `json:"verification_weight"`
+			}
+		}
+		var before, after results
+		query := map[string]any{"query": "pgxpool max is 20"}
+		callOK(t, s, "search_facts", query, &before)
+		if len(before.Results) != 2 || before.Results[0].Fact.ID != plain.Fact.ID || before.Results[0].Weight != domain.DefaultUnverifiedWeight {
+			t.Fatalf("search before verifying = %+v", before)
+		}
+
+		text := callOK(t, s, "verify_fact", map[string]any{"id": stored.Fact.ID, "commits": map[string]any{"github.com/acme/app": checked}}, &verified)
+		f := verified.Fact
+		if f.LastVerifiedAt == "" || f.LastVerifiedBy != "alice" || f.Agent != "claude-code" || f.Commits["github.com/acme/app"] != checked ||
+			f.Sources[0].Commit != cited || !strings.Contains(text, " verified=") {
+			t.Fatalf("verified = %+v, text %q", f, text)
+		}
+		callOK(t, s, "search_facts", query, &after)
+		if len(after.Results) != 2 || after.Results[0].Fact.ID != stored.Fact.ID || after.Results[0].Weight != 1 {
+			t.Fatalf("search after verifying = %+v, want the verified fact first", after)
+		}
+		// Commits are optional.
+		callOK(t, s, "verify_fact", map[string]any{"id": plain.Fact.ID}, &verified)
+
+		callOK(t, s, "archive_fact", map[string]any{"id": plain.Fact.ID}, &struct{}{})
+		for name, args := range map[string]map[string]any{
+			"archived fact":      {"id": plain.Fact.ID},
+			"bad id":             {"id": "x"},
+			"another company":    {"id": stored.Fact.ID, "company": "globex"},
+			"short commit":       {"id": stored.Fact.ID, "commits": map[string]any{"github.com/acme/app": "abc"}},
+			"uncited repository": {"id": stored.Fact.ID, "commits": map[string]any{"github.com/acme/lib": checked}},
+		} {
+			if res, text := callTool(t, s, "verify_fact", args); !res.IsError {
+				t.Errorf("%s: want a tool error, got %q", name, text)
+			}
+		}
+	})
+}

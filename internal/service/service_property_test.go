@@ -156,8 +156,10 @@ func TestSearchResultsAreWellFormed(t *testing.T) {
 				t.Fatalf("result %d similarity %v below floor %v", i, r.Similarity, minSim)
 			case r.ScopeWeight != weights.WeightFor(f.Scope.Type()):
 				t.Fatalf("result %d weight %v, want %v", i, r.ScopeWeight, weights.WeightFor(f.Scope.Type()))
-			case math.Abs(r.FinalScore-r.Similarity*r.ScopeWeight) > 1e-12:
-				t.Fatalf("result %d final score %v != %v * %v", i, r.FinalScore, r.Similarity, r.ScopeWeight)
+			case r.VerificationWeight != domain.DefaultUnverifiedWeight:
+				t.Fatalf("result %d verification weight %v, want %v: nothing here is verified", i, r.VerificationWeight, domain.DefaultUnverifiedWeight)
+			case math.Abs(r.FinalScore-r.Similarity*r.ScopeWeight*r.VerificationWeight) > 1e-12:
+				t.Fatalf("result %d final score %v != %v * %v * %v", i, r.FinalScore, r.Similarity, r.ScopeWeight, r.VerificationWeight)
 			case i > 0 && r.FinalScore > res[i-1].FinalScore:
 				t.Fatalf("result %d (%v) ranks above result %d (%v)", i, r.FinalScore, i-1, res[i-1].FinalScore)
 			}

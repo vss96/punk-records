@@ -181,6 +181,8 @@ func TestRejectSecretsChecksEveryField(t *testing.T) {
 		}}},
 		{"typed metadata slice", "metadata.env[1]", StoreFactInput{Content: "ok", Metadata: map[string]any{"env": []string{"ok", token}}}},
 		{"typed metadata map", "metadata.env.token", StoreFactInput{Content: "ok", Metadata: map[string]any{"env": map[string]string{"token": token}}}},
+		{"source URL", "sources[1].url", StoreFactInput{Content: "ok", Sources: []Source{{URL: "https://wiki.test"}, {URL: "https://wiki.test/?t=" + token}}}},
+		{"source repository", "sources[0].repo", StoreFactInput{Content: "ok", Sources: []Source{{Repo: "https://" + token + "@github.com/acme/app"}}}},
 		{"metadata key", "a key in metadata", StoreFactInput{Content: "ok", Metadata: map[string]any{token: "x"}}},
 		{"nested metadata key", "a key in metadata.ci", StoreFactInput{Content: "ok", Metadata: map[string]any{
 			"ci": map[string]any{token: token},

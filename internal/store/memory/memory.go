@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -75,6 +77,7 @@ func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uu
 		Confidence:      nf.Confidence,
 		Status:          domain.StatusActive,
 		ExpiresAt:       nf.ExpiresAt,
+		Sources:         nf.Sources,
 		EmbeddingModel:  nf.Embedding.Model(),
 		EmbeddingDim:    nf.Embedding.Dim(),
 		CreatedAt:       now,
@@ -127,6 +130,32 @@ func (s *Store) ArchiveFact(_ context.Context, companyID, id uuid.UUID) error {
 	rec.fact.UpdatedAt = time.Now().UTC()
 	s.facts[id] = rec
 	return nil
+}
+
+func (s *Store) VerifyFact(_ context.Context, companyID, id uuid.UUID, v store.Verification) (*domain.Fact, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.facts[id]
+	if !ok || rec.fact.CompanyID != companyID {
+		return nil, fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
+	}
+	now := time.Now().UTC()
+	if err := store.CheckVerifiable(id, rec.fact.Status, expired(rec.fact, now), rec.fact.Sources, v.Commits); err != nil {
+		return nil, err
+	}
+	// A new map, so facts already returned to callers don't change.
+	commits := maps.Clone(rec.fact.LastVerifiedCommits)
+	if commits == nil && len(v.Commits) > 0 {
+		commits = make(map[string]string, len(v.Commits))
+	}
+	maps.Copy(commits, v.Commits)
+	rec.fact.LastVerifiedAt = &now
+	rec.fact.LastVerifiedBy = v.By
+	rec.fact.LastVerifiedAgent = v.Agent
+	rec.fact.LastVerifiedCommits = commits
+	s.facts[id] = rec
+	out := s.readLocked(rec.fact)
+	return &out, nil
 }
 
 func (s *Store) ListFacts(_ context.Context, filter store.ListFilter) ([]domain.Fact, error) {
@@ -191,7 +220,7 @@ func (s *Store) Search(_ context.Context, params store.SearchQuery) ([]domain.Sc
 	combined := []domain.ScoredFact{}
 	for _, scope := range params.Scopes {
 		weight := params.Weights.WeightFor(scope.Type())
-		combined = append(combined, s.nearestInScopeLocked(params.CompanyID, scope, params.Query, params.Tags, params.MinSimilarity, perScopeLimit, weight)...)
+		combined = append(combined, s.nearestInScopeLocked(params.CompanyID, scope, params.Query, params.Tags, params.MinSimilarity, perScopeLimit, weight, params.UnverifiedWeight)...)
 	}
 	sort.Slice(combined, func(i, j int) bool { return rankedFirst(combined[i], combined[j]) })
 	if len(combined) > limit {
@@ -202,8 +231,8 @@ func (s *Store) Search(_ context.Context, params store.SearchQuery) ([]domain.Sc
 
 // nearestInScopeLocked returns up to limit visible facts in exactly scope whose
 // similarity to query is at least minSim and which carry every tag in tags,
-// most similar first, scored with the given scope weight.
-func (s *Store) nearestInScopeLocked(companyID uuid.UUID, scope domain.Scope, query domain.Embedding, tags []string, minSim float64, limit int, weight float64) []domain.ScoredFact {
+// most similar first, scored with the given scope weight and, if never verified, unverifiedWeight.
+func (s *Store) nearestInScopeLocked(companyID uuid.UUID, scope domain.Scope, query domain.Embedding, tags []string, minSim float64, limit int, weight, unverifiedWeight float64) []domain.ScoredFact {
 	now := time.Now().UTC()
 	var out []domain.ScoredFact
 	for _, rec := range s.facts {
@@ -218,11 +247,16 @@ func (s *Store) nearestInScopeLocked(companyID uuid.UUID, scope domain.Scope, qu
 		if sim < minSim {
 			continue
 		}
+		verification := 1.0
+		if f.LastVerifiedAt == nil {
+			verification = unverifiedWeight
+		}
 		out = append(out, domain.ScoredFact{
-			Fact:        s.readLocked(f),
-			Similarity:  sim,
-			ScopeWeight: weight,
-			FinalScore:  sim * weight,
+			Fact:               s.readLocked(f),
+			Similarity:         sim,
+			ScopeWeight:        weight,
+			VerificationWeight: verification,
+			FinalScore:         sim * weight * verification,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -373,6 +407,16 @@ func cloneFact(f domain.Fact) domain.Fact {
 		id := *f.SupersededBy
 		out.SupersededBy = &id
 	}
+	if len(f.Sources) > 0 {
+		out.Sources = slices.Clone(f.Sources)
+	} else {
+		out.Sources = nil
+	}
+	if f.LastVerifiedAt != nil {
+		at := *f.LastVerifiedAt
+		out.LastVerifiedAt = &at
+	}
+	out.LastVerifiedCommits = maps.Clone(f.LastVerifiedCommits)
 	return out
 }
 

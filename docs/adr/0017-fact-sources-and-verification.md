@@ -20,8 +20,9 @@ The server can't do the checking: it has no access to repositories, and calls no
    - a **file**: `repo`, `path`, and `commit`, the full ID of a commit where the file supports the fact. All three are required;
    - a **URL**: `url`, for evidence outside a repository, such as a runbook or a ticket.
 2. **`domain.Source` is parsed at the edge** ([ADR-0008](0008-typed-domain-values.md)), and an invalid one is `ErrInvalidInput`:
-   - `repo` is normalised to `host/path`, so the HTTPS and SSH forms of one remote are equal.
+   - `repo` is normalised to `host/path`, so the HTTPS and SSH forms of one remote are equal. The host is required: `acme/app` alone could be on any.
    - `path` is relative to the repository root, can't leave it with `..`, and can't start with `-` or hold control characters.
+   - No field is longer than 1024 bytes, since search results show them.
    - `commit` is 40 or 64 hexadecimal digits.
    - `url` is `http` or `https`, without a user name or password.
 3. **Cite a commit on the default branch.** Squash merges leave a feature branch's commits out of later clones. If the file isn't merged yet, or differs from the default branch, store the fact without that source, or wait for the merge. The server can't check this, so it is a rule for agents.
@@ -35,7 +36,7 @@ The server can't do the checking: it has no access to repositories, and calls no
 8. **It also records the commits it was checked at, where the caller has them.** `last_verified_commits` holds the last commit a check was made at for each repository, since a check reads all of a repository's files at one commit. The next check compares against it; the cited commits stay as they were. Commits are optional, because a caller may have confirmed the fact without a Git checkout, for example against the running system. A repository left out keeps its earlier entry. A commit for a repository that no file source names is `ErrInvalidInput`.
 9. **There is no "failed" outcome.** The tools for that exist: supersede a fact that is wrong and has a replacement, and archive one that has none. An agent that couldn't check does nothing.
 10. **Only an active, unexpired fact can be verified**, else it is `ErrConflict`. Access is by ID within the caller's company, as for `archive_fact` ([ADR-0010](0010-company-scoped-fact-access-and-team-default-listing.md)).
-11. **Verifying doesn't change a fact's confidence or `expires_at`.** Its one other effect is on ranking, below.
+11. **Verifying doesn't change a fact's confidence or `expires_at`.** Its one other effect is on ranking, below. `updated_at` stays too, since the fact itself hasn't changed.
 12. **Only a verify call verifies.** Storing a fact doesn't, with sources or without. Nor does a write that `dedup_mode: skip` matches to an existing fact: "max 20 connections" and "max 30 connections" can be similar enough to match.
 
 ### Ranking
@@ -44,7 +45,7 @@ The server can't do the checking: it has no access to repositories, and calls no
 
     `final_score = similarity * scope_weight * verification_weight`
 
-    - **It never hides a fact by itself.** `min_similarity` still applies to the raw similarity, so the weight only affects order, and which facts fit within `limit`.
+    - **It never hides a fact by itself.** `min_similarity` still applies to the raw similarity, so the weight only affects order, and which facts fit within `limit`. As with scope weights, that is among the candidates each scope contributes by similarity (twice `limit`).
     - **It never reverses scope order between equally similar facts.** Each default scope weight is at most 0.944 of the one before it, so an unverified team fact still beats an equally similar verified unit fact. That is why the weight is no lower.
     - **Nothing moves on upgrade.** Every existing fact starts unverified, so all scores drop alike.
 14. **Search results report `verification_weight`** next to `scope_weight`, so a score can still be explained. A REST search can override it with `unverified_weight`, from 0 to 1, where 1 turns it off.
@@ -63,8 +64,8 @@ The server can't do the checking: it has no access to repositories, and calls no
     | not compared | There is nothing to compare with: the folder isn't a Git repository, no checkout matches, `git` isn't installed, or there is no default branch. This is a normal result, not an error. |
 
     URL sources are listed for the reader to check.
-17. **"Now" is the default branch as the checkout last fetched it** (`origin/HEAD`, or `--ref`), not the working tree, which may hold unmerged work. Some clones don't set `origin/HEAD`; `punk` then asks for `--ref` instead of guessing. It doesn't fetch; it prints the commit it compared with and its date.
-18. **The checkout is the current directory's repository**, or one given with `--repo-dir` (repeatable), if a remote matches the source's `repo` after the same normalisation.
+17. **"Now" is the default branch as the checkout last fetched it** (such as `origin/HEAD`, or `--ref`), not the working tree, which may hold unmerged work. The remote is the one that matches the source. Some clones don't record its default branch; `punk` then asks for `--ref` instead of guessing. It doesn't fetch; it prints the commit it compared with and its date.
+18. **The checkout is the current directory's repository**, or another given with `--repo-dir` (repeatable), if a remote matches the source's `repo` after the same normalisation.
 19. **It compares Git object IDs** (`<commit>:<path>` at both commits), so no diff tool runs. `punk` starts `git` directly, with no shell, so a stored path can't run a command.
 20. **By default it only reports. `--confirm` records the verification**, with the commits it compared with. It is refused only if a file is missing. A file that changed, has no baseline, or was not compared doesn't block it, since the caller may have checked another way; `punk` says which files it did not compare, and records no commit for their repositories. "Unchanged" alone doesn't verify: the fact may have been wrong from the start.
 
@@ -74,7 +75,7 @@ The server can't do the checking: it has no access to repositories, and calls no
 | --- | --- |
 | MCP | `store_fact` takes `sources`; new tool `verify_fact` (`id`, `commits`, `company`), neither read-only nor destructive, and idempotent |
 | REST | `sources` in `POST /api/v1/facts`; new `POST /api/v1/facts/{id}/verify`, taking `commits`; `unverified_weight` in `POST /api/v1/facts/search` |
-| CLI | `punk store --source` (repeatable); new `punk verify <id>` with `--confirm`, `--repo-dir`, and `--ref` |
+| CLI | `punk store --source` (repeatable: a URL, or `host/repo:path@commit`); new `punk verify <id>` with `--confirm`, `--repo-dir`, and `--ref` |
 | Result text | Search and list lines add `verified=2026-12-24` and the first source with a count of the rest; `get_fact` shows every source, who verified, and the last commit checked for each repository. Both follow ADR-0016's quoting. |
 | Export and import | `sources` are carried. Verification is not, as creation dates aren't today: an import is a new write. |
 

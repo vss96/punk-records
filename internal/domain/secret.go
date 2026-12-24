@@ -60,8 +60,8 @@ var (
 		`)$`)
 )
 
-// RejectSecrets returns ErrInvalidInput if the content, summary, tags, or
-// metadata hold a recognisable credential. The error names the field and the
+// RejectSecrets returns ErrInvalidInput if the content, summary, tags,
+// sources, or metadata hold a recognisable credential. The error names the field and the
 // kind of secret, never the value. Metadata is checked at any depth, whether it
 // holds decoded JSON or typed Go maps and slices.
 func (in StoreFactInput) RejectSecrets() error {
@@ -74,6 +74,15 @@ func (in StoreFactInput) RejectSecrets() error {
 	for i, tag := range in.Tags {
 		if err := rejectSecret(fmt.Sprintf("tags[%d]", i), tag); err != nil {
 			return err
+		}
+	}
+	for i, src := range in.Sources {
+		for _, f := range []struct{ name, value string }{
+			{"repo", src.Repo}, {"path", src.Path}, {"commit", src.Commit}, {"url", src.URL},
+		} {
+			if err := rejectSecret(fmt.Sprintf("sources[%d].%s", i, f.name), f.value); err != nil {
+				return err
+			}
 		}
 	}
 	return rejectMetadataSecret("metadata", reflect.ValueOf(in.Metadata))

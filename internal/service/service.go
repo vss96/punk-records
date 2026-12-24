@@ -136,6 +136,7 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 		CreatedBy:       strings.TrimSpace(input.Context.User),
 		Confidence:      req.confidence,
 		ExpiresAt:       req.expiresAt,
+		Sources:         req.sources,
 		Embedding:       emb,
 	}, supersedeID)
 	if autoPicked && errors.Is(err, domain.ErrConflict) {
@@ -175,14 +176,15 @@ func (s *Service) SearchFacts(ctx context.Context, input domain.SearchFactsInput
 		return nil, err
 	}
 	return s.store.Search(ctx, store.SearchQuery{
-		CompanyID:     resolved.CompanyID,
-		Scopes:        scopes,
-		Query:         q,
-		Tags:          req.tags,
-		MinSimilarity: req.minSimilarity,
-		PerScopeLimit: req.limit * 2,
-		Limit:         req.limit,
-		Weights:       req.weights,
+		CompanyID:        resolved.CompanyID,
+		Scopes:           scopes,
+		Query:            q,
+		Tags:             req.tags,
+		MinSimilarity:    req.minSimilarity,
+		PerScopeLimit:    req.limit * 2,
+		Limit:            req.limit,
+		Weights:          req.weights,
+		UnverifiedWeight: req.unverifiedWeight,
 	})
 }
 
@@ -215,6 +217,25 @@ func (s *Service) ArchiveFact(ctx context.Context, caller domain.CallerContext, 
 		return err
 	}
 	return s.store.ArchiveFact(ctx, companyID, id)
+}
+
+// VerifyFact records that the caller checked a fact of their company and it
+// still holds (ADR-0017). It is a claim by the caller: nothing here opens the
+// fact's sources. A retired or expired fact is ErrConflict.
+func (s *Service) VerifyFact(ctx context.Context, id uuid.UUID, input domain.VerifyFactInput) (*domain.Fact, error) {
+	commits, err := domain.ParseCommits(input.Commits)
+	if err != nil {
+		return nil, err
+	}
+	companyID, err := s.resolveCompany(ctx, input.Context)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.VerifyFact(ctx, companyID, id, store.Verification{
+		By:      strings.TrimSpace(input.Context.User),
+		Agent:   strings.TrimSpace(input.Context.Agent),
+		Commits: commits,
+	})
 }
 
 // ListFacts lists active facts for a resolved caller context and optional scope filter.

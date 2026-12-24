@@ -136,6 +136,14 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 		// JSON cannot carry NaN or infinities, so only finite numbers are drawn here.
 		floor := rapid.Ptr(rapid.Float64Range(-0.5, 1.5), true)
 
+		commit := strings.Repeat("a1", 20)
+		sources := rapid.SampledFrom([]domain.Source{
+			{Repo: "github.com/acme/app", Path: "db.go", Commit: commit},
+			{Repo: "https://github.com/acme/app.git", Path: "./db.go", Commit: commit},
+			{URL: "https://wiki.test/runbook"},
+			{Repo: "github.com/acme/app", Path: "../db.go", Commit: commit},
+		})
+
 		type factPair struct{ direct, http uuid.UUID }
 		missing := uuid.New()
 		ids := []factPair{{missing, missing}}
@@ -143,7 +151,7 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 		for i := range rapid.IntRange(1, 15).Draw(t, "steps") {
 			label := fmt.Sprintf("step %d", i)
 			var a, b string
-			switch rapid.SampledFrom([]string{"org", "store", "store", "search", "list", "get", "archive"}).Draw(t, label) {
+			switch rapid.SampledFrom([]string{"org", "store", "store", "search", "list", "get", "archive", "verify"}).Draw(t, label) {
 			case "org":
 				a, b = runOrgStep(ctx, t, direct, viaHTTP)
 			case "store":
@@ -152,6 +160,7 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 					ScopeType:  scopeType.Draw(t, "scope"),
 					Content:    text.Draw(t, "content"),
 					Tags:       tags.Draw(t, "tags"),
+					Sources:    rapid.SliceOfN(sources, 0, 2).Draw(t, "sources"),
 					Confidence: rapid.SampledFrom([]float32{0, 0.5, 1, 1.5, -1}).Draw(t, "confidence"),
 					DedupMode:  rapid.SampledFrom([]domain.DedupMode{"", "skip", "supersede", "merge"}).Draw(t, "dedup"),
 					TTLHours:   rapid.Ptr(rapid.SampledFrom([]int{-1, 0, 1, 48}), true).Draw(t, "ttl"),
@@ -176,6 +185,8 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 					Tags:          tags.Draw(t, "tags"),
 					Limit:         rapid.IntRange(-1, 5).Draw(t, "limit"),
 					MinSimilarity: floor.Draw(t, "floor"),
+
+					UnverifiedWeight: floor.Draw(t, "unverified weight"),
 				}
 				if s := scopeType.Draw(t, "scope filter"); s != "" {
 					in.Scopes = []domain.ScopeType{s}
@@ -199,6 +210,17 @@ func TestHTTPIsATransparentAdapter(t *testing.T) {
 				pair := rapid.SampledFrom(ids).Draw(t, "fact")
 				f1, err1 := direct.GetFact(ctx, c, pair.direct)
 				f2, err2 := viaHTTP.GetFact(ctx, c, pair.http)
+				a, b = describeGet(f1, err1), describeGet(f2, err2)
+			case "verify":
+				in := domain.VerifyFactInput{Context: caller.Draw(t, "caller")}
+				if rapid.Bool().Draw(t, "with a commit?") {
+					in.Commits = map[string]string{
+						rapid.SampledFrom([]string{"github.com/acme/app", "git@github.com:acme/app.git", "github.com/acme/lib", "app"}).Draw(t, "repo"): rapid.SampledFrom([]string{commit, "abc123"}).Draw(t, "commit"),
+					}
+				}
+				pair := rapid.SampledFrom(ids).Draw(t, "fact")
+				f1, err1 := direct.VerifyFact(ctx, pair.direct, in)
+				f2, err2 := viaHTTP.VerifyFact(ctx, pair.http, in)
 				a, b = describeGet(f1, err1), describeGet(f2, err2)
 			case "archive":
 				c := caller.Draw(t, "caller")
@@ -301,8 +323,9 @@ func describeSlice[T any](items []T, err error, format func(T) string) string {
 }
 
 func describeFact(f domain.Fact) string {
-	return fmt.Sprintf("%s:%s %q tags=%v conf=%v status=%s superseded=%v expires=%v by=%s",
-		f.Scope.Type(), f.ScopeSlug, f.Content, f.Tags, f.Confidence, f.Status, f.SupersededBy != nil, f.ExpiresAt != nil, f.CreatedBy)
+	return fmt.Sprintf("%s:%s %q tags=%v conf=%v status=%s superseded=%v expires=%v by=%s sources=%v verified=%v/%s/%s/%v",
+		f.Scope.Type(), f.ScopeSlug, f.Content, f.Tags, f.Confidence, f.Status, f.SupersededBy != nil, f.ExpiresAt != nil, f.CreatedBy,
+		f.Sources, f.LastVerifiedAt != nil, f.LastVerifiedBy, f.LastVerifiedAgent, f.LastVerifiedCommits)
 }
 
 func describeGet(f *domain.Fact, err error) string {
