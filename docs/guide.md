@@ -125,6 +125,12 @@ To move a team to another unit, update its parent unit in `org.yaml` (or upsert 
 
 You can also bulk-seed initial facts from JSONL or YAML (`punk import -f examples/facts.jsonl`), export active facts (`punk export --all-scopes > backup.jsonl`), verify connectivity and org context (`punk doctor`), and generate MCP client configs (`punk init --client claude|cursor|vscode|codex|http`).
 
+**Which company an import writes to.** Each fact in the file can name its own company, in `company` or, for company scope, in `scope_slug`. If you set a company with `--company` or `PUNK_COMPANY` and any fact names a different one, `punk import` rejects the whole file and stores nothing. Pass `--allow-cross-company` if the file is meant to span companies. With no company set, each fact goes to the company it names, so set one before importing a file you didn't write. `--dry-run` runs the same check, and both summaries list the target companies.
+
+**Provenance comes from the file.** `created_by`, `source_agent`, and `source_session_id` in the file are stored as written, and your own `PUNK_USER`, `PUNK_AGENT`, and `PUNK_SESSION_ID` only fill gaps. They record what the file claims, not who ran the import.
+
+**Text output is escaped.** In its text output and errors, `punk` shows control, bidi, and invisible characters as escapes such as `\x1b` or `\n`, so stored text can't control your terminal. `--json`, `org show --format yaml|json`, and `export` keep the stored text unchanged. Take care when printing those straight to a terminal.
+
 Check the result with `punk org show`, `GET /api/v1/companies/acme/org`, or the `get_org_hierarchy` MCP tool.
 
 ## Connect agents
@@ -286,6 +292,7 @@ If a fact you found is wrong, store the correction with supersedes_fact_id set t
 | `400` with `team "x" belongs to unit "a", not "b"` | The context names both a team and a unit that disagree. Drop the unit; it is derived from the team. |
 | `400` on `confidence`, `ttl_hours`, `min_similarity`, or `weights` | The value is out of range; see [the API reference](api.md#error-mapping). |
 | `400` with `... contains a GitHub token` (or another kind of secret) | The named field holds a credential. Replace it with a reference to where the secret lives, and rotate the secret if it was real. `punk import` names the fact by its position in the file and stores nothing from that file. |
+| `punk import` fails with `company "x" is not "y", the company set by --company or PUNK_COMPANY` | The fact at that position names another company, and nothing was stored. Correct the file or your company, or pass `--allow-cross-company` if the file is meant to span companies. |
 | `400` with `supersedes_fact_id ... is in scope ..., but the new fact is in ...` | A fact can only be superseded from its own scope. Pass the original's `scope_type`, and its `team`, `unit`, or `function` if your context differs. |
 | `409` with `supersedes_fact_id ... is superseded, not active` (or `archived`), or `near-duplicate fact ..., picked by dedup_mode supersede, was superseded or archived` | The fact was already replaced or retired, perhaps by another session just now. With `dedup_mode: supersede`, the server picked the near-duplicate itself and another write retired it between that search and this store; nothing was stored. Search again and supersede the current fact instead. To keep both facts, store again with `dedup_mode: allow` and no `supersedes_fact_id`: with `dedup_mode: supersede` the store can still pick a near-duplicate and replace it. |
 | Search finds nothing you know exists | Check the fact's scope is on your path, `min_similarity` isn't too high, and the fact was embedded by the model `punkd` uses now (`embedding_model` on the fact). Superseded, archived, and expired facts never appear. |
