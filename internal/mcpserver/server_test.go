@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -204,5 +205,73 @@ func TestMCPServerInstructionsAndToolAnnotations(t *testing.T) {
 				t.Errorf("tool %q DestructiveHint = %v, want %v", tool.Name, tool.Annotations.DestructiveHint, *want.destructive)
 			}
 		}
+	}
+}
+
+// Clients may show the model only the text content, so what an agent needs to
+// judge a fact has to be there and not just in the structured output.
+func TestToolTextShowsProvenanceAndNearDuplicates(t *testing.T) {
+	ctx := context.Background()
+	svc := service.New(memory.New(), embedder.NewLocalHash(256))
+	if _, err := svc.UpsertCompany(ctx, "acme", "Acme Corp"); err != nil {
+		t.Fatalf("UpsertCompany: %v", err)
+	}
+
+	srv := NewServer(svc, domain.CallerContext{CompanySlug: "acme", User: "alice", Agent: "claude-code"})
+	srvTransport, cliTransport := mcp.NewInMemoryTransports()
+	go func() { _ = srv.Run(ctx, srvTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, cliTransport, nil)
+	if err != nil {
+		t.Fatalf("client.Connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	call := func(tool string, args map[string]any) (string, *mcp.CallToolResult) {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: err=%v res=%+v", tool, err, res)
+		}
+		return res.Content[0].(*mcp.TextContent).Text, res
+	}
+	const content = "Checkout uses pgxpool max 20 connections"
+	store := func(extra map[string]any) (string, string) {
+		t.Helper()
+		args := map[string]any{"content": content, "scope_type": "company", "confidence": 0.6}
+		for k, v := range extra {
+			args[k] = v
+		}
+		text, res := call("store_fact", args)
+		var out storeFactOut
+		raw, _ := json.Marshal(res.StructuredContent)
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal store result: %v", err)
+		}
+		return text, out.Fact.ID
+	}
+
+	text, firstID := store(nil)
+	if strings.Contains(text, "near-duplicate") {
+		t.Errorf("first store reports near-duplicates: %q", text)
+	}
+	const provenance = "by alice via claude-code, confidence 0.6]"
+	for tool, args := range map[string]map[string]any{
+		"search_facts": {"query": content},
+		"list_facts":   {"scope_type": "company"},
+	} {
+		if text, _ := call(tool, args); !strings.Contains(text, "[stored ") || !strings.Contains(text, provenance) {
+			t.Errorf("%s text lacks provenance: %q", tool, text)
+		}
+	}
+
+	text, secondID := store(nil)
+	if !strings.Contains(text, "1 near-duplicate(s)") || !strings.Contains(text, "(id="+firstID+")") {
+		t.Errorf("second store does not name the first as a near-duplicate: %q", text)
+	}
+
+	text, _ = store(map[string]any{"supersedes_fact_id": firstID})
+	if !strings.Contains(text, "1 near-duplicate(s)") || !strings.Contains(text, "(id="+secondID+")") || strings.Contains(text, "(id="+firstID+")") {
+		t.Errorf("superseding store should name only the fact still active: %q", text)
 	}
 }

@@ -150,7 +150,7 @@ functions:
 
 	// Search with flags after positional query
 	code, out, errOut = run("", "search", "pgxpool connection limit", "--min-similarity", "0.05")
-	if code != 0 || !strings.Contains(out, stored.Fact.ID) {
+	if code != 0 || !strings.Contains(out, stored.Fact.ID) || !strings.Contains(out, "\n   stored ") {
 		t.Fatalf("search interspersed: code=%d out=%q err=%q", code, out, errOut)
 	}
 
@@ -173,6 +173,9 @@ functions:
 	code, out, errOut = run("", "list")
 	if code != 0 || !strings.Contains(out, stored.Fact.ID) {
 		t.Fatalf("list: code=%d out=%q err=%q", code, out, errOut)
+	}
+	if !strings.Contains(out, "\n   stored ") {
+		t.Fatalf("list lacks provenance: %q", out)
 	}
 
 	// 8. export --all-scopes to file (atomic write + TTL preserved) -> re-import dedup

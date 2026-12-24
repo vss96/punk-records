@@ -178,4 +178,4 @@ Available both over **Streamable HTTP** (`POST/GET /mcp` on `punkd`) and **stdio
 | `archive_fact` | Archive an outdated or incorrect fact of the session's company. | `id` (required UUID), `company` (optional override) |
 | `get_org_hierarchy` | Inspect available units, teams, functions, and active session defaults. | `company` (optional override) |
 
-Note: All MCP tool responses populate both human-readable `TextContent` and schema-validated `StructuredContent` using string-encoded UUIDs.
+Note: All MCP tool responses populate both human-readable `TextContent` and schema-validated `StructuredContent` using string-encoded UUIDs. The text of `search_facts` and `list_facts` shows each fact's provenance (date stored, author, agent, and `confidence` if below 1), and the text of `store_fact` lists near-duplicates still active in the scope.

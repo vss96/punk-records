@@ -76,13 +76,14 @@ func (a *App) runSearch(ctx context.Context, args []string) error {
 		_, _ = fmt.Fprintln(a.Stdout, "No matching facts found.")
 		return nil
 	}
+	now := time.Now()
 	for i, r := range results {
 		_, _ = fmt.Fprintf(a.Stdout, "%d. [%s:%s | score=%.3f sim=%.3f] %s\n   id=%s",
 			i+1, r.Fact.Scope.Type(), r.Fact.ScopeSlug, r.FinalScore, r.Similarity, r.Fact.Content, r.Fact.ID)
 		if len(r.Fact.Tags) > 0 {
 			_, _ = fmt.Fprintf(a.Stdout, " tags=%s", strings.Join(r.Fact.Tags, ","))
 		}
-		_, _ = fmt.Fprintln(a.Stdout)
+		_, _ = fmt.Fprintf(a.Stdout, "\n   %s\n", r.Fact.Provenance(now))
 	}
 	return nil
 }
@@ -156,6 +157,13 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 		_, _ = fmt.Fprintf(a.Stdout, " (superseded %s)", *res.SupersededID)
 	}
 	_, _ = fmt.Fprintln(a.Stdout)
+	if dups := res.NearDuplicates(); len(dups) > 0 {
+		_, _ = fmt.Fprintf(a.Stdout, "%d near-duplicate(s) still active in this scope; archive any that is redundant or outdated:\n", len(dups))
+		now := time.Now()
+		for _, d := range dups {
+			_, _ = fmt.Fprintf(a.Stdout, "- [sim=%.3f] %s\n   id=%s\n   %s\n", d.Similarity, d.Fact.Content, d.Fact.ID, d.Fact.Provenance(now))
+		}
+	}
 	return nil
 }
 
@@ -198,13 +206,14 @@ func (a *App) runList(ctx context.Context, args []string) error {
 		_, _ = fmt.Fprintln(a.Stdout, "No active facts found.")
 		return nil
 	}
+	now := time.Now()
 	for i, f := range facts {
 		_, _ = fmt.Fprintf(a.Stdout, "%d. [%s:%s] %s\n   id=%s",
 			i+1, f.Scope.Type(), f.ScopeSlug, f.Content, f.ID)
 		if len(f.Tags) > 0 {
 			_, _ = fmt.Fprintf(a.Stdout, " tags=%s", strings.Join(f.Tags, ","))
 		}
-		_, _ = fmt.Fprintln(a.Stdout)
+		_, _ = fmt.Fprintf(a.Stdout, "\n   %s\n", f.Provenance(now))
 	}
 	return nil
 }

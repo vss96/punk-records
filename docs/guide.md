@@ -230,7 +230,7 @@ Either way, the context you configure is the default for every tool call. A tool
 - `min_similarity` (default `0.20`, range 0–1): raise it to cut noise.
 - `limit` (default 10, max 100).
 
-Each result reports `similarity`, `scope_weight`, and `final_score`, so you can see why it ranked where it did.
+Each result reports `similarity`, `scope_weight`, and `final_score`, so you can see why it ranked where it did. The text output also says when each fact was stored, by whom, and its `confidence` if below 1. Check old or low-confidence facts before relying on them.
 
 ### Store what the next session needs
 
@@ -246,9 +246,9 @@ Write each fact so it stands alone. A future reader sees only the fact, not your
 Other fields:
 
 - `ttl_hours` (1 to 876000) for facts that go stale on a schedule, like maintenance windows or temporary flags.
-- `confidence` in (0, 1], default 1, for facts you are less sure of.
+- `confidence` in (0, 1], default 1, for facts you are less sure of. Readers see it when it is below 1; it does not affect ranking.
 - `dedup_mode` for what happens when a near-identical fact (similarity ≥ 0.92) already exists in that scope:
-  - `allow` (default) stores it anyway and returns the near-duplicates in `similar_existing`.
+  - `allow` (default) stores it anyway and returns the near-duplicates in `similar_existing`. The MCP tool's text and `punk store` list them too, so you can archive any that is redundant or outdated.
   - `skip` returns the existing fact and stores nothing. Use it in loops that may run more than once.
   - `supersede` replaces the closest existing fact.
 - `supersedes_fact_id` replaces a specific fact. Use it when you correct a fact you found by search, and store the correction in the same scope as the original; any other scope is rejected (see below).
