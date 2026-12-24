@@ -32,7 +32,7 @@ The server can't do the checking: it has no access to repositories, and calls no
 ### Verification
 
 7. **`verify_fact` records that the caller checked a fact and it still holds.** It sets `last_verified_at` (server time), `last_verified_by`, and `last_verified_agent`; who verified comes from the caller context.
-8. **It also records the commits it was checked at**, in `last_verified_commits`: one per repository, since a check reads all of a repository's files at one commit. The caller must give one for each repository the fact's file sources name, and no others, else it is `ErrInvalidInput`. So an agent that lacks one of the repositories can't verify the fact. The next check compares against these commits; the cited ones stay as they were.
+8. **It also records the commits it was checked at, where the caller has them.** `last_verified_commits` holds the last commit a check was made at for each repository, since a check reads all of a repository's files at one commit. The next check compares against it; the cited commits stay as they were. Commits are optional, because a caller may have confirmed the fact without a Git checkout, for example against the running system. A repository left out keeps its earlier entry. A commit for a repository that no file source names is `ErrInvalidInput`.
 9. **There is no "failed" outcome.** The tools for that exist: supersede a fact that is wrong and has a replacement, and archive one that has none. An agent that couldn't check does nothing.
 10. **Only an active, unexpired fact can be verified**, else it is `ErrConflict`. Access is by ID within the caller's company, as for `archive_fact` ([ADR-0010](0010-company-scoped-fact-access-and-team-default-listing.md)).
 11. **Verifying changes nothing else about how a fact behaves**: not its ranking, confidence, or `expires_at`.
@@ -48,13 +48,13 @@ The server can't do the checking: it has no access to repositories, and calls no
     | changed | The content differs. Read the file before deciding. |
     | missing | The path no longer exists |
     | no baseline | The file exists now, but the checkout doesn't have the earlier commit (a shallow clone, or a commit lost to a squash merge), or the file isn't in it. Read the file, as if it had changed. |
-    | can't check | No matching checkout, or no default branch to compare with |
+    | not compared | There is nothing to compare with: the folder isn't a Git repository, no checkout matches, `git` isn't installed, or there is no default branch. This is a normal result, not an error. |
 
     URL sources are listed for the reader to check.
 14. **"Now" is the default branch as the checkout last fetched it** (`origin/HEAD`, or `--ref`), not the working tree, which may hold unmerged work. Some clones don't set `origin/HEAD`; `punk` then asks for `--ref` instead of guessing. It doesn't fetch; it prints the commit it compared with and its date.
 15. **The checkout is the current directory's repository**, or one given with `--repo-dir` (repeatable), if a remote matches the source's `repo` after the same normalisation.
 16. **It compares Git object IDs** (`<commit>:<path>` at both commits), so no diff tool runs. `punk` starts `git` directly, with no shell, so a stored path can't run a command.
-17. **By default it only reports. `--confirm` records the verification**, with the commits it compared with. `--confirm` is refused if any file is missing or can't be checked. It is allowed for a changed file or one with no baseline, since the caller may have read it and found the fact still true. "Unchanged" alone doesn't verify: the fact may have been wrong from the start.
+17. **By default it only reports. `--confirm` records the verification**, with the commits it compared with. It is refused only if a file is missing. A file that changed, has no baseline, or was not compared doesn't block it, since the caller may have checked another way; `punk` says which files it did not compare, and records no commit for their repositories. "Unchanged" alone doesn't verify: the fact may have been wrong from the start.
 
 ### Interfaces
 
@@ -63,17 +63,17 @@ The server can't do the checking: it has no access to repositories, and calls no
 | MCP | `store_fact` takes `sources`; new tool `verify_fact` (`id`, `commits`, `company`), neither read-only nor destructive, and idempotent |
 | REST | `sources` in `POST /api/v1/facts`; new `POST /api/v1/facts/{id}/verify`, taking `commits` |
 | CLI | `punk store --source` (repeatable); new `punk verify <id>` with `--confirm`, `--repo-dir`, and `--ref` |
-| Result text | Search and list lines add `verified=2026-12-24` and the first source with a count of the rest; `get_fact` shows every source, who verified, and at which commits. Both follow ADR-0016's quoting. |
+| Result text | Search and list lines add `verified=2026-12-24` and the first source with a count of the rest; `get_fact` shows every source, who verified, and the last commit checked for each repository. Both follow ADR-0016's quoting. |
 | Export and import | `sources` are carried. Verification is not, as creation dates aren't today: an import is a new write. |
 
 The server instructions gain two rules:
 
 - When a fact comes from a file you read, store it with that file as a source, citing a commit on the default branch that has the same content.
-- Before relying on a fact with sources, check them. Run `punk verify <id>` if you have it. Otherwise compare the file in your own checkout with the last verified commit, or the cited one, and quote the path, since it is stored text. Read the file if it changed. Then verify the fact at the commit you checked, or supersede or archive it. Don't verify what you didn't check.
+- Before relying on a fact with sources, check them. Run `punk verify <id>` if you have it; it works outside a Git repository too, but then compares nothing. Otherwise compare the file in your own checkout with the last verified commit, or the cited one, and quote the path, since it is stored text. Read the file if it changed. Then verify the fact, giving the commit you checked if you have one, or supersede or archive it. Don't verify what you didn't check.
 
 ### Storage
 
-One migration adds five columns to `facts`: `sources JSONB NOT NULL DEFAULT '[]'`, `last_verified_at TIMESTAMPTZ NULL`, `last_verified_by` and `last_verified_agent`, both `TEXT NOT NULL DEFAULT ''`, and `last_verified_commits JSONB NOT NULL DEFAULT '{}'`, which maps a repository to a commit. Existing facts have no sources and have never been verified. `Store` gains `VerifyFact`, held to the shared contract in `storetest`, including a verify that races a supersede or an archive.
+One migration adds five columns to `facts`: `sources JSONB NOT NULL DEFAULT '[]'`, `last_verified_at TIMESTAMPTZ NULL`, `last_verified_by` and `last_verified_agent`, both `TEXT NOT NULL DEFAULT ''`, and `last_verified_commits JSONB NOT NULL DEFAULT '{}'`, which maps a repository to a commit and is merged, not replaced, by each verification. Existing facts have no sources and have never been verified. `Store` gains `VerifyFact`, held to the shared contract in `storetest`, including a verify that races a supersede or an archive.
 
 ## Rationale & Trade-offs
 
@@ -81,7 +81,7 @@ One migration adds five columns to `facts`: `sources JSONB NOT NULL DEFAULT '[]'
   - Checking a fact goes from a search to one command, plus reading the named file if it changed.
   - With a commit on every file source, each one can be compared with today's code.
   - One agent's check saves the next one's.
-  - The server stays simple: no repository access, no model calls, no background job. `punk` needs only the `git` already on the machine.
+  - The server stays simple: no repository access, no model calls, no background job. `punk` uses the `git` already on the machine, if there is one.
   - GitHub Copilot's memory works in a similar way: it stores citations with each memory, has the agent check them before use, and refreshes a memory that still holds.
 - **Cons / Trade-offs**:
   - **A verification is a claim, not proof.** Anyone with the API key can verify anything under any name, as with `created_by`. Per-user keys would fix who, not whether they really checked.
@@ -90,6 +90,7 @@ One migration adds five columns to `facts`: `sources JSONB NOT NULL DEFAULT '[]'
   - A fact learned from unmerged code can't cite it yet.
   - Any edit to a file counts as a change, even far from the lines that matter, and a renamed file counts as missing.
   - The default branch is only as fresh as the last fetch.
+  - A verification without a commit can't be told apart by how it was made, and the next comparison still starts from the older commit.
   - Agents without `punk`, such as remote ones connected straight to `/mcp`, compare commits themselves.
   - Only the latest verification is kept, so a careless one hides an earlier, careful one.
   - A source is untrusted input that agents act on. The parsing rules and never fetching on the server limit this, but file names may legally hold shell characters, so an agent that pastes a path unquoted into a command, instead of using `punk verify`, can run what someone stored. One that opens a stored URL is trusting whoever stored it.
@@ -101,6 +102,7 @@ One migration adds five columns to `facts`: `sources JSONB NOT NULL DEFAULT '[]'
 
 - **Keep sources in `metadata`**: needs no migration, but every agent would pick its own keys, so nothing could validate or display them.
 - **An optional commit**: accepts evidence from unmerged code, but leaves nothing to compare such a source with, so every check is a full read.
+- **Require a commit to verify**: gives every verification a baseline, but shuts out callers without a checkout of every cited repository, who may still know that the fact holds.
 - **Line numbers in a file source**: they go stale with any edit above them. The path and the fact's own text are enough to find the place.
 - **A `fact_verifications` table**: keeps every check, at the cost of a join in every search, and nothing would read the history yet. It can be added later without changing the tools.
 - **Let `verify_fact` replace the sources**: also keeps the commit fresh, but lets any caller rewrite a fact's evidence without a trail.
