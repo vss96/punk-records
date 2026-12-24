@@ -10,64 +10,89 @@ A fact says who recorded it, when, and how sure they were ([ADR-0016](0016-prove
 1. **Where to look.** "Checkout uses pgxpool max 20 connections" doesn't name the file that sets it. Each agent has to search for the evidence, or trust the fact.
 2. **A way to record the check.** An agent that confirms a fact can't say so. The next one sees the same old date and repeats the work, or ignores a fact that is still right.
 
-The server can't do the checking: it has no access to repositories, and calls no model apart from the embedder. The agent reading the fact often has the repository open.
+The server can't do the checking: it has no access to repositories, and calls no model apart from the embedder. The agent reading the fact often has the repository open, and `punk` runs on the same machine.
 
 ## Decision
 
 ### Sources
 
 1. **A fact may carry up to 10 sources**, given when it is stored. Each is one of:
-   - a **file**: `repo` and `path`, plus an optional `commit`, the full commit ID at which the author saw it;
+   - a **file**: `repo`, `path`, and `commit`, the full ID of a commit where the file supports the fact. All three are required;
    - a **URL**: `url`, for evidence outside a repository, such as a runbook or a ticket.
 2. **`domain.Source` is parsed at the edge** ([ADR-0008](0008-typed-domain-values.md)), and an invalid one is `ErrInvalidInput`:
    - `repo` is normalised to `host/path`, so the HTTPS and SSH forms of one remote are equal.
    - `path` is relative to the repository root, can't leave it with `..`, and can't start with `-` or hold control characters.
    - `commit` is 40 or 64 hexadecimal digits.
    - `url` is `http` or `https`, without a user name or password.
-3. **Sources are optional and unchecked.** Many good facts, such as a decision made in a meeting, have none to give. The server never opens a source.
-4. **Sources don't change after the store.** If the evidence moved or the fact changed, the agent supersedes the fact, which keeps the trail.
-5. **Secrets are rejected in sources too**: `RejectSecrets` runs on the raw values, before they are normalised.
+3. **Cite a commit on the default branch.** Squash merges leave a feature branch's commits out of later clones. If the file isn't merged yet, or differs from the default branch, store the fact without that source, or wait for the merge. The server can't check this, so it is a rule for agents.
+4. **Sources are optional, and the server never opens one.** Many good facts, such as a decision made in a meeting, have none to give.
+5. **Sources don't change after the store.** If the evidence moved or the fact changed, the agent supersedes the fact, which keeps the trail.
+6. **Secrets are rejected in sources too**: `RejectSecrets` runs on the raw values, before they are normalised.
 
 ### Verification
 
-6. **`verify_fact` records that the caller checked a fact and it still holds.** It sets `last_verified_at` (server time), `last_verified_by`, and `last_verified_agent`. It takes only the fact's ID; who verified comes from the caller context.
-7. **There is no "failed" outcome.** The tools for that exist: supersede a fact that is wrong and has a replacement, and archive one that has none. An agent that couldn't check does nothing.
-8. **Only an active, unexpired fact can be verified**, else it is `ErrConflict`. Access is by ID within the caller's company, as for `archive_fact` ([ADR-0010](0010-company-scoped-fact-access-and-team-default-listing.md)).
-9. **Verifying changes nothing else about how a fact behaves**: not its ranking, confidence, or `expires_at`.
-10. **Only `verify_fact` verifies.** Storing a fact doesn't, with sources or without. Nor does a write that `dedup_mode: skip` matches to an existing fact: "max 20 connections" and "max 30 connections" can be similar enough to match.
+7. **`verify_fact` records that the caller checked a fact and it still holds.** It sets `last_verified_at` (server time), `last_verified_by`, and `last_verified_agent`; who verified comes from the caller context.
+8. **It also records the commits it was checked at**, in `last_verified_commits`: one per repository, since a check reads all of a repository's files at one commit. The caller must give one for each repository the fact's file sources name, and no others, else it is `ErrInvalidInput`. So an agent that lacks one of the repositories can't verify the fact. The next check compares against these commits; the cited ones stay as they were.
+9. **There is no "failed" outcome.** The tools for that exist: supersede a fact that is wrong and has a replacement, and archive one that has none. An agent that couldn't check does nothing.
+10. **Only an active, unexpired fact can be verified**, else it is `ErrConflict`. Access is by ID within the caller's company, as for `archive_fact` ([ADR-0010](0010-company-scoped-fact-access-and-team-default-listing.md)).
+11. **Verifying changes nothing else about how a fact behaves**: not its ranking, confidence, or `expires_at`.
+12. **Only a verify call verifies.** Storing a fact doesn't, with sources or without. Nor does a write that `dedup_mode: skip` matches to an existing fact: "max 20 connections" and "max 30 connections" can be similar enough to match.
+
+### Checking commits locally
+
+13. **`punk verify <id>` compares each file source with a local checkout.** It reports one of:
+
+    | Result | Meaning |
+    | --- | --- |
+    | unchanged | The path holds the same content now as at the last verified commit, or at the cited one if the fact was never verified |
+    | changed | The content differs. Read the file before deciding. |
+    | missing | The path no longer exists |
+    | no baseline | The file exists now, but the checkout doesn't have the earlier commit (a shallow clone, or a commit lost to a squash merge), or the file isn't in it. Read the file, as if it had changed. |
+    | can't check | No matching checkout, or no default branch to compare with |
+
+    URL sources are listed for the reader to check.
+14. **"Now" is the default branch as the checkout last fetched it** (`origin/HEAD`, or `--ref`), not the working tree, which may hold unmerged work. Some clones don't set `origin/HEAD`; `punk` then asks for `--ref` instead of guessing. It doesn't fetch; it prints the commit it compared with and its date.
+15. **The checkout is the current directory's repository**, or one given with `--repo-dir` (repeatable), if a remote matches the source's `repo` after the same normalisation.
+16. **It compares Git object IDs** (`<commit>:<path>` at both commits), so no diff tool runs. `punk` starts `git` directly, with no shell, so a stored path can't run a command.
+17. **By default it only reports. `--confirm` records the verification**, with the commits it compared with. `--confirm` is refused if any file is missing or can't be checked. It is allowed for a changed file or one with no baseline, since the caller may have read it and found the fact still true. "Unchanged" alone doesn't verify: the fact may have been wrong from the start.
 
 ### Interfaces
 
 | Where | Change |
 | --- | --- |
-| MCP | `store_fact` takes `sources`; new tool `verify_fact` (`id`, `company`), neither read-only nor destructive, and idempotent |
-| REST | `sources` in `POST /api/v1/facts`; new `POST /api/v1/facts/{id}/verify` |
-| CLI | `punk store --source` (repeatable); new `punk verify <id>` |
-| Result text | Search and list lines add `verified=2026-12-24` and the first source with a count of the rest; `get_fact` shows every source and who verified. Both follow ADR-0016's quoting. |
+| MCP | `store_fact` takes `sources`; new tool `verify_fact` (`id`, `commits`, `company`), neither read-only nor destructive, and idempotent |
+| REST | `sources` in `POST /api/v1/facts`; new `POST /api/v1/facts/{id}/verify`, taking `commits` |
+| CLI | `punk store --source` (repeatable); new `punk verify <id>` with `--confirm`, `--repo-dir`, and `--ref` |
+| Result text | Search and list lines add `verified=2026-12-24` and the first source with a count of the rest; `get_fact` shows every source, who verified, and at which commits. Both follow ADR-0016's quoting. |
 | Export and import | `sources` are carried. Verification is not, as creation dates aren't today: an import is a new write. |
 
 The server instructions gain two rules:
 
-- When a fact comes from a file you read, store it with that file as a source.
-- Before relying on a fact with sources, check them. For a file, use your own checkout: quote the path, since it is stored text, and if `git diff <commit> -- '<path>'` is empty, the evidence hasn't changed. Then call `verify_fact`, or supersede or archive the fact. Don't verify what you didn't check.
+- When a fact comes from a file you read, store it with that file as a source, citing a commit on the default branch that has the same content.
+- Before relying on a fact with sources, check them. Run `punk verify <id>` if you have it. Otherwise compare the file in your own checkout with the last verified commit, or the cited one, and quote the path, since it is stored text. Read the file if it changed. Then verify the fact at the commit you checked, or supersede or archive it. Don't verify what you didn't check.
 
 ### Storage
 
-One migration adds four columns to `facts`: `sources JSONB NOT NULL DEFAULT '[]'`, `last_verified_at TIMESTAMPTZ NULL`, and `last_verified_by` and `last_verified_agent`, both `TEXT NOT NULL DEFAULT ''`. Existing facts have no sources and have never been verified. `Store` gains `VerifyFact`, held to the shared contract in `storetest`, including a verify that races a supersede or an archive.
+One migration adds five columns to `facts`: `sources JSONB NOT NULL DEFAULT '[]'`, `last_verified_at TIMESTAMPTZ NULL`, `last_verified_by` and `last_verified_agent`, both `TEXT NOT NULL DEFAULT ''`, and `last_verified_commits JSONB NOT NULL DEFAULT '{}'`, which maps a repository to a commit. Existing facts have no sources and have never been verified. `Store` gains `VerifyFact`, held to the shared contract in `storetest`, including a verify that races a supersede or an archive.
 
 ## Rationale & Trade-offs
 
 - **Pros**:
-  - Checking a fact goes from a search to reading one named file, often to one `git diff`.
+  - Checking a fact goes from a search to one command, plus reading the named file if it changed.
+  - With a commit on every file source, each one can be compared with today's code.
   - One agent's check saves the next one's.
-  - The server stays simple: no repository access, no model calls, no background job.
+  - The server stays simple: no repository access, no model calls, no background job. `punk` needs only the `git` already on the machine.
   - GitHub Copilot's memory works in a similar way: it stores citations with each memory, has the agent check them before use, and refreshes a memory that still holds.
 - **Cons / Trade-offs**:
   - **A verification is a claim, not proof.** Anyone with the API key can verify anything under any name, as with `created_by`. Per-user keys would fix who, not whether they really checked.
   - Agents may skip the check, or verify without checking. The instructions are advice.
-  - The cited commit never moves forward, so after the first unrelated edit to a file the diff is never empty again, and the agent has to read it.
+  - The server checks only the form of a commit, not that it exists or holds the file. `punk verify` finds a bad one, but only when someone runs it.
+  - A fact learned from unmerged code can't cite it yet.
+  - Any edit to a file counts as a change, even far from the lines that matter, and a renamed file counts as missing.
+  - The default branch is only as fresh as the last fetch.
+  - Agents without `punk`, such as remote ones connected straight to `/mcp`, compare commits themselves.
   - Only the latest verification is kept, so a careless one hides an earlier, careful one.
-  - A source is untrusted input that agents act on. The parsing rules and never fetching on the server limit this, but file names may legally hold shell characters, so an agent that pastes a path unquoted into a command can run what someone stored. One that opens a stored URL is trusting whoever stored it.
+  - A source is untrusted input that agents act on. The parsing rules and never fetching on the server limit this, but file names may legally hold shell characters, so an agent that pastes a path unquoted into a command, instead of using `punk verify`, can run what someone stored. One that opens a stored URL is trusting whoever stored it.
   - A signed URL without a known credential format passes the secret check.
   - Search and list lines get longer.
 - **Upgrade order**: `punkd` rejects unknown request fields, so upgrade it before `punk-mcp` and `punk`. An older `punkd` answers a store with `sources` with `400`.
@@ -75,17 +100,18 @@ One migration adds four columns to `facts`: `sources JSONB NOT NULL DEFAULT '[]'
 ## Alternatives Considered
 
 - **Keep sources in `metadata`**: needs no migration, but every agent would pick its own keys, so nothing could validate or display them.
+- **An optional commit**: accepts evidence from unmerged code, but leaves nothing to compare such a source with, so every check is a full read.
 - **Line numbers in a file source**: they go stale with any edit above them. The path and the fact's own text are enough to find the place.
 - **A `fact_verifications` table**: keeps every check, at the cost of a join in every search, and nothing would read the history yet. It can be added later without changing the tools.
-- **Let `verify_fact` replace the sources**: keeps the commit fresh, but lets any caller rewrite a fact's evidence without a trail.
+- **Let `verify_fact` replace the sources**: also keeps the commit fresh, but lets any caller rewrite a fact's evidence without a trail.
 - **Rank verified facts higher**: plausible, but we have no relevance test set to show whether it helps. Decide it with one.
 - **Expire facts nobody verifies**, as Copilot does after 28 days: suits facts about one repository. Decisions and policies stay true for years, and `ttl_hours` covers facts known to be short-lived.
-- **Verify on the server**: needs credentials for every repository, and a model to judge whether the code still supports the sentence.
+- **Check commits on the server**: callers couldn't skip it, but it needs credentials for every repository and Git host, rules so that it doesn't reveal private repositories, and handling for rate limits and outages. It would still prove only that the file exists or hasn't changed, not that it supports the fact.
+- **Run the local check inside `punk-mcp`**: saves the agent a command, but a stdio server isn't always started in the repository, and `/mcp` on `punkd` could not offer the same tool.
 
-## Open Questions
+## Open Question
 
-1. Should a fact with a file source but no `commit` be accepted? This proposal says yes, since the author may have read uncommitted code.
-2. Is the first source on every search line worth its length, or is a count enough, with the rest in `get_fact`?
+Is the first source on every search line worth its length, or is a count enough, with the rest in `get_fact`?
 
 ## References
 
