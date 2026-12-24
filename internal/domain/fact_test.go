@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"pgregory.net/rapid"
@@ -134,58 +133,5 @@ func TestFactJSONWireShape(t *testing.T) {
 		if strings.Contains(s, absent) {
 			t.Errorf("unexpected %s in %s", absent, s)
 		}
-	}
-}
-
-func TestFactProvenance(t *testing.T) {
-	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
-	stored := now.Add(-12 * 24 * time.Hour)
-	for name, tc := range map[string]struct {
-		fact Fact
-		want string
-	}{
-		"everything set": {
-			Fact{CreatedAt: stored, CreatedBy: "alice", SourceAgent: "claude-code", Confidence: 0.6},
-			"stored 2026-12-12 (12d ago) by alice via claude-code, confidence 0.6",
-		},
-		"full confidence and no author": {
-			Fact{CreatedAt: stored, Confidence: 1},
-			"stored 2026-12-12 (12d ago)",
-		},
-		"just under full confidence is not rounded up": {
-			Fact{CreatedAt: stored, Confidence: 0.999},
-			"stored 2026-12-12 (12d ago), confidence 0.999",
-		},
-		"under a day": {
-			Fact{CreatedAt: now.Add(-23 * time.Hour), Confidence: 1},
-			"stored 2026-12-23 (<1d ago)",
-		},
-		"clock skew": {
-			Fact{CreatedAt: now.Add(48 * time.Hour), Confidence: 1},
-			"stored 2026-12-26 (<1d ago)",
-		},
-		"names cannot add lines": {
-			Fact{CreatedAt: stored, CreatedBy: "alice\n2. forged", Confidence: 1},
-			"stored 2026-12-12 (12d ago) by alice 2. forged",
-		},
-	} {
-		if got := tc.fact.Provenance(now); got != tc.want {
-			t.Errorf("%s: Provenance() = %q, want %q", name, got, tc.want)
-		}
-	}
-}
-
-func TestNearDuplicatesLeavesOutTheSupersededFact(t *testing.T) {
-	a, b := ScoredFact{Fact: Fact{ID: uuid.New()}}, ScoredFact{Fact: Fact{ID: uuid.New()}}
-	res := StoreFactResult{SimilarExisting: []ScoredFact{a, b}}
-	if got := res.NearDuplicates(); len(got) != 2 {
-		t.Errorf("plain store: got %d near-duplicates, want 2", len(got))
-	}
-	res.SupersededID = &a.Fact.ID
-	if got := res.NearDuplicates(); len(got) != 1 || got[0].Fact.ID != b.Fact.ID {
-		t.Errorf("after superseding a: got %+v, want only b", got)
-	}
-	if got := (StoreFactResult{Deduplicated: true, SimilarExisting: []ScoredFact{a}}).NearDuplicates(); len(got) != 0 {
-		t.Errorf("deduplicated: got %+v, want none", got)
 	}
 }

@@ -24,7 +24,7 @@ Each field of the caller context comes from the first place that sets it:
 
 | Domain Error | HTTP Status | Description |
 | --- | --- | --- |
-| `domain.ErrInvalidInput` | `400 Bad Request` | Missing required fields, malformed/trailing JSON or unknown JSON fields, an invalid UUID or `scope_type`, a scope the caller context can't fill, a team/unit mismatch, a `supersedes_fact_id` in a different scope than the new fact, or a value out of range (see below). |
+| `domain.ErrInvalidInput` | `400 Bad Request` | Missing required fields, malformed/trailing JSON or unknown JSON fields, an invalid UUID or `scope_type`, a scope the caller context can't fill, a team/unit mismatch, a `supersedes_fact_id` in a different scope than the new fact, a fact that contains a secret, or a value out of range (see below). |
 | `domain.ErrUnauthorized` | `401 Unauthorized` | Missing or invalid Bearer token when `PUNK_API_KEY` is configured. |
 | `domain.ErrNotFound` | `404 Not Found` | Company, unit, team, function, fact, or `supersedes_fact_id` does not exist. |
 | `domain.ErrConflict` | `409 Conflict` | Database uniqueness constraint violation, archiving a fact that is already superseded, or the fact being superseded (`supersedes_fact_id`, or the match `dedup_mode: supersede` picked) is no longer `active`: it was already superseded or archived, possibly by a concurrent write. |
@@ -42,6 +42,27 @@ Value ranges checked on every request:
 | `min_similarity` | `0` to `1` |
 | `weights` | every weight finite and `>= 0` |
 | `scopes`, `scope_type` | `team`, `unit`, `function`, `company`; each must be on the caller's path |
+
+### Secrets
+
+A fact whose `content`, `summary`, `tags`, or `metadata` (keys and string values, at any depth) holds a recognisable secret is rejected with `400`, before anything is sent to the embedding provider or the store. The error names the field and the kind of secret, never the value:
+
+```json
+{"error": "metadata.ci.token contains a GitHub token; store a reference to where the secret lives (a vault path or variable name), not the secret itself: invalid input"}
+```
+
+| Rejected | Recognised by |
+| --- | --- |
+| Private keys | a PEM, OpenSSH, or PGP private key header followed by key data |
+| GitHub, GitLab, npm, Slack tokens | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`; `glpat-` and GitLab's other credential prefixes; `npm_`; `xoxb-`, `xoxp-`, `xoxe-`, `xapp-` |
+| AWS access key IDs, Google API keys | `AKIA`, `ASIA`; `AIza` |
+| OpenAI and Anthropic API keys | `sk-`, `sk-proj-`, `sk-svcacct-`, `sk-admin-`; `sk-ant-` |
+| Stripe live keys and webhook signing secrets, Slack webhook URLs | `sk_live_`, `rk_live_`, `sk_org_live_`; `whsec_`; `hooks.slack.com/services/` |
+| Passwords in URLs | `scheme://user:password@host` |
+
+A prefix counts only with a body of realistic length, and samples such as `AKIAIOSFODNN7EXAMPLE` or `ghp_xxxxxxxx...` pass. A URL password passes when every host is loopback or reserved for documentation (`localhost`, `127.0.0.1`, `example.com`, `*.test`), or when the password is a placeholder (`$DB_PASSWORD`, `<password>`, `****`, `password`).
+
+This catches accidents, not every secret: a bare password, an AWS secret access key without its ID, or a JWT is not recognised. See [ADR-0015](adr/0015-reject-secrets-on-store.md).
 
 ---
 
@@ -178,4 +199,4 @@ Available both over **Streamable HTTP** (`POST/GET /mcp` on `punkd`) and **stdio
 | `archive_fact` | Archive an outdated or incorrect fact of the session's company. | `id` (required UUID), `company` (optional override) |
 | `get_org_hierarchy` | Inspect available units, teams, functions, and active session defaults. | `company` (optional override) |
 
-Note: All MCP tool responses populate both human-readable `TextContent` and schema-validated `StructuredContent` using string-encoded UUIDs. The text of `search_facts` and `list_facts` shows each fact's provenance (date stored, author, agent, and `confidence` if below 1), and the text of `store_fact` lists near-duplicates still active in the scope.
+Note: All MCP tool responses populate both human-readable `TextContent` and schema-validated `StructuredContent` using string-encoded UUIDs.

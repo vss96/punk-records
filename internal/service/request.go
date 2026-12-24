@@ -43,6 +43,9 @@ func parseStoreFact(in domain.StoreFactInput, now time.Time) (storeFactRequest, 
 	if req.content == "" {
 		return storeFactRequest{}, fmt.Errorf("fact content is required: %w", domain.ErrInvalidInput)
 	}
+	if err := in.RejectSecrets(); err != nil {
+		return storeFactRequest{}, err
+	}
 	if strings.TrimSpace(string(in.ScopeType)) != "" {
 		t, err := domain.ParseScopeType(string(in.ScopeType))
 		if err != nil {

@@ -17,9 +17,7 @@ const ServerInstructions = `Punk Records is a shared organizational knowledge st
 
 Usage guidance:
 - Before starting a non-trivial task, call search_facts with a short natural-language description of what you are working on to recall prior decisions, limits, conventions, and gotchas.
-- Each result says when it was stored, by whom, and the author's confidence if below 1. Before relying on an old or low-confidence fact, check it against the current code or system.
-- When you discover durable knowledge a future session would need, call store_fact with a self-contained sentence that makes sense without this conversation. Default to team scope; use unit, function, or company only when the fact applies beyond the current team. Set confidence below 1 for anything you inferred rather than checked.
-- If store_fact reports near-duplicates, the new fact was stored alongside them: archive any that is redundant or outdated.
+- When you discover durable knowledge a future session would need, call store_fact with a self-contained sentence that makes sense without this conversation. Default to team scope; use unit, function, or company only when the fact applies beyond the current team.
 - If a fact you found is outdated or wrong, store the replacement with supersedes_fact_id set to that fact's id and match both scope_type and the original scope's slug (pass the original team, unit, or function override, keeping team and unit consistent) so the replacement stays in the same scope. Use archive_fact to retire obsolete facts with no replacement.
 - Call get_org_hierarchy if you need to check valid unit, team, or function slugs or confirm this session's default org context.`
 
@@ -238,7 +236,6 @@ func registerSearchFacts(server *mcp.Server, backend Backend, defaults domain.Ca
 			return nil, searchFactsOut{}, err
 		}
 
-		now := time.Now()
 		var sb strings.Builder
 		if len(results) == 0 {
 			sb.WriteString("No matching facts found.")
@@ -250,7 +247,7 @@ func registerSearchFacts(server *mcp.Server, backend Backend, defaults domain.Ca
 				if len(r.Fact.Tags) > 0 {
 					fmt.Fprintf(&sb, " [tags: %s]", strings.Join(r.Fact.Tags, ", "))
 				}
-				fmt.Fprintf(&sb, " [%s]\n", r.Fact.Provenance(now))
+				sb.WriteByte('\n')
 			}
 		}
 
@@ -267,7 +264,7 @@ type storeFactArgs struct {
 	Summary          string         `json:"summary,omitempty" jsonschema:"Optional short summary of the fact"`
 	Tags             []string       `json:"tags,omitempty" jsonschema:"Optional categorical tags"`
 	Metadata         map[string]any `json:"metadata,omitempty" jsonschema:"Optional structured metadata"`
-	Confidence       float32        `json:"confidence,omitempty" jsonschema:"How sure you are, in (0, 1] (default 1.0). Shown to readers when below 1; does not affect ranking"`
+	Confidence       float32        `json:"confidence,omitempty" jsonschema:"Confidence score in (0, 1] (default 1.0)"`
 	TTLHours         *int           `json:"ttl_hours,omitempty" jsonschema:"Optional expiration time in hours"`
 	SupersedesFactID string         `json:"supersedes_fact_id,omitempty" jsonschema:"Optional UUID of an older, still active fact superseded by this one, which must be in the same scope as the new fact; a fact already superseded or archived is a conflict"`
 	DedupMode        string         `json:"dedup_mode,omitempty" jsonschema:"Near-duplicate handling: allow (default), skip, or supersede"`
@@ -334,15 +331,6 @@ func registerStoreFact(server *mcp.Server, backend Backend, defaults domain.Call
 		} else if res.SupersededID != nil {
 			msg += fmt.Sprintf(" (superseded %s)", *res.SupersededID)
 		}
-		if dups := res.NearDuplicates(); len(dups) > 0 {
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "\n%d near-duplicate(s) still active in this scope; archive any that is redundant or outdated:\n", len(dups))
-			now := time.Now()
-			for _, d := range dups {
-				fmt.Fprintf(&sb, "- [sim=%.3f] (id=%s) %s [%s]\n", d.Similarity, d.Fact.ID, d.Fact.Content, d.Fact.Provenance(now))
-			}
-			msg += sb.String()
-		}
 
 		out := storeFactOut{
 			Fact:            toFactDTO(res.Fact),
@@ -401,7 +389,6 @@ func registerListFacts(server *mcp.Server, backend Backend, defaults domain.Call
 			return nil, listFactsOut{}, err
 		}
 
-		now := time.Now()
 		var sb strings.Builder
 		dtos := make([]factDTO, 0, len(facts))
 		if len(facts) == 0 {
@@ -409,7 +396,7 @@ func registerListFacts(server *mcp.Server, backend Backend, defaults domain.Call
 		} else {
 			fmt.Fprintf(&sb, "Listed %d fact(s):\n", len(facts))
 			for i, f := range facts {
-				fmt.Fprintf(&sb, "%d. [%s:%s] (id=%s) %s [%s]\n", i+1, f.Scope.Type(), f.ScopeSlug, f.ID, f.Content, f.Provenance(now))
+				fmt.Fprintf(&sb, "%d. [%s:%s] (id=%s) %s\n", i+1, f.Scope.Type(), f.ScopeSlug, f.ID, f.Content)
 				dtos = append(dtos, toFactDTO(f))
 			}
 		}

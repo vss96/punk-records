@@ -150,7 +150,7 @@ functions:
 
 	// Search with flags after positional query
 	code, out, errOut = run("", "search", "pgxpool connection limit", "--min-similarity", "0.05")
-	if code != 0 || !strings.Contains(out, stored.Fact.ID) || !strings.Contains(out, "\n   stored ") {
+	if code != 0 || !strings.Contains(out, stored.Fact.ID) {
 		t.Fatalf("search interspersed: code=%d out=%q err=%q", code, out, errOut)
 	}
 
@@ -173,9 +173,6 @@ functions:
 	code, out, errOut = run("", "list")
 	if code != 0 || !strings.Contains(out, stored.Fact.ID) {
 		t.Fatalf("list: code=%d out=%q err=%q", code, out, errOut)
-	}
-	if !strings.Contains(out, "\n   stored ") {
-		t.Fatalf("list lacks provenance: %q", out)
 	}
 
 	// 8. export --all-scopes to file (atomic write + TTL preserved) -> re-import dedup
@@ -367,5 +364,54 @@ func TestCLIInitClients(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), `[mcp_servers."acme.punk records"]`) {
 		t.Fatalf("expected quoted TOML table key, got:\n%s", stdout.String())
+	}
+}
+
+// Import checks every fact for secrets before storing any, and no error quotes
+// a fact's content: it says which fact to look at instead.
+func TestCLIRejectsSecretsWithoutQuotingThem(t *testing.T) {
+	ctx := context.Background()
+	app, stdout, stderr := newTestApp(t, "", map[string]string{
+		"PUNK_URL":     "http://punk.test",
+		"PUNK_COMPANY": "acme",
+		"PUNK_TEAM":    "checkout",
+	})
+	app.Stdin = strings.NewReader("company: {slug: acme, name: Acme}\nunits:\n  - slug: payments\n    name: Payments\n    teams:\n      - {slug: checkout, name: Checkout}\n")
+	if code := app.Run(ctx, []string{"org", "apply", "-f", "-"}); code != 0 {
+		t.Fatalf("org apply: code=%d stderr=%q", code, stderr.String())
+	}
+	token := "ghp" + "_" + strings.Repeat("a1B2c3", 6) // split so secret scanners ignore this file
+
+	run := func(input string, args ...string) string {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		app.Stdin = strings.NewReader(input)
+		if code := app.Run(ctx, args); code == 0 {
+			t.Fatalf("%v succeeded, want a rejection", args[0])
+		}
+		if out := stdout.String() + stderr.String(); strings.Contains(out, token[:12]) {
+			t.Fatalf("%v output leaks the token: %q", args[0], out)
+		}
+		return stderr.String()
+	}
+
+	if got := run("", "store", token); !strings.Contains(got, "content contains a GitHub token") {
+		t.Fatalf("store: %q", got)
+	}
+	jsonl := `{"content":"a harmless fact"}` + "\n" + `{"content":"` + token + ` deploys"}` + "\n"
+	for _, args := range [][]string{{"import", "-f", "-"}, {"import", "--dry-run", "-f", "-"}} {
+		if got := run(jsonl, args...); !strings.Contains(got, "fact #2: content contains a GitHub token") {
+			t.Fatalf("%v: %q", args, got)
+		}
+	}
+	// Another defect in the same fact is reported first, still without quoting it.
+	if got := run(`{"content":"`+token+`","confidence":5}`, "import", "-f", "-"); !strings.Contains(got, "fact #1: confidence") {
+		t.Fatalf("import with a bad confidence: %q", got)
+	}
+
+	stdout.Reset()
+	if code := app.Run(ctx, []string{"list"}); code != 0 || strings.Contains(stdout.String(), "harmless") {
+		t.Fatalf("a rejected import stored facts: code=%d %q", code, stdout.String())
 	}
 }

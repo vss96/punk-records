@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -156,43 +155,6 @@ type Fact struct {
 	UpdatedAt       time.Time
 }
 
-// Provenance describes in one line how far to trust f: when it was stored and
-// how long before now, by whom, through which agent, and the author's
-// confidence when it is below 1. For example:
-//
-//	stored 2026-12-12 (12d ago) by alice via claude-code, confidence 0.6
-//
-// Unset parts are left out. It is always a single line, whatever the author
-// and agent names hold.
-func (f Fact) Provenance(now time.Time) string {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "stored %s (%s)", f.CreatedAt.UTC().Format(time.DateOnly), age(now.Sub(f.CreatedAt)))
-	if by := oneLine(f.CreatedBy); by != "" {
-		sb.WriteString(" by " + by)
-	}
-	if agent := oneLine(f.SourceAgent); agent != "" {
-		sb.WriteString(" via " + agent)
-	}
-	if f.Confidence < 1 {
-		sb.WriteString(", confidence " + strconv.FormatFloat(float64(f.Confidence), 'g', -1, 32))
-	}
-	return sb.String()
-}
-
-// age renders d in whole days. A clock skewed into the future reads as
-// under a day.
-func age(d time.Duration) string {
-	days := int(d / (24 * time.Hour))
-	if days < 1 {
-		return "<1d ago"
-	}
-	return fmt.Sprintf("%dd ago", days)
-}
-
-func oneLine(s string) string {
-	return strings.Join(strings.Fields(s), " ")
-}
-
 // factJSON is Fact's wire form.
 type factJSON struct {
 	ID              uuid.UUID      `json:"id"`
@@ -328,22 +290,6 @@ type StoreFactResult struct {
 	Deduplicated    bool         `json:"deduplicated"`
 	SupersededID    *uuid.UUID   `json:"superseded_id,omitempty"`
 	SimilarExisting []ScoredFact `json:"similar_existing,omitempty"`
-}
-
-// NearDuplicates returns the similar facts that are still active next to the
-// stored one: SimilarExisting without the fact this write superseded. It is
-// empty for a deduplicated write, which stored nothing.
-func (r StoreFactResult) NearDuplicates() []ScoredFact {
-	if r.Deduplicated {
-		return nil
-	}
-	var out []ScoredFact
-	for _, s := range r.SimilarExisting {
-		if r.SupersededID == nil || s.Fact.ID != *r.SupersededID {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 // SearchFactsInput is the raw request for a weighted cascade semantic fact search.
