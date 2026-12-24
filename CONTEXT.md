@@ -61,3 +61,4 @@ This document defines the ubiquitous domain language, structural invariants, and
 | [`internal/version/`](internal/version/version.go) | Build version metadata populated via `-ldflags` or Go module build info (`--version` output and MCP server version). |
 | [`migrations/`](migrations/) | Embedded SQL migrations (`001_init.sql` onwards, applied in order) and `embed.FS` package. |
 | [`e2e/`](e2e/) | End-to-end tests over the built `punkd` and `punk-mcp` binaries (build tag `e2e`). |
+| [`scripts/docker-smoke-test.sh`](scripts/docker-smoke-test.sh) | Smoke test for the `punkd` container image, run by CI and before each release. |

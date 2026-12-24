@@ -18,7 +18,7 @@ func TestParseServerConfigDefaultsAndValidOverrides(t *testing.T) {
 		t.Fatalf("empty env: %v", err)
 	}
 	if cfg.ListenAddr != "127.0.0.1:8080" || cfg.StorageBackend != "memory" || cfg.EmbeddingProvider != "localhash" ||
-		cfg.EmbeddingDimensions != 0 || cfg.ExactSearchMaxFacts != -1 {
+		cfg.EmbeddingDimensions != 0 || cfg.ExactSearchMaxFacts != -1 || !cfg.OllamaTaskPrompts {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 
@@ -32,6 +32,13 @@ func TestParseServerConfigDefaultsAndValidOverrides(t *testing.T) {
 		t.Fatalf("StorageBackend = %q, want postgres", pgCfg.StorageBackend)
 	}
 
+	for raw, want := range map[string]bool{"false": false, " 0 ": false, "TRUE": true, "1": true} {
+		cfg, err := ParseServerConfig(envFromMap(map[string]string{"EMBEDDING_PROVIDER": "ollama", "OLLAMA_TASK_PROMPTS": raw}))
+		if err != nil || cfg.OllamaTaskPrompts != want {
+			t.Fatalf("OLLAMA_TASK_PROMPTS=%q: got %v, %v; want %v", raw, cfg.OllamaTaskPrompts, err, want)
+		}
+	}
+
 	// An unvalidated URL for an inactive provider must not block startup.
 	fullCfg, err := ParseServerConfig(envFromMap(map[string]string{
 		"PUNK_ADDR":                   "127.0.0.1:0",
@@ -40,6 +47,7 @@ func TestParseServerConfigDefaultsAndValidOverrides(t *testing.T) {
 		"OPENAI_API_KEY":              "sk-test",
 		"OPENAI_BASE_URL":             "https://proxy.example.com",
 		"OLLAMA_URL":                  "host.docker.internal:11434",
+		"OLLAMA_TASK_PROMPTS":         "sometimes",
 		"EMBEDDING_DIMENSIONS":        "1536",
 		"PUNK_EXACT_SEARCH_MAX_FACTS": "0",
 		"PUNK_COMPANY":                " acme ",
@@ -114,6 +122,7 @@ func TestParseServerConfigRejectsInvalidInput(t *testing.T) {
 		{"openai url with fragment", map[string]string{"EMBEDDING_PROVIDER": "openai", "OPENAI_API_KEY": "sk", "OPENAI_BASE_URL": "https://proxy.example.com#frag"}},
 		{"gemini url ftp scheme", map[string]string{"EMBEDDING_PROVIDER": "gemini", "GEMINI_API_KEY": "gm", "GEMINI_BASE_URL": "ftp://example.com"}},
 		{"ollama malformed url", map[string]string{"EMBEDDING_PROVIDER": "ollama", "OLLAMA_URL": "://bad"}},
+		{"ollama task prompts not a bool", map[string]string{"EMBEDDING_PROVIDER": "ollama", "OLLAMA_TASK_PROMPTS": "sometimes"}},
 	}
 
 	for _, tc := range cases {
