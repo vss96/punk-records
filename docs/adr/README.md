@@ -19,6 +19,7 @@ This directory documents the key architectural decisions made when designing **P
 | [0013](0013-ollama-task-prompts-and-prompted-model-labels.md) | Ollama Task Prompts and Prompted Model Labels | Accepted (amends 0004) | 2026-12-19 | Add each Ollama retrieval model's documented query/document prompts, store those embeddings under `<model>+prompts-v1` so they never mix with unprompted ones, and let `OLLAMA_TASK_PROMPTS=false` keep the old behaviour. |
 | [0014](0014-supersede-only-within-the-same-scope.md) | Supersede Only Within the Same Scope | Accepted (amends 0006, 0010) | 2026-12-21 | A fact can be superseded only by a new fact in its exact scope (`400` otherwise), in line with automatic dedup; archive by ID stays company-wide. |
 | [0015](0015-reject-secrets-on-store.md) | Reject Secrets on Store | Accepted | 2026-12-22 | `StoreFact` rejects facts holding a known credential format or a URL password (`400`) before embedding; the error names the field and kind, never the value. |
+| [0016](0016-provenance-in-mcp-result-text.md) | Provenance and Quoting in MCP Result Text | Accepted (amends 0005) | 2026-12-22 | Search and list text shows date, author, confidence, and expiry; all fact text quotes stored values so they cannot forge entries, and long content is cut outside `get_fact`; the read-only `get_fact` tool returns one fact in full. |
 
 ## Convention
 
