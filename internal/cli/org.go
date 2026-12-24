@@ -71,7 +71,7 @@ func (a *App) runOrgApply(ctx context.Context, args []string) error {
 		if *jsonOut {
 			return writeIndentedJSON(a.Stdout, summary)
 		}
-		_, _ = fmt.Fprintf(a.Stdout, "Valid manifest (dry-run): company=%s units=%d teams=%d functions=%d\n",
+		printText(a.Stdout, "Valid manifest (dry-run): company=%s units=%d teams=%d functions=%d\n",
 			summary.Company, summary.Units, summary.Teams, summary.Functions)
 		return nil
 	}
@@ -87,7 +87,7 @@ func (a *App) runOrgApply(ctx context.Context, args []string) error {
 	if *jsonOut {
 		return writeIndentedJSON(a.Stdout, summary)
 	}
-	_, _ = fmt.Fprintf(a.Stdout, "Applied org %q: %d unit(s), %d team(s), %d function(s)\n",
+	printText(a.Stdout, "Applied org \"%s\": %d unit(s), %d team(s), %d function(s)\n",
 		summary.Company, summary.Units, summary.Teams, summary.Functions)
 	return nil
 }
@@ -131,21 +131,21 @@ func (a *App) runOrgShow(ctx context.Context, args []string) error {
 		}
 		return enc.Close()
 	case "text":
-		_, _ = fmt.Fprintf(a.Stdout, "%s (%s)\n", h.Company.Name, h.Company.Slug)
+		printText(a.Stdout, "%s (%s)\n", h.Company.Name, h.Company.Slug)
 		teamsByUnit := make(map[string][]string)
 		for _, t := range h.Teams {
 			teamsByUnit[t.UnitSlug] = append(teamsByUnit[t.UnitSlug], fmt.Sprintf("%s (%s)", t.Slug, t.Name))
 		}
-		_, _ = fmt.Fprintf(a.Stdout, "Units (%d):\n", len(h.Units))
+		printText(a.Stdout, "Units (%d):\n", len(h.Units))
 		for _, u := range h.Units {
-			_, _ = fmt.Fprintf(a.Stdout, "  - %s (%s)\n", u.Slug, u.Name)
+			printText(a.Stdout, "  - %s (%s)\n", u.Slug, u.Name)
 			for _, t := range teamsByUnit[u.Slug] {
-				_, _ = fmt.Fprintf(a.Stdout, "      • team %s\n", t)
+				printText(a.Stdout, "      • team %s\n", t)
 			}
 		}
-		_, _ = fmt.Fprintf(a.Stdout, "Functions (%d):\n", len(h.Functions))
+		printText(a.Stdout, "Functions (%d):\n", len(h.Functions))
 		for _, fn := range h.Functions {
-			_, _ = fmt.Fprintf(a.Stdout, "  - %s (%s)\n", fn.Slug, fn.Name)
+			printText(a.Stdout, "  - %s (%s)\n", fn.Slug, fn.Name)
 		}
 		return nil
 	default:

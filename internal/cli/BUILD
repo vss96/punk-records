@@ -4,6 +4,7 @@ go_library(
         "cli.go",
         "facts.go",
         "org.go",
+        "text.go",
     ],
     visibility = ["//cmd/punk:all"],
     deps = [
@@ -19,10 +20,14 @@ go_library(
 
 go_test(
     name = "cli_test",
-    srcs = ["cli_test.go"],
+    srcs = [
+        "cli_test.go",
+        "text_test.go",
+    ],
     deps = [
         ":cli",
         "//internal/api",
+        "//internal/domain",
         "//internal/embedder",
         "//internal/service",
         "//internal/store/memory",

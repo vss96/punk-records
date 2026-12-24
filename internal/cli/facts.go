@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,10 +78,10 @@ func (a *App) runSearch(ctx context.Context, args []string) error {
 		return nil
 	}
 	for i, r := range results {
-		_, _ = fmt.Fprintf(a.Stdout, "%d. [%s:%s | score=%.3f sim=%.3f] %s\n   id=%s",
+		printText(a.Stdout, "%d. [%s:%s | score=%.3f sim=%.3f] %s\n   id=%s",
 			i+1, r.Fact.Scope.Type(), r.Fact.ScopeSlug, r.FinalScore, r.Similarity, r.Fact.Content, r.Fact.ID)
 		if len(r.Fact.Tags) > 0 {
-			_, _ = fmt.Fprintf(a.Stdout, " tags=%s", strings.Join(r.Fact.Tags, ","))
+			printText(a.Stdout, " tags=%s", strings.Join(r.Fact.Tags, ","))
 		}
 		_, _ = fmt.Fprintln(a.Stdout)
 	}
@@ -146,14 +147,14 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 		return writeIndentedJSON(a.Stdout, res)
 	}
 	if res.Deduplicated {
-		_, _ = fmt.Fprintf(a.Stdout, "Deduplicated against %s [%s:%s]: %s\n",
+		printText(a.Stdout, "Deduplicated against %s [%s:%s]: %s\n",
 			res.Fact.ID, res.Fact.Scope.Type(), res.Fact.ScopeSlug, res.Fact.Content)
 		return nil
 	}
-	_, _ = fmt.Fprintf(a.Stdout, "Stored %s [%s:%s]: %s",
+	printText(a.Stdout, "Stored %s [%s:%s]: %s",
 		res.Fact.ID, res.Fact.Scope.Type(), res.Fact.ScopeSlug, res.Fact.Content)
 	if res.SupersededID != nil {
-		_, _ = fmt.Fprintf(a.Stdout, " (superseded %s)", *res.SupersededID)
+		printText(a.Stdout, " (superseded %s)", *res.SupersededID)
 	}
 	_, _ = fmt.Fprintln(a.Stdout)
 	return nil
@@ -199,10 +200,10 @@ func (a *App) runList(ctx context.Context, args []string) error {
 		return nil
 	}
 	for i, f := range facts {
-		_, _ = fmt.Fprintf(a.Stdout, "%d. [%s:%s] %s\n   id=%s",
+		printText(a.Stdout, "%d. [%s:%s] %s\n   id=%s",
 			i+1, f.Scope.Type(), f.ScopeSlug, f.Content, f.ID)
 		if len(f.Tags) > 0 {
-			_, _ = fmt.Fprintf(a.Stdout, " tags=%s", strings.Join(f.Tags, ","))
+			printText(a.Stdout, " tags=%s", strings.Join(f.Tags, ","))
 		}
 		_, _ = fmt.Fprintln(a.Stdout)
 	}
@@ -235,7 +236,7 @@ func (a *App) runArchive(ctx context.Context, args []string) error {
 	if *jsonOut {
 		return writeIndentedJSON(a.Stdout, map[string]string{"id": id.String(), "status": "archived"})
 	}
-	_, _ = fmt.Fprintf(a.Stdout, "Archived fact %s\n", id)
+	printText(a.Stdout, "Archived fact %s\n", id)
 	return nil
 }
 
@@ -406,7 +407,7 @@ func (a *App) runExport(ctx context.Context, args []string) error {
 			return fmt.Errorf("write export file %s: %w", outPath, err)
 		}
 		tmpPath = ""
-		_, _ = fmt.Fprintf(a.Stdout, "Exported %d fact(s) to %s\n", exported, outPath)
+		printText(a.Stdout, "Exported %d fact(s) to %s\n", exported, outPath)
 	}
 	return nil
 }
@@ -418,6 +419,7 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 	filePath := fs.String("f", "", "Path to JSONL, JSON, or YAML facts file (or - for stdin)")
 	dedupMode := fs.String("dedup", "skip", "Near-duplicate mode: skip (default), allow, or supersede")
 	dryRun := fs.Bool("dry-run", false, "Parse and validate facts without storing")
+	allowCrossCompany := fs.Bool("allow-cross-company", false, "Allow facts for companies other than the one set by --company or PUNK_COMPANY")
 	jsonOut := fs.Bool("json", false, "Output summary as JSON")
 	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return err
@@ -449,10 +451,21 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 
 	// Errors give a fact's position, never its content, which may hold a secret.
 	inputs := make([]domain.StoreFactInput, len(records))
+	operatorCompany := cfg.DefaultContext.CompanySlug
+	var companies []string // in file order
 	for i, rec := range records {
 		in := recordToStoreInput(rec, cfg.DefaultContext, dedup)
 		if err := validateStoreInput(in); err != nil {
 			return fmt.Errorf("fact #%d: %w", i+1, err)
+		}
+		// Slugs match exactly, as they do in the stores; both are already trimmed.
+		company := in.Context.CompanySlug
+		if operatorCompany != "" && company != operatorCompany && !*allowCrossCompany {
+			return fmt.Errorf("fact #%d: company %q is not %q, the company set by --company or PUNK_COMPANY; pass --allow-cross-company to import it anyway",
+				i+1, company, operatorCompany)
+		}
+		if !slices.Contains(companies, company) {
+			companies = append(companies, company)
 		}
 		inputs[i] = in
 	}
@@ -469,7 +482,7 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 		if *jsonOut {
 			return writeIndentedJSON(a.Stdout, summary)
 		}
-		_, _ = fmt.Fprintf(a.Stdout, "Valid import file (dry-run): %d fact(s)\n", summary.Total)
+		printText(a.Stdout, "Valid import file (dry-run): %d fact(s); companies: %s\n", summary.Total, strings.Join(companies, ", "))
 		return nil
 	}
 
@@ -491,8 +504,8 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 	if *jsonOut {
 		return writeIndentedJSON(a.Stdout, summary)
 	}
-	_, _ = fmt.Fprintf(a.Stdout, "Imported %d fact(s): %d stored, %d deduplicated, %d superseded\n",
-		summary.Total, summary.Stored, summary.Deduplicated, summary.Superseded)
+	printText(a.Stdout, "Imported %d fact(s): %d stored, %d deduplicated, %d superseded; companies: %s\n",
+		summary.Total, summary.Stored, summary.Deduplicated, summary.Superseded, strings.Join(companies, ", "))
 	return nil
 }
 
@@ -541,6 +554,8 @@ func validateStoreInput(in domain.StoreFactInput) error {
 	return in.RejectSecrets()
 }
 
+// recordToStoreInput fills the gaps in rec from the operator's defaults. The
+// record's own company and provenance win, so the caller must check the company.
 func recordToStoreInput(rec portableFact, defaults domain.CallerContext, dedup domain.DedupMode) domain.StoreFactInput {
 	scopeType := domain.ScopeType(strings.TrimSpace(rec.ScopeType))
 	recCompany := strings.TrimSpace(rec.Company)
