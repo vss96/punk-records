@@ -1,9 +1,10 @@
 package domain
 
 import (
+	"cmp"
 	"fmt"
-	"maps"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -50,9 +51,10 @@ var (
 		"@([^\\s/?#@\"`]+)")
 
 	// placeholderPassword matches text that stands for a password: a variable,
-	// a bracketed name, a mask, or the word itself.
+	// one bracketed name, a mask, or the word itself. Brackets may not repeat, so
+	// a real password between two of them is still found.
 	placeholderPassword = regexp.MustCompile(`^(?:` +
-		`\$[A-Z_][A-Z0-9_]*|\$\{.*\}|\$\(.*\)|<.*>|\{.*\}|\[.*\]|%[sv]` +
+		`\$[A-Z_][A-Z0-9_]*|\$?\{\{[^{}]*\}\}|\$?\{[^{}]*\}|\$\([^()]*\)|<[^<>]*>|\[[^\[\]]*\]|%[sv]` +
 		`|\*+|\.{3,}|(?i:x{3,})` +
 		`|(?i:(?:your[-_]?)?(?:password|passwd|pass|pwd|secret|token|redacted))` +
 		`)$`)
@@ -60,7 +62,8 @@ var (
 
 // RejectSecrets returns ErrInvalidInput if the content, summary, tags, or
 // metadata hold a recognisable credential. The error names the field and the
-// kind of secret, never the value. Metadata is checked as decoded JSON.
+// kind of secret, never the value. Metadata is checked at any depth, whether it
+// holds decoded JSON or typed Go maps and slices.
 func (in StoreFactInput) RejectSecrets() error {
 	if err := rejectSecret("content", in.Content); err != nil {
 		return err
@@ -73,26 +76,31 @@ func (in StoreFactInput) RejectSecrets() error {
 			return err
 		}
 	}
-	return rejectMetadataSecret("metadata", in.Metadata)
+	return rejectMetadataSecret("metadata", reflect.ValueOf(in.Metadata))
 }
 
-func rejectMetadataSecret(path string, value any) error {
-	switch v := value.(type) {
-	case string:
-		return rejectSecret(path, v)
-	case []any:
-		for i, item := range v {
-			if err := rejectMetadataSecret(fmt.Sprintf("%s[%d]", path, i), item); err != nil {
+func rejectMetadataSecret(path string, value reflect.Value) error {
+	switch value.Kind() {
+	case reflect.String:
+		return rejectSecret(path, value.String())
+	case reflect.Interface, reflect.Pointer:
+		return rejectMetadataSecret(path, value.Elem())
+	case reflect.Slice, reflect.Array:
+		for i := range value.Len() {
+			if err := rejectMetadataSecret(fmt.Sprintf("%s[%d]", path, i), value.Index(i)); err != nil {
 				return err
 			}
 		}
-	case map[string]any:
-		for _, key := range slices.Sorted(maps.Keys(v)) {
+	case reflect.Map:
+		keys := value.MapKeys()
+		slices.SortFunc(keys, func(a, b reflect.Value) int { return cmp.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
+		for _, key := range keys {
+			name := fmt.Sprint(key)
 			// Checked before the key becomes part of a reported path.
-			if err := rejectSecret("a key in "+path, key); err != nil {
+			if err := rejectSecret("a key in "+path, name); err != nil {
 				return err
 			}
-			if err := rejectMetadataSecret(path+"."+key, v[key]); err != nil {
+			if err := rejectMetadataSecret(path+"."+name, value.MapIndex(key)); err != nil {
 				return err
 			}
 		}
