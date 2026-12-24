@@ -10,7 +10,7 @@ A fact says who recorded it, when, and how sure they were ([ADR-0016](0016-prove
 1. **Where to look.** "Checkout uses pgxpool max 20 connections" doesn't name the file that sets it. Each agent has to search for the evidence, or trust the fact.
 2. **A way to record the check.** An agent that confirms a fact can't say so. The next one sees the same old date and repeats the work, or ignores a fact that is still right.
 
-The server can't do the checking: it has no access to repositories, and calls no model apart from the embedder. The agent reading the fact often has the repository open, and `punk` runs on the same machine.
+The server can't do the checking: it has no access to repositories, and calls no model apart from the embedder. The agent reading the fact often has the repository open, and `punk` runs on the same machine. But agents also work where there is no Git at all, such as in operations or product work, so nothing here may depend on it.
 
 ## Decision
 
@@ -25,7 +25,7 @@ The server can't do the checking: it has no access to repositories, and calls no
    - `commit` is 40 or 64 hexadecimal digits.
    - `url` is `http` or `https`, without a user name or password.
 3. **Cite a commit on the default branch.** Squash merges leave a feature branch's commits out of later clones. If the file isn't merged yet, or differs from the default branch, store the fact without that source, or wait for the merge. The server can't check this, so it is a rule for agents.
-4. **Sources are optional, and the server never opens one.** Many good facts, such as a decision made in a meeting, have none to give.
+4. **Sources are optional, and the server never opens one.** Many good facts, such as a decision made in a meeting, have none to give. An agent working without Git cites a URL or nothing, and its facts are stored, found, and verified like any other. The commit is required only of a source that names a file in a repository.
 5. **Sources don't change after the store.** If the evidence moved or the fact changed, the agent supersedes the fact, which keeps the trail.
 6. **Secrets are rejected in sources too**: `RejectSecrets` runs on the raw values, before they are normalised.
 
@@ -68,7 +68,7 @@ The server can't do the checking: it has no access to repositories, and calls no
 
 The server instructions gain two rules:
 
-- When a fact comes from a file you read, store it with that file as a source, citing a commit on the default branch that has the same content.
+- When a fact comes from a file you read in a Git repository, store it with that file as a source, citing a commit on the default branch that has the same content. Without Git, cite a URL if there is one, or store the fact without sources.
 - Before relying on a fact with sources, check them. Run `punk verify <id>` if you have it; it works outside a Git repository too, but then compares nothing. Otherwise compare the file in your own checkout with the last verified commit, or the cited one, and quote the path, since it is stored text. Read the file if it changed. Then verify the fact, giving the commit you checked if you have one, or supersede or archive it. Don't verify what you didn't check.
 
 ### Storage
@@ -100,6 +100,7 @@ One migration adds five columns to `facts`: `sources JSONB NOT NULL DEFAULT '[]'
 
 ## Alternatives Considered
 
+- **A free-text source**, such as "Ops handbook, section 3": would let agents without Git or a URL name their evidence, but nothing could validate or compare it. The fact's own text can name it for now.
 - **Keep sources in `metadata`**: needs no migration, but every agent would pick its own keys, so nothing could validate or display them.
 - **An optional commit**: accepts evidence from unmerged code, but leaves nothing to compare such a source with, so every check is a full read.
 - **Require a commit to verify**: gives every verification a baseline, but shuts out callers without a checkout of every cited repository, who may still know that the fact holds.
