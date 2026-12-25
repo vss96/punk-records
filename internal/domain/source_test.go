@@ -107,6 +107,14 @@ func TestParseSourcesLimitsAndDropsRepeats(t *testing.T) {
 	}
 }
 
+// Dropping an empty fragment can leave a space at the end.
+func TestParseSourceURLTrimsAfterEmptyFragment(t *testing.T) {
+	want := Source{URL: "http://wiki.test/?q=a"}
+	if got, err := ParseSource(Source{URL: "http://wiki.test/?q=a #"}); err != nil || got != want {
+		t.Errorf("got %+v, %v; want %+v", got, err, want)
+	}
+}
+
 func TestParseCommits(t *testing.T) {
 	other := strings.Repeat("b", 40)
 	got, err := ParseCommits(map[string]string{"git@github.com:acme/app.git": strings.ToUpper(testCommit), "github.com/acme/app": testCommit, "github.com/acme/lib": other})
