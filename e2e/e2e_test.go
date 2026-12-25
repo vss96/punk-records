@@ -127,9 +127,9 @@ func runScenario(t *testing.T, storageEnv []string) {
 	}
 
 	// Agent A runs punk-mcp over stdio as checkout/engineering.
-	alice := stdioAgent(t, ctx, baseURL, company, "checkout")
+	alice := stdioAgent(t, ctx, baseURL, apiKey, company, "checkout")
 	// Agent B talks to /mcp over Streamable HTTP as refunds, a sibling team in the same unit.
-	bob := httpAgent(t, ctx, baseURL, company, "refunds")
+	bob := httpAgent(t, ctx, baseURL, apiKey, company, "refunds")
 
 	tools, err := alice.ListTools(ctx, nil)
 	if err != nil {
@@ -277,6 +277,59 @@ func runScenario(t *testing.T, storageEnv []string) {
 			t.Fatalf("%s: secret rejection = %s, %v; want the field and kind without the value", name, raw, err)
 		}
 	}
+
+	checkTeamKey(t, ctx, baseURL, admin, company, storageEnv)
+}
+
+// checkTeamKey gives agents a key of the checkout team, over both MCP
+// transports, and then revokes it (ADR-0021).
+func checkTeamKey(t *testing.T, ctx context.Context, baseURL string, admin *api.Client, company string, storageEnv []string) {
+	t.Helper()
+	keyName := company + "-agents"
+	created, err := admin.CreateKey(ctx, domain.CreateKeyInput{Name: keyName, Role: "member", CompanySlug: company, TeamSlug: "checkout"})
+	if err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+	agents := map[string]*mcp.ClientSession{
+		"stdio": stdioAgent(t, ctx, baseURL, created.Secret, company, "checkout"),
+		"http":  httpAgent(t, ctx, baseURL, created.Secret, company, "checkout"),
+	}
+	for name, agent := range agents {
+		var stored struct {
+			Fact struct {
+				CreatedByKey string `json:"created_by_key"`
+			} `json:"fact"`
+		}
+		call(t, ctx, agent, "store_fact", map[string]any{"content": "Checkout rotates its keys, says " + name}, &stored)
+		if stored.Fact.CreatedByKey != keyName {
+			t.Fatalf("%s: fact written with a key = %+v, want key %s", name, stored, keyName)
+		}
+		for _, args := range []map[string]any{{"team": "refunds"}, {"scope_type": "company"}} {
+			args["content"] = "not allowed"
+			res, err := agent.CallTool(ctx, &mcp.CallToolParams{Name: "store_fact", Arguments: args})
+			if err != nil || !res.IsError {
+				t.Fatalf("%s: storing %v with a member key: got %+v, %v; want a tool error", name, args, res, err)
+			}
+		}
+	}
+
+	if storageEnv[0] == "PUNK_STORAGE=postgres" {
+		// The keys outlive this punkd. One without PUNK_API_KEY must not ignore them.
+		startCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(startCtx, punkdBin)
+		cmd.Env = append(cleanEnv(), append(storageEnv, "PUNK_ADDR="+freeAddr(t), "EMBEDDING_PROVIDER=localhash")...)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "refusing to start without authentication") {
+			t.Fatalf("punkd without PUNK_API_KEY on a database with keys: %v\n%s", err, out)
+		}
+	}
+
+	if _, err := admin.RevokeKey(ctx, keyName); err != nil {
+		t.Fatalf("RevokeKey: %v", err)
+	}
+	if _, err := agents["http"].ListTools(ctx, nil); err == nil {
+		t.Fatal("an open MCP session still works after its key was revoked")
+	}
 }
 
 func seed(t *testing.T, ctx context.Context, c *api.Client, company string) {
@@ -351,12 +404,12 @@ func startPunkd(t *testing.T, storageEnv []string) string {
 }
 
 // stdioAgent starts punk-mcp as an agent client would, with its org defaults in the environment.
-func stdioAgent(t *testing.T, ctx context.Context, baseURL, company, team string) *mcp.ClientSession {
+func stdioAgent(t *testing.T, ctx context.Context, baseURL, key, company, team string) *mcp.ClientSession {
 	t.Helper()
 	cmd := exec.Command(punkMCPBin)
 	cmd.Env = append(cleanEnv(),
 		"PUNK_URL="+baseURL,
-		"PUNK_API_KEY="+apiKey,
+		"PUNK_API_KEY="+key,
 		"PUNK_COMPANY="+company,
 		"PUNK_TEAM="+team,
 		"PUNK_FUNCTION=engineering",
@@ -374,10 +427,10 @@ func stdioAgent(t *testing.T, ctx context.Context, baseURL, company, team string
 }
 
 // httpAgent connects to punkd's /mcp endpoint with org context in X-Punk-* headers.
-func httpAgent(t *testing.T, ctx context.Context, baseURL, company, team string) *mcp.ClientSession {
+func httpAgent(t *testing.T, ctx context.Context, baseURL, key, company, team string) *mcp.ClientSession {
 	t.Helper()
 	headers := http.Header{
-		"Authorization":  {"Bearer " + apiKey},
+		"Authorization":  {"Bearer " + key},
 		"X-Punk-Company": {company},
 		"X-Punk-Team":    {team},
 		"X-Punk-User":    {"bob"},

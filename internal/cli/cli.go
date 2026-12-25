@@ -73,6 +73,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		err = a.runInit(args[1:])
 	case "org":
 		err = a.runOrg(ctx, args[1:])
+	case "keys":
+		err = a.runKeys(ctx, args[1:])
 	case "search":
 		err = a.runSearch(ctx, args[1:])
 	case "store":
@@ -113,6 +115,7 @@ Commands:
   doctor      Verify punkd connectivity, auth, and org context
   init        Generate MCP client config for Claude Code, Cursor, VS Code, Codex, or HTTP
   org         Manage org hierarchy (apply, show)
+  keys        Create, list, and revoke named API keys
   search      Search facts using weighted upward cascade
   store       Store a new fact
   list        List active facts in a scope
@@ -310,7 +313,7 @@ func (a *App) runDoctor(ctx context.Context, args []string) error {
 		companies, authErr := client.ListCompanies(ctx)
 		hint := "Verify punkd is reachable"
 		if errors.Is(authErr, domain.ErrUnauthorized) {
-			hint = "Set PUNK_API_KEY (or --api-key) matching punkd's PUNK_API_KEY"
+			hint = "Set PUNK_API_KEY (or --api-key) to punkd's PUNK_API_KEY, or to a key from `punk keys create`"
 		}
 		detail := ""
 		if authErr == nil {
@@ -330,7 +333,7 @@ func (a *App) runDoctor(ctx context.Context, args []string) error {
 		org, orgErr := client.GetOrgHierarchy(ctx, cfg.DefaultContext.CompanySlug)
 		hint := "Seed your org with `punk org apply -f org.yaml` or check PUNK_API_KEY"
 		if errors.Is(orgErr, domain.ErrUnauthorized) {
-			hint = "Set PUNK_API_KEY (or --api-key) matching punkd's PUNK_API_KEY"
+			hint = "Set PUNK_API_KEY (or --api-key) to punkd's PUNK_API_KEY, or to a key from `punk keys create`"
 		}
 		detail := ""
 		if orgErr == nil {

@@ -144,6 +144,18 @@ type Store interface {
 	ListFacts(ctx context.Context, filter ListFilter) ([]domain.Fact, error)
 	Search(ctx context.Context, query SearchQuery) ([]domain.ScoredFact, error)
 
+	// API keys (ADR-0021)
+	// CreateAPIKey stores a new key. A name already used, even by a revoked
+	// key, is ErrConflict, and an unknown company or team is ErrNotFound.
+	CreateAPIKey(ctx context.Context, key domain.NewAPIKey) (*domain.APIKey, error)
+	// ListAPIKeys returns every key, revoked ones included, by name.
+	ListAPIKeys(ctx context.Context) ([]domain.APIKey, error)
+	// FindAPIKey returns the key with the given secret. An unknown or revoked
+	// one is ErrNotFound.
+	FindAPIKey(ctx context.Context, hash domain.SecretHash) (*domain.APIKey, error)
+	// RevokeAPIKey revokes the named key for good. Revoking it again changes nothing.
+	RevokeAPIKey(ctx context.Context, name string) (*domain.APIKey, error)
+
 	// Close releases the store's resources.
 	Close() error
 }

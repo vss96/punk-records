@@ -11,4 +11,6 @@ var (
 	ErrConflict = errors.New("conflict")
 	// ErrUnauthorized indicates missing or invalid authentication credentials.
 	ErrUnauthorized = errors.New("unauthorized")
+	// ErrForbidden indicates valid credentials that don't allow the operation.
+	ErrForbidden = errors.New("forbidden")
 )

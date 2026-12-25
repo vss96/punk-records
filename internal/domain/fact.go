@@ -149,7 +149,8 @@ type Fact struct {
 	Metadata        map[string]any
 	SourceSessionID string
 	SourceAgent     string
-	CreatedBy       string
+	CreatedBy       string // claimed by the caller
+	CreatedByKey    string // the named API key it was written with, if any (ADR-0021)
 	Confidence      Confidence
 	Status          FactStatus
 	SupersededBy    *uuid.UUID
@@ -186,6 +187,7 @@ type factJSON struct {
 	SourceSessionID string         `json:"source_session_id,omitempty"`
 	SourceAgent     string         `json:"source_agent,omitempty"`
 	CreatedBy       string         `json:"created_by,omitempty"`
+	CreatedByKey    string         `json:"created_by_key,omitempty"`
 	Confidence      Confidence     `json:"confidence"`
 	Status          FactStatus     `json:"status"`
 	SupersededBy    *uuid.UUID     `json:"superseded_by,omitempty"`
@@ -220,6 +222,7 @@ func (f Fact) MarshalJSON() ([]byte, error) {
 		SourceSessionID: f.SourceSessionID,
 		SourceAgent:     f.SourceAgent,
 		CreatedBy:       f.CreatedBy,
+		CreatedByKey:    f.CreatedByKey,
 		Confidence:      f.Confidence,
 		Status:          f.Status,
 		SupersededBy:    f.SupersededBy,
@@ -259,6 +262,7 @@ func (f *Fact) UnmarshalJSON(data []byte) error {
 		SourceSessionID: w.SourceSessionID,
 		SourceAgent:     w.SourceAgent,
 		CreatedBy:       w.CreatedBy,
+		CreatedByKey:    w.CreatedByKey,
 		Confidence:      w.Confidence,
 		Status:          w.Status,
 		SupersededBy:    w.SupersededBy,
@@ -290,6 +294,7 @@ type NewFact struct {
 	SourceSessionID string
 	SourceAgent     string
 	CreatedBy       string
+	CreatedByKey    string
 	Confidence      Confidence
 	ExpiresAt       *time.Time
 	Sources         []Source

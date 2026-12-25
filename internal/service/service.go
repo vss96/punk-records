@@ -28,60 +28,102 @@ const (
 
 // Service orchestrates org hierarchy resolution, embedding generation, deduplication, and weighted cascade search.
 type Service struct {
-	store    store.Store
-	embedder embedder.Embedder
+	store     store.Store
+	embedder  embedder.Embedder
+	principal domain.Principal // who the operations are for; see As
 }
 
 // New constructs a Service backed by st and emb.
 func New(st store.Store, emb embedder.Embedder) *Service {
 	return &Service{
-		store:    st,
-		embedder: emb,
+		store:     st,
+		embedder:  emb,
+		principal: domain.Unauthenticated(),
 	}
 }
 
 // UpsertCompany creates or updates a company.
 func (s *Service) UpsertCompany(ctx context.Context, slug, name string) (*domain.Company, error) {
+	if err := s.principal.CheckAdmin(); err != nil {
+		return nil, err
+	}
 	return s.store.UpsertCompany(ctx, slug, name)
 }
 
-// ListCompanies lists all companies.
+// ListCompanies lists the companies the caller can reach: all of them for an
+// admin, or the one its key belongs to.
 func (s *Service) ListCompanies(ctx context.Context) ([]domain.Company, error) {
-	return s.store.ListCompanies(ctx)
+	if s.principal.Role == domain.RoleAdmin {
+		return s.store.ListCompanies(ctx)
+	}
+	own, err := s.confineCompany("")
+	if err != nil {
+		return nil, err
+	}
+	hierarchy, err := s.store.GetOrgHierarchy(ctx, own)
+	if err != nil {
+		return nil, err
+	}
+	return []domain.Company{hierarchy.Company}, nil
 }
 
 // UpsertUnit creates or updates a unit within a company.
 func (s *Service) UpsertUnit(ctx context.Context, companySlug, slug, name string) (*domain.Unit, error) {
+	if err := s.principal.CheckAdmin(); err != nil {
+		return nil, err
+	}
 	return s.store.UpsertUnit(ctx, companySlug, slug, name)
 }
 
 // ListUnits lists units in a company.
 func (s *Service) ListUnits(ctx context.Context, companySlug string) ([]domain.Unit, error) {
+	companySlug, err := s.confineCompany(companySlug)
+	if err != nil {
+		return nil, err
+	}
 	return s.store.ListUnits(ctx, companySlug)
 }
 
 // UpsertTeam creates or updates a team under a unit in a company.
 func (s *Service) UpsertTeam(ctx context.Context, companySlug, unitSlug, slug, name string) (*domain.Team, error) {
+	if err := s.principal.CheckAdmin(); err != nil {
+		return nil, err
+	}
 	return s.store.UpsertTeam(ctx, companySlug, unitSlug, slug, name)
 }
 
 // ListTeams lists teams in a company.
 func (s *Service) ListTeams(ctx context.Context, companySlug string) ([]domain.Team, error) {
+	companySlug, err := s.confineCompany(companySlug)
+	if err != nil {
+		return nil, err
+	}
 	return s.store.ListTeams(ctx, companySlug)
 }
 
 // UpsertFunction creates or updates a cross-cutting function in a company.
 func (s *Service) UpsertFunction(ctx context.Context, companySlug, slug, name string) (*domain.Function, error) {
+	if err := s.principal.CheckAdmin(); err != nil {
+		return nil, err
+	}
 	return s.store.UpsertFunction(ctx, companySlug, slug, name)
 }
 
 // ListFunctions lists functions in a company.
 func (s *Service) ListFunctions(ctx context.Context, companySlug string) ([]domain.Function, error) {
+	companySlug, err := s.confineCompany(companySlug)
+	if err != nil {
+		return nil, err
+	}
 	return s.store.ListFunctions(ctx, companySlug)
 }
 
 // GetOrgHierarchy returns the complete matrix org hierarchy for a company.
 func (s *Service) GetOrgHierarchy(ctx context.Context, companySlug string) (*domain.OrgHierarchy, error) {
+	companySlug, err := s.confineCompany(companySlug)
+	if err != nil {
+		return nil, err
+	}
 	return s.store.GetOrgHierarchy(ctx, companySlug)
 }
 
@@ -91,12 +133,20 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := s.store.ResolveContext(ctx, input.Context)
+	caller, err := s.principal.Confine(input.Context)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := s.store.ResolveContext(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
 	scope, err := targetScope(resolved, req.scopeType)
 	if err != nil {
+		return nil, err
+	}
+	// A fact this one supersedes is in the same scope, so this covers it too.
+	if err := s.principal.CheckChange(scope); err != nil {
 		return nil, err
 	}
 
@@ -137,6 +187,7 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 		SourceSessionID: strings.TrimSpace(input.Context.SessionID),
 		SourceAgent:     strings.TrimSpace(input.Context.Agent),
 		CreatedBy:       strings.TrimSpace(input.Context.User),
+		CreatedByKey:    s.principal.KeyName,
 		Confidence:      req.confidence,
 		ExpiresAt:       req.expiresAt,
 		Sources:         req.sources,
@@ -165,7 +216,11 @@ func (s *Service) SearchFacts(ctx context.Context, input domain.SearchFactsInput
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := s.store.ResolveContext(ctx, input.Context)
+	caller, err := s.principal.Confine(input.Context)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := s.store.ResolveContext(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +248,11 @@ func (s *Service) SearchFacts(ctx context.Context, input domain.SearchFactsInput
 
 // resolveCompany looks up the caller's company ID, which every fact operation requires.
 func (s *Service) resolveCompany(ctx context.Context, caller domain.CallerContext) (uuid.UUID, error) {
-	resolved, err := s.store.ResolveContext(ctx, domain.CallerContext{CompanySlug: caller.CompanySlug})
+	company, err := s.confineCompany(caller.CompanySlug)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	resolved, err := s.store.ResolveContext(ctx, domain.CallerContext{CompanySlug: company})
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -219,6 +278,9 @@ func (s *Service) ArchiveFact(ctx context.Context, caller domain.CallerContext, 
 	if err != nil {
 		return err
 	}
+	if err := s.checkFact(ctx, companyID, id, s.principal.CheckChange); err != nil {
+		return err
+	}
 	return s.store.ArchiveFact(ctx, companyID, id)
 }
 
@@ -234,6 +296,9 @@ func (s *Service) VerifyFact(ctx context.Context, id uuid.UUID, input domain.Ver
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkFact(ctx, companyID, id, s.principal.CheckVerify); err != nil {
+		return nil, err
+	}
 	return s.store.VerifyFact(ctx, companyID, id, store.Verification{
 		By:      strings.TrimSpace(input.Context.User),
 		Agent:   strings.TrimSpace(input.Context.Agent),
@@ -247,7 +312,11 @@ func (s *Service) ListFacts(ctx context.Context, input domain.ListFactsInput) ([
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := s.store.ResolveContext(ctx, input.Context)
+	caller, err := s.principal.Confine(input.Context)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := s.store.ResolveContext(ctx, caller)
 	if err != nil {
 		return nil, err
 	}

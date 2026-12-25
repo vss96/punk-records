@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vss96/punk-records/internal/api"
 	"github.com/vss96/punk-records/internal/config"
 	"github.com/vss96/punk-records/internal/embedder"
@@ -89,20 +88,25 @@ func run(logger *slog.Logger) error {
 		logger.Error("unknown storage backend", "backend", cfg.StorageBackend)
 		return err
 	}
-	cancel()
 	defer func() { _ = st.Close() }()
 
 	svc := service.New(st, emb)
 
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		ctxDefaults := cfg.DefaultContext.Merge(api.ContextFromHeaders(r))
-		return mcpserver.NewServer(svc, ctxDefaults)
-	}, nil)
+	// Without PUNK_API_KEY punkd asks nobody for a key, so starting would
+	// quietly open up a deployment that has them.
+	if cfg.APIKey == "" {
+		if err := refuseUnusedKeys(ctx, svc); err != nil {
+			logger.Error("refusing to start without authentication", "error", err)
+			return err
+		}
+	}
+
+	cancel()
 
 	// WriteTimeout is intentionally omitted because /mcp serves long-lived Streamable HTTP SSE streams.
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           api.NewServer(svc, cfg.APIKey, mcpHandler, api.WithLogger(logger), api.WithReadinessCheck(readyCheck)).Handler(),
+		Handler:           api.NewServer(svc, cfg.APIKey, mcpserver.NewHTTPHandler(svc, cfg.DefaultContext), api.WithLogger(logger), api.WithReadinessCheck(readyCheck)).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
@@ -139,6 +143,20 @@ func run(logger *slog.Logger) error {
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown error", "error", err)
 		return err
+	}
+	return nil
+}
+
+// refuseUnusedKeys returns an error if there are named API keys still in use.
+func refuseUnusedKeys(ctx context.Context, svc *service.Service) error {
+	keys, err := svc.ListKeys(ctx)
+	if err != nil {
+		return fmt.Errorf("list api keys: %w", err)
+	}
+	for _, k := range keys {
+		if k.RevokedAt == nil {
+			return errors.New("the database has API keys, but PUNK_API_KEY is not set, so punkd would let anyone in without one; set PUNK_API_KEY (to go back to running without authentication, revoke every key first)")
+		}
 	}
 	return nil
 }

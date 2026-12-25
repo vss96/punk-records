@@ -3,6 +3,7 @@ go_test(
     srcs = [
         "backend_test.go",
         "get_fact_test.go",
+        "http_test.go",
     ],
     external = True,
     deps = [
@@ -21,6 +22,7 @@ go_library(
     name = "mcpserver",
     srcs = [
         "format.go",
+        "http.go",
         "server.go",
     ],
     visibility = [
@@ -29,8 +31,11 @@ go_library(
     ],
     deps = [
         "///third_party/go/github.com_google_uuid//:uuid",
+        "///third_party/go/github.com_modelcontextprotocol_go-sdk//auth",
         "///third_party/go/github.com_modelcontextprotocol_go-sdk//mcp",
+        "//internal/api",
         "//internal/domain",
+        "//internal/service",
         "//internal/version",
     ],
 )

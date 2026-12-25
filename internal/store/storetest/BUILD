@@ -1,6 +1,7 @@
 go_library(
     name = "storetest",
     srcs = [
+        "keys_contract.go",
         "model.go",
         "org_contract.go",
         "storetest.go",

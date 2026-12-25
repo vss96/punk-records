@@ -4,6 +4,7 @@ go_library(
         "cli.go",
         "facts.go",
         "git.go",
+        "keys.go",
         "org.go",
         "text.go",
         "verify.go",
@@ -24,6 +25,7 @@ go_test(
     name = "cli_test",
     srcs = [
         "cli_test.go",
+        "keys_test.go",
         "text_test.go",
         "verify_test.go",
     ],

@@ -1,6 +1,7 @@
 go_library(
     name = "postgres",
     srcs = [
+        "keys.go",
         "migrate.go",
         "org.go",
         "postgres.go",
