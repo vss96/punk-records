@@ -67,8 +67,8 @@ PostgreSQL integration tests skip automatically unless `buildconfig.test-databas
 The layers above check that search follows its rules. `make eval` measures whether the rules find the right fact, on a fixed set of facts and queries ([ADR-0018](adr/0018-retrieval-test-set.md)). It takes the embedding model from the same variables as `punkd`, and needs no database:
 
 ```bash
-EMBEDDING_PROVIDER=ollama make eval                                    # nomic-embed-text
-EMBEDDING_PROVIDER=ollama EMBEDDING_MODEL=embeddinggemma make eval
+EMBEDDING_PROVIDER=ollama make eval                                    # embeddinggemma
+EMBEDDING_PROVIDER=ollama EMBEDDING_MODEL=nomic-embed-text make eval
 EMBEDDING_PROVIDER=ollama make eval EVAL_FLAGS=-misses                 # list what went wrong
 ```
 

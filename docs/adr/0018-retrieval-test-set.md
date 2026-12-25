@@ -16,22 +16,22 @@ The scope weights, the `0.20` similarity floor, the `0.92` duplicate threshold, 
 
 ## First Results
 
-Measured on 2026-12-25 with Ollama 0.40.25. The models were the GGUF files Docker publishes as `ai/nomic-embed-text-v1.5` (F16), `ai/embeddinggemma` (Q8_0), and `ai/mxbai-embed-large` (F16), which may differ slightly from the ones `ollama pull` fetches.
+Measured on 2026-12-25 with Ollama 0.40.25. The models were the GGUF files Docker publishes as `ai/nomic-embed-text-v1.5` (F16), `ai/embeddinggemma` (BF16), and `ai/mxbai-embed-large` (F16), which may differ slightly from the ones `ollama pull` fetches.
 
 Share of queries whose fact came first, with production settings:
 
-| Queries | `nomic-embed-text` (default) | `embeddinggemma` | `mxbai-embed-large` |
+| Queries | `nomic-embed-text` | `embeddinggemma` | `mxbai-embed-large` |
 | --- | --- | --- | --- |
 | Other words (22) | 77% | 82% | 73% |
 | Exact identifiers (22) | 95% | 100% | 91% |
-| Answer in a broader scope (21) | 33% | 86% | 57% |
+| Answer in a broader scope (21) | 33% | 76% | 57% |
 | Team rule overrides a broader one (10) | 80% | 90% | 80% |
 | Outdated next to verified (4) | 50% | 50% | 0% |
-| All (79) | 70% | 87% | 71% |
+| All (79) | 70% | 85% | 71% |
 
-- **The scope weights bury broader facts with the default model.** Without them, broader answers come first for 90% of queries instead of 33%, but team overrides fall from 80% to 30%. Weights of 1 / 0.95 / 0.92 / 0.88 give 67% and 70%. `nomic-embed-text` rates most unrelated texts at 0.5 or more, so a 0.78 weight outweighs most real differences. With `embeddinggemma` the current weights do best overall.
+- **The scope weights bury broader facts with `nomic-embed-text`.** Without them, broader answers come first for 90% of queries instead of 33%, but team overrides fall from 80% to 30%. Weights of 1 / 0.95 / 0.92 / 0.88 give 67% and 70%. `nomic-embed-text` rates most unrelated texts at 0.5 or more, so a 0.78 weight outweighs most real differences. With `embeddinggemma` no other weights tried did better overall. [ADR-0019](0019-embeddinggemma-as-default-ollama-model.md) makes it the default for that reason.
 - **The unverified weight rarely decides between an outdated fact and its verified replacement.** At `0.95` the replacement comes first for 0 to 2 of 4 queries; at `0.90` for 2 to 4, at the cost of other queries. Superseding the old fact is still the reliable fix.
-- **The similarity floor does nothing at `0.20`.** All ten questions without an answer still return facts, with every model. The floor that silences them differs by model: about 0.60 for `nomic-embed-text`, and 0.40 for `embeddinggemma` silences nine of ten.
+- **The similarity floor does nothing at `0.20`.** All ten questions without an answer still return facts, with every model. The floor that silences them differs by model: 0.60 silences all ten for `nomic-embed-text`, and 0.50 nine of ten for `embeddinggemma`, with small losses for the latter.
 - **No duplicate threshold separates a rewording from a correction.** At `0.92`, `nomic-embed-text` matches 57% of reworded duplicates and 71% of facts whose value changed ("max 20 connections" and "max 40"). With `dedup_mode: skip` such a correction is dropped and the outdated fact kept. The default, `allow`, stores both.
 - **Exact identifiers are already found**, first for 91% to 100% of queries and in the top five for all of them. This set shows little room for keyword search to help.
 

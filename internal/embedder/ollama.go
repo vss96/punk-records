@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	defaultOllamaModel = "nomic-embed-text"
+	defaultOllamaModel = "embeddinggemma" // ADR-0019
 	defaultOllamaDim   = 768
 )
 
