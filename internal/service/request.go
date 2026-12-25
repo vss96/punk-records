@@ -22,6 +22,7 @@ type storeFactRequest struct {
 	confidence domain.Confidence
 	dedupMode  domain.DedupMode
 	expiresAt  *time.Time
+	sources    []domain.Source
 }
 
 // textToEmbed is what gets embedded for the fact: the summary, if any, then the content.
@@ -54,6 +55,9 @@ func parseStoreFact(in domain.StoreFactInput, now time.Time) (storeFactRequest, 
 		req.scopeType = t
 	}
 	var err error
+	if req.sources, err = domain.ParseSources(in.Sources); err != nil {
+		return storeFactRequest{}, err
+	}
 	if req.confidence, err = domain.ParseConfidence(in.Confidence); err != nil {
 		return storeFactRequest{}, err
 	}
@@ -73,22 +77,24 @@ func parseStoreFact(in domain.StoreFactInput, now time.Time) (storeFactRequest, 
 
 // searchRequest is a SearchFactsInput whose fields have all been checked and defaulted.
 type searchRequest struct {
-	query         string
-	scopeTypes    []domain.ScopeType // distinct; empty means the caller's whole path
-	tags          []string
-	limit         int
-	minSimilarity float64
-	weights       domain.ScopeWeights
+	query            string
+	scopeTypes       []domain.ScopeType // distinct; empty means the caller's whole path
+	tags             []string
+	limit            int
+	minSimilarity    float64
+	weights          domain.ScopeWeights
+	unverifiedWeight float64
 }
 
 // parseSearch checks and defaults every field of in that does not need the store.
 func parseSearch(in domain.SearchFactsInput) (searchRequest, error) {
 	req := searchRequest{
-		query:         strings.TrimSpace(in.Query),
-		tags:          normalizeTags(in.Tags),
-		limit:         clamp(in.Limit, defaultSearchLimit, maxSearchLimit),
-		minSimilarity: defaultMinSimilarity,
-		weights:       domain.DefaultScopeWeights(),
+		query:            strings.TrimSpace(in.Query),
+		tags:             normalizeTags(in.Tags),
+		limit:            clamp(in.Limit, defaultSearchLimit, maxSearchLimit),
+		minSimilarity:    defaultMinSimilarity,
+		weights:          domain.DefaultScopeWeights(),
+		unverifiedWeight: domain.DefaultUnverifiedWeight,
 	}
 	if req.query == "" {
 		return searchRequest{}, fmt.Errorf("search query is required: %w", domain.ErrInvalidInput)
@@ -117,6 +123,14 @@ func parseSearch(in domain.SearchFactsInput) (searchRequest, error) {
 			return searchRequest{}, err
 		}
 		req.weights = *in.Weights
+	}
+	if in.UnverifiedWeight != nil {
+		w := *in.UnverifiedWeight
+		// Written as a positive range check so NaN is rejected too.
+		if !(w >= 0 && w <= 1) {
+			return searchRequest{}, fmt.Errorf("unverified_weight must be in [0, 1], got %v: %w", w, domain.ErrInvalidInput)
+		}
+		req.unverifiedWeight = w
 	}
 	return req, nil
 }

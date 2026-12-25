@@ -238,6 +238,15 @@ func (c *Client) ArchiveFact(ctx context.Context, caller domain.CallerContext, i
 	return c.doJSON(ctx, http.MethodPost, factPath(caller, id, "/archive"), nil, &caller, nil)
 }
 
+// VerifyFact records that a fact of the caller's company was checked and still holds.
+func (c *Client) VerifyFact(ctx context.Context, id uuid.UUID, input domain.VerifyFactInput) (*domain.Fact, error) {
+	var out domain.Fact
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/facts/"+id.String()+"/verify", input, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // companyPath builds /api/v1/companies/{company}<suffix>, rejecting a blank
 // company slug as ErrInvalidInput so Client matches Service instead of sending
 // /api/v1/companies//... (which ServeMux turns into a 404).

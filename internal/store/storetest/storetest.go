@@ -9,7 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,6 +45,8 @@ func Run(t *testing.T, st store.Store) {
 	t.Run("Supersede", func(t *testing.T) { testSupersede(t, st) })
 	t.Run("ConcurrentSupersedesHaveOneWinner", func(t *testing.T) { testConcurrentSupersede(t, st) })
 	t.Run("ArchiveAndMissingFacts", func(t *testing.T) { testArchive(t, st) })
+	t.Run("SourcesAndVerification", func(t *testing.T) { testVerify(t, st) })
+	t.Run("VerifyRacesRetirement", func(t *testing.T) { testVerifyRace(t, st) })
 	t.Run("EqualScoresRankNewestFirst", func(t *testing.T) { testTieBreak(t, st) })
 	t.Run("InvalidAndExtremeQueries", func(t *testing.T) { testQueryEdgeCases(t, st) })
 	t.Run("BroadScopesDoNotCrowdOutNarrowOnes", func(t *testing.T) { testNoCrowding(t, st) })
@@ -370,6 +375,121 @@ func testSupersede(t *testing.T, st store.Store) {
 	}
 }
 
+func testVerify(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o, other := newOrg(t, st), newOrg(t, st)
+	emb := embedding(t, mainModel, 1, 0, 0, 0)
+	scope := domain.TeamScope(o.teams[0].ID)
+	const app, lib = "github.com/acme/app", "github.com/acme/lib"
+	c1, c2, c3 := strings.Repeat("1", 40), strings.Repeat("2", 40), strings.Repeat("3", 40)
+
+	nf := newFact(o, scope, "sourced", emb)
+	nf.Sources = []domain.Source{{Repo: app, Path: "db.go", Commit: c1}, {Repo: lib, Path: "ü v.go", Commit: c1}, {URL: "https://wiki.test/a?b=c"}}
+	want := slices.Clone(nf.Sources)
+	f := insert(t, st, nf, nil)
+	nf.Sources[0].Path = "mutated"
+	f.Sources[1].Path = "mutated"
+	got, err := st.GetFact(ctx, o.company.ID, f.ID)
+	if err != nil || !slices.Equal(got.Sources, want) || got.LastVerifiedAt != nil || got.LastVerifiedCommits != nil {
+		t.Fatalf("stored fact = %+v, %v; want sources %v and never verified", got, err, want)
+	}
+	if plain := insert(t, st, newFact(o, scope, "plain", emb), nil); plain.Sources != nil {
+		t.Errorf("fact without sources has %v, want nil", plain.Sources)
+	}
+
+	verify := func(id uuid.UUID, by string, commits map[string]string) (*domain.Fact, error) {
+		return st.VerifyFact(ctx, o.company.ID, id, store.Verification{By: by, Agent: by + "-agent", Commits: commits})
+	}
+	first, err := verify(f.ID, "alice", map[string]string{app: c2, lib: c2})
+	if err != nil || first.LastVerifiedAt == nil || first.LastVerifiedBy != "alice" || first.LastVerifiedAgent != "alice-agent" ||
+		!maps.Equal(first.LastVerifiedCommits, map[string]string{app: c2, lib: c2}) {
+		t.Fatalf("first verification = %+v, %v", first, err)
+	}
+	if !first.UpdatedAt.Equal(got.UpdatedAt) || first.ScopeSlug != got.ScopeSlug || !slices.Equal(first.Sources, want) {
+		t.Errorf("verifying changed the fact itself: %+v, was %+v", first, got)
+	}
+	// A repository left out keeps its commit, and one that is given moves.
+	second, err := verify(f.ID, "bob", map[string]string{app: c3})
+	if err != nil || second.LastVerifiedBy != "bob" || second.LastVerifiedAt.Before(*first.LastVerifiedAt) ||
+		!maps.Equal(second.LastVerifiedCommits, map[string]string{app: c3, lib: c2}) {
+		t.Fatalf("second verification = %+v, %v", second, err)
+	}
+	if first.LastVerifiedCommits[app] != c2 {
+		t.Errorf("a later verification changed a fact already returned: %v", first.LastVerifiedCommits)
+	}
+	// Without commits, only who and when change.
+	if third, err := verify(f.ID, "carol", nil); err != nil || third.LastVerifiedBy != "carol" || !maps.Equal(third.LastVerifiedCommits, second.LastVerifiedCommits) {
+		t.Fatalf("verification without commits = %+v, %v", third, err)
+	}
+
+	before, _ := st.GetFact(ctx, o.company.ID, f.ID)
+	if _, err := verify(f.ID, "eve", map[string]string{"github.com/acme/other": c1}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Errorf("commit for a repository the fact doesn't cite: want ErrInvalidInput, got %v", err)
+	}
+	if _, err := st.VerifyFact(ctx, other.company.ID, f.ID, store.Verification{By: "eve"}); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("verify from another company: want ErrNotFound, got %v", err)
+	}
+	if after, err := st.GetFact(ctx, o.company.ID, f.ID); err != nil || !after.LastVerifiedAt.Equal(*before.LastVerifiedAt) || after.LastVerifiedBy != "carol" {
+		t.Errorf("rejected verifications changed the fact: %+v, %v", after, err)
+	}
+	if _, err := verify(uuid.New(), "eve", nil); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("verify a missing fact: want ErrNotFound, got %v", err)
+	}
+
+	past := time.Now().Add(-time.Hour)
+	expiredFact := newFact(o, scope, "expired", emb)
+	expiredFact.ExpiresAt = &past
+	archived := insert(t, st, newFact(o, scope, "archived", emb), nil)
+	if err := st.ArchiveFact(ctx, o.company.ID, archived.ID); err != nil {
+		t.Fatal(err)
+	}
+	superseded := insert(t, st, newFact(o, scope, "superseded", emb), nil)
+	insert(t, st, newFact(o, scope, "replacement", emb), &superseded.ID)
+	for name, id := range map[string]uuid.UUID{"expired": insert(t, st, expiredFact, nil).ID, "archived": archived.ID, "superseded": superseded.ID} {
+		if _, err := verify(id, "eve", nil); !errors.Is(err, domain.ErrConflict) {
+			t.Errorf("verify an %s fact: want ErrConflict, got %v", name, err)
+		}
+	}
+}
+
+// Whichever of a verification and an archive or supersede comes first, the fact
+// ends up retired, and the verification either succeeds or reports a conflict.
+func testVerifyRace(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	o := newOrg(t, st)
+	emb := embedding(t, mainModel, 1, 0, 0, 0)
+	scope := domain.TeamScope(o.teams[0].ID)
+	for i := range 20 {
+		f := insert(t, st, newFact(o, scope, fmt.Sprintf("contended %d", i), emb), nil)
+		wantStatus := domain.StatusArchived
+		retire := func() error { return st.ArchiveFact(ctx, o.company.ID, f.ID) }
+		if i%2 == 1 {
+			wantStatus = domain.StatusSuperseded
+			retire = func() error {
+				_, err := st.InsertFact(ctx, newFact(o, scope, "replacement", emb), &f.ID)
+				return err
+			}
+		}
+		var wg sync.WaitGroup
+		var verifyErr, retireErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, verifyErr = st.VerifyFact(ctx, o.company.ID, f.ID, store.Verification{By: "alice"})
+		}()
+		go func() { defer wg.Done(); retireErr = retire() }()
+		wg.Wait()
+		got, err := st.GetFact(ctx, o.company.ID, f.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if retireErr != nil || (verifyErr != nil && !errors.Is(verifyErr, domain.ErrConflict)) ||
+			got.Status != wantStatus || (got.LastVerifiedAt != nil) != (verifyErr == nil) {
+			t.Fatalf("round %d: verify %v, retire %v, fact %+v", i, verifyErr, retireErr, got)
+		}
+	}
+}
+
 func testConcurrentSupersede(t *testing.T, st store.Store) {
 	ctx := context.Background()
 	o := newOrg(t, st)
@@ -446,7 +566,8 @@ func testArchive(t *testing.T, st store.Store) {
 		t.Fatalf("archived fact: got %+v, %v", got, err)
 	}
 	res, err := st.Search(ctx, store.SearchQuery{
-		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
+		UnverifiedWeight: 1,
+		CompanyID:        o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
 		Limit: 10, Weights: domain.DefaultScopeWeights(),
 	})
 	if err != nil || res == nil || len(res) != 0 {
@@ -487,7 +608,8 @@ func testTieBreak(t *testing.T, st store.Store) {
 	second := insert(t, st, newFact(o, domain.CompanyScope(), "second", emb), nil)
 
 	res, err := st.Search(ctx, store.SearchQuery{
-		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
+		UnverifiedWeight: 1,
+		CompanyID:        o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
 		Limit: 10, Weights: domain.DefaultScopeWeights(),
 	})
 	if err != nil || len(res) != 2 || res[0].Fact.ID != second.ID || res[1].Fact.ID != first.ID {
@@ -505,7 +627,8 @@ func testTieBreak(t *testing.T, st store.Store) {
 		second = insert(t, st, newFact(o, domain.CompanyScope(), fmt.Sprintf("later %d", i), emb), nil)
 	}
 	cut, err := st.Search(ctx, store.SearchQuery{
-		CompanyID: o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
+		UnverifiedWeight: 1,
+		CompanyID:        o.company.ID, Scopes: []domain.Scope{domain.CompanyScope()}, Query: emb,
 		PerScopeLimit: 1, Limit: 10, Weights: domain.DefaultScopeWeights(),
 	})
 	if err != nil || len(cut) != 1 || cut[0].Fact.ID != second.ID {
@@ -536,17 +659,18 @@ func testQueryEdgeCases(t *testing.T, st store.Store) {
 	if _, err := st.Search(ctx, store.SimilarInScopeQuery(o.company.ID, zeroScope, emb, 0, 0)); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("similar search with zero scope: want ErrInvalidInput, got %v", err)
 	}
-	if _, err := st.Search(ctx, store.SearchQuery{CompanyID: o.company.ID, Scopes: company, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
+	if _, err := st.Search(ctx, store.SearchQuery{UnverifiedWeight: 1, CompanyID: o.company.ID, Scopes: company, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("Search without a query: want ErrInvalidInput, got %v", err)
 	}
-	if _, err := st.Search(ctx, store.SearchQuery{CompanyID: o.company.ID, Scopes: []domain.Scope{zeroScope}, Query: emb, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
+	if _, err := st.Search(ctx, store.SearchQuery{UnverifiedWeight: 1, CompanyID: o.company.ID, Scopes: []domain.Scope{zeroScope}, Query: emb, Weights: domain.DefaultScopeWeights()}); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("Search with zero scope: want ErrInvalidInput, got %v", err)
 	}
-	if res, err := st.Search(ctx, store.SearchQuery{CompanyID: o.company.ID, Query: emb}); err != nil || res == nil || len(res) != 0 {
+	if res, err := st.Search(ctx, store.SearchQuery{UnverifiedWeight: 1, CompanyID: o.company.ID, Query: emb}); err != nil || res == nil || len(res) != 0 {
 		t.Fatalf("Search with no scopes: got %v (nil=%v), %v; want empty non-nil slice", scoredIDs(res), res == nil, err)
 	}
 	res, err := st.Search(ctx, store.SearchQuery{
-		CompanyID: o.company.ID, Scopes: company, Query: emb, Limit: math.MaxInt/2 + 1, Weights: domain.DefaultScopeWeights(),
+		UnverifiedWeight: 1,
+		CompanyID:        o.company.ID, Scopes: company, Query: emb, Limit: math.MaxInt/2 + 1, Weights: domain.DefaultScopeWeights(),
 	})
 	if err != nil || len(res) != 1 {
 		t.Fatalf("Search with a huge limit: got %v, %v; want the one fact", scoredIDs(res), err)
@@ -577,7 +701,8 @@ func testNoCrowding(t *testing.T, st store.Store) {
 
 	for iter := range 10 {
 		res, err := st.Search(ctx, store.SearchQuery{
-			CompanyID: o.company.ID, Scopes: []domain.Scope{team}, Query: query,
+			UnverifiedWeight: 1,
+			CompanyID:        o.company.ID, Scopes: []domain.Scope{team}, Query: query,
 			MinSimilarity: 0.5, Limit: 5, Weights: domain.DefaultScopeWeights(),
 		})
 		if err != nil || len(res) != 2 {
@@ -588,7 +713,8 @@ func testNoCrowding(t *testing.T, st store.Store) {
 	// With company weighted down to 0.75, the team facts (0.8 * 1.0) outrank exact company matches (1.0 * 0.75).
 	weights := domain.ScopeWeights{Team: 1, Unit: 0.9, Function: 0.85, Company: 0.75}
 	res, err := st.Search(ctx, store.SearchQuery{
-		CompanyID: o.company.ID, Scopes: []domain.Scope{team, domain.CompanyScope()}, Query: query,
+		UnverifiedWeight: 1,
+		CompanyID:        o.company.ID, Scopes: []domain.Scope{team, domain.CompanyScope()}, Query: query,
 		MinSimilarity: 0.5, Limit: 5, Weights: weights,
 	})
 	if err != nil || len(res) != 5 || res[0].Fact.Scope != team || res[1].Fact.Scope != team {

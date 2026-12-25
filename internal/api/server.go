@@ -98,6 +98,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/v1/facts", s.requireAuth(http.HandlerFunc(s.handleListFacts)))
 	s.mux.Handle("GET /api/v1/facts/{id}", s.requireAuth(http.HandlerFunc(s.handleGetFact)))
 	s.mux.Handle("POST /api/v1/facts/{id}/archive", s.requireAuth(http.HandlerFunc(s.handleArchiveFact)))
+	s.mux.Handle("POST /api/v1/facts/{id}/verify", s.requireAuth(http.HandlerFunc(s.handleVerifyFact)))
 
 	if s.mcpHandler != nil {
 		s.mux.Handle("/mcp", s.requireAuth(s.mcpHandler))
@@ -350,6 +351,27 @@ func (s *Server) handleArchiveFact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "archived"})
+}
+
+func (s *Server) handleVerifyFact(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.respondError(w, r, domain.ErrInvalidInput)
+		return
+	}
+	var req domain.VerifyFactInput
+	// Everything in the body is optional, so an empty one is fine too.
+	if err := decodeJSON(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
+		s.respondError(w, r, err)
+		return
+	}
+	req.Context = factCaller(r).Merge(req.Context)
+	fact, err := s.svc.VerifyFact(r.Context(), id, req)
+	if err != nil {
+		s.respondError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, fact)
 }
 
 // factCaller is the caller context of a request for one fact by ID: the

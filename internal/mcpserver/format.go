@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -79,6 +81,16 @@ func factEntry(f domain.Fact, ranking string) string {
 	add("agent", token(f.SourceAgent))
 	add("confidence", confidenceLabel(f.Confidence))
 	add("expires", expiryLabel(f))
+	if f.LastVerifiedAt != nil {
+		add("verified", f.LastVerifiedAt.UTC().Format(time.DateOnly))
+	}
+	if n := len(f.Sources); n > 0 {
+		first := sourceLabel(f.Sources[0], shortCommitLen)
+		if n > 1 {
+			first += fmt.Sprintf(" (+%d more)", n-1)
+		}
+		add("source", first)
+	}
 	if len(provenance) > 0 {
 		fmt.Fprintf(&sb, " [%s]", strings.Join(provenance, " "))
 	}
@@ -114,6 +126,20 @@ func factDetail(f domain.Fact) string {
 	add("agent", token(f.SourceAgent))
 	add("session", token(f.SourceSessionID))
 	add("confidence", confidenceLabel(f.Confidence))
+	if f.LastVerifiedAt != nil {
+		add("verified", f.LastVerifiedAt.UTC().Format(minuteLayout))
+		add("verified_by", token(f.LastVerifiedBy))
+		add("verified_agent", token(f.LastVerifiedAgent))
+	}
+	var commits, sources []string
+	for _, repo := range slices.Sorted(maps.Keys(f.LastVerifiedCommits)) {
+		commits = append(commits, token(repo)+"@"+token(f.LastVerifiedCommits[repo]))
+	}
+	for _, s := range f.Sources {
+		sources = append(sources, sourceLabel(s, len(s.Commit)))
+	}
+	add("verified_commits", strings.Join(commits, ", "))
+	add("sources", strings.Join(sources, ", "))
 	add("tags", tagList(f.Tags))
 	if f.Summary != "" {
 		add("summary", quote(f.Summary))
@@ -123,6 +149,22 @@ func factDetail(f domain.Fact) string {
 	}
 	add("content", quote(f.Content))
 	return sb.String()
+}
+
+// shortCommitLen is how much of a commit ID search and list lines show.
+const shortCommitLen = 12
+
+// sourceLabel renders s as repo:path@commit, with the commit cut to commitLen,
+// or as its URL.
+func sourceLabel(s domain.Source, commitLen int) string {
+	if !s.IsFile() {
+		return token(s.URL)
+	}
+	file := token(s.Path)
+	if s.Path != strings.TrimSpace(s.Path) { // token would trim it to another file's name
+		file = quote(s.Path)
+	}
+	return token(s.Repo) + ":" + file + "@" + token(s.Commit[:min(commitLen, len(s.Commit))])
 }
 
 func scopeLabel(f domain.Fact) string {

@@ -181,6 +181,21 @@ func runModel(t *rapid.T, st store.Store) {
 			}
 			f.fact.Status = domain.StatusArchived
 		},
+		"verify": func(t *rapid.T) {
+			f := pickFact(t)
+			got, err := st.VerifyFact(ctx, o.company.ID, f.fact.ID, store.Verification{By: "alice"})
+			if !m.visible(f.fact, time.Now()) {
+				// Retired or expired.
+				if !errors.Is(err, domain.ErrConflict) {
+					t.Fatalf("verifying %s fact %s: want ErrConflict, got %v", f.fact.Status, f.fact.ID, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("VerifyFact: %v", err)
+			}
+			f.fact.LastVerifiedAt = got.LastVerifiedAt
+		},
 		"get": func(t *rapid.T) {
 			want := pickFact(t).fact
 			got, err := st.GetFact(ctx, o.company.ID, want.ID)
@@ -188,7 +203,7 @@ func runModel(t *rapid.T, st store.Store) {
 				t.Fatalf("GetFact: %v", err)
 			}
 			if got.Status != want.Status || got.Scope != want.Scope || got.ScopeSlug != m.slugOf[want.Scope] ||
-				got.Content != want.Content || !slices.Equal(got.Tags, want.Tags) || !sameID(got.SupersededBy, want.SupersededBy) {
+				(got.LastVerifiedAt == nil) != (want.LastVerifiedAt == nil) || got.Content != want.Content || !slices.Equal(got.Tags, want.Tags) || !sameID(got.SupersededBy, want.SupersededBy) {
 				t.Fatalf("GetFact:\n got %+v\nwant %+v", got, want)
 			}
 		},
@@ -236,7 +251,7 @@ func runModel(t *rapid.T, st store.Store) {
 				t.Fatalf("Search (similar in scope): %v", err)
 			}
 			one := func(domain.ScopeType) float64 { return 1 }
-			m.checkRanked(t, got, q.Scopes, one, q.Query, nil, q.MinSimilarity, q.PerScopeLimit, q.Limit)
+			m.checkRanked(t, got, q.Scopes, one, 1, q.Query, nil, q.MinSimilarity, q.PerScopeLimit, q.Limit)
 		},
 		"search": func(t *rapid.T) {
 			all := make([]domain.Scope, 0, len(o.scopes()))
@@ -246,20 +261,21 @@ func runModel(t *rapid.T, st store.Store) {
 			scopes := rapid.Permutation(all).Draw(t, "scope order")[:rapid.IntRange(1, len(all)).Draw(t, "scope count")]
 			w := rapid.SampledFrom(weights)
 			q := store.SearchQuery{
-				CompanyID:     o.company.ID,
-				Scopes:        scopes,
-				Query:         drawEmbedding(t, "query", mainModel),
-				Tags:          rapid.SliceOfNDistinct(rapid.SampledFrom(allTags), 0, 2, func(s string) string { return s }).Draw(t, "tags"),
-				MinSimilarity: rapid.SampledFrom(thresholds).Draw(t, "min similarity"),
-				PerScopeLimit: rapid.IntRange(1, 6).Draw(t, "per-scope limit"),
-				Limit:         rapid.IntRange(1, 8).Draw(t, "limit"),
-				Weights:       domain.ScopeWeights{Team: w.Draw(t, "team w"), Unit: w.Draw(t, "unit w"), Function: w.Draw(t, "function w"), Company: w.Draw(t, "company w")},
+				CompanyID:        o.company.ID,
+				Scopes:           scopes,
+				Query:            drawEmbedding(t, "query", mainModel),
+				Tags:             rapid.SliceOfNDistinct(rapid.SampledFrom(allTags), 0, 2, func(s string) string { return s }).Draw(t, "tags"),
+				MinSimilarity:    rapid.SampledFrom(thresholds).Draw(t, "min similarity"),
+				PerScopeLimit:    rapid.IntRange(1, 6).Draw(t, "per-scope limit"),
+				Limit:            rapid.IntRange(1, 8).Draw(t, "limit"),
+				UnverifiedWeight: rapid.SampledFrom([]float64{1, 0.95, 0.5, 0}).Draw(t, "unverified w"),
+				Weights:          domain.ScopeWeights{Team: w.Draw(t, "team w"), Unit: w.Draw(t, "unit w"), Function: w.Draw(t, "function w"), Company: w.Draw(t, "company w")},
 			}
 			got, err := st.Search(ctx, q)
 			if err != nil {
 				t.Fatalf("Search: %v", err)
 			}
-			m.checkRanked(t, got, q.Scopes, q.Weights.WeightFor, q.Query, q.Tags, q.MinSimilarity, q.PerScopeLimit, q.Limit)
+			m.checkRanked(t, got, q.Scopes, q.Weights.WeightFor, q.UnverifiedWeight, q.Query, q.Tags, q.MinSimilarity, q.PerScopeLimit, q.Limit)
 		},
 	})
 }
@@ -299,10 +315,12 @@ func (m *model) list(filter store.ListFilter) []domain.Fact {
 
 // checkRanked checks got is a correct answer to a per-scope top-K search:
 // each scope contributes its perScope most similar visible facts at or above
-// minSim, scored similarity * weight, and the best limit of those come back
+// minSim, scored similarity * weight * verification weight, and the best limit of those come back
 // in descending score order. Facts whose similarity ties (within eps) with a
-// scope's K-th best may stand in for one another.
-func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, scopes []domain.Scope, weightFor func(domain.ScopeType) float64,
+// scope's K-th best may stand in for one another. If some of those are verified
+// and some aren't, the scores depend on which ones do, so each score is checked
+// against the lowest and highest possible.
+func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, scopes []domain.Scope, weightFor func(domain.ScopeType) float64, unverifiedWeight float64,
 	query domain.Embedding, tags []string, minSim float64, perScope, limit int) {
 	t.Helper()
 	now := time.Now()
@@ -311,7 +329,13 @@ func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, scopes []domain
 		sim  float64
 	}
 	allowed := map[uuid.UUID]candidate{}
-	var scores []float64
+	verification := func(f domain.Fact) float64 {
+		if f.LastVerifiedAt == nil {
+			return unverifiedWeight
+		}
+		return 1
+	}
+	var lowest, highest []float64
 	for _, scope := range scopes {
 		var cands []candidate
 		for _, mf := range m.facts {
@@ -329,20 +353,31 @@ func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, scopes []domain
 			cutoff = cands[perScope-1].sim - eps
 		}
 		w := weightFor(scope.Type())
-		for i, c := range cands {
-			if c.sim >= cutoff {
-				allowed[c.fact.ID] = c
+		var low, high, tied []float64 // tied: those that may stand in for the K-th best
+		for _, c := range cands {
+			if c.sim < cutoff {
+				continue
 			}
-			if i < perScope {
-				scores = append(scores, c.sim*w)
+			allowed[c.fact.ID] = c
+			score := c.sim * w * verification(c.fact)
+			if len(cands) > perScope && c.sim <= cutoff+2*eps {
+				tied = append(tied, score)
+			} else {
+				low, high = append(low, score), append(high, score)
 			}
 		}
+		sort.Float64s(tied)
+		free := min(perScope, len(cands)) - len(low)
+		lowest = append(append(lowest, low...), tied[:free]...)
+		highest = append(append(highest, high...), tied[len(tied)-free:]...)
 	}
-	sort.Sort(sort.Reverse(sort.Float64Slice(scores)))
-	scores = scores[:min(limit, len(scores))]
+	for _, scores := range []*[]float64{&lowest, &highest} {
+		sort.Sort(sort.Reverse(sort.Float64Slice(*scores)))
+		*scores = (*scores)[:min(limit, len(*scores))]
+	}
 
-	if len(got) != len(scores) {
-		t.Fatalf("got %d results %v, want %d with scores %v", len(got), scoredIDs(got), len(scores), scores)
+	if len(got) != len(highest) {
+		t.Fatalf("got %d results %v, want %d with scores %v", len(got), scoredIDs(got), len(highest), highest)
 	}
 	seen := map[uuid.UUID]bool{}
 	fromScope := map[domain.Scope]int{}
@@ -362,10 +397,14 @@ func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, scopes []domain
 			t.Fatalf("result %d: similarity %.6f, want %.6f", i, r.Similarity, c.sim)
 		case r.ScopeWeight != weightFor(r.Fact.Scope.Type()):
 			t.Fatalf("result %d: scope weight %v, want %v", i, r.ScopeWeight, weightFor(r.Fact.Scope.Type()))
-		case math.Abs(r.FinalScore-r.Similarity*r.ScopeWeight) > eps:
-			t.Fatalf("result %d: final score %.6f is not similarity * weight", i, r.FinalScore)
-		case math.Abs(r.FinalScore-scores[i]) > eps:
-			t.Fatalf("result %d: score %.6f, want %.6f (all: %v vs %v)", i, r.FinalScore, scores[i], scoredIDs(got), scores)
+		case r.VerificationWeight != verification(c.fact):
+			t.Fatalf("result %d: verification weight %v, want %v", i, r.VerificationWeight, verification(c.fact))
+		case math.Abs(r.FinalScore-r.Similarity*r.ScopeWeight*r.VerificationWeight) > eps:
+			t.Fatalf("result %d: final score %.6f is not similarity * weights", i, r.FinalScore)
+		case i > 0 && r.FinalScore > got[i-1].FinalScore:
+			t.Fatalf("result %d: ranked below a lower score; got %v", i, scoredIDs(got))
+		case r.FinalScore < lowest[i]-eps || r.FinalScore > highest[i]+eps:
+			t.Fatalf("result %d: score %.6f, want %.6f to %.6f (all: %v)", i, r.FinalScore, lowest[i], highest[i], scoredIDs(got))
 		case r.Fact.Status != domain.StatusActive || r.Fact.ScopeSlug != m.slugOf[r.Fact.Scope]:
 			t.Fatalf("result %d: fact %+v", i, r.Fact)
 		}

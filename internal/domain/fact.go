@@ -111,6 +111,11 @@ func (w ScopeWeights) Validate() error {
 	return nil
 }
 
+// DefaultUnverifiedWeight multiplies the score of a fact nobody has verified.
+// It is a smaller step than any between the default scope weights, so it never
+// reverses scope order between equally similar facts (ADR-0017).
+const DefaultUnverifiedWeight = 0.95
+
 // WeightFor returns the configured weight for the given scope.
 func (w ScopeWeights) WeightFor(scope ScopeType) float64 {
 	switch scope {
@@ -153,6 +158,16 @@ type Fact struct {
 	EmbeddingDim    int
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+
+	// Sources are the evidence the author gave. They never change.
+	Sources []Source
+	// LastVerifiedAt is nil until an agent verifies the fact (ADR-0017).
+	LastVerifiedAt    *time.Time
+	LastVerifiedBy    string
+	LastVerifiedAgent string
+	// LastVerifiedCommits maps a repository to the commit it was last checked
+	// at. A verification without a commit leaves its repository's entry as is.
+	LastVerifiedCommits map[string]string
 }
 
 // factJSON is Fact's wire form.
@@ -179,6 +194,12 @@ type factJSON struct {
 	EmbeddingDim    int            `json:"embedding_dim"`
 	CreatedAt       time.Time      `json:"created_at"`
 	UpdatedAt       time.Time      `json:"updated_at"`
+
+	Sources             []Source          `json:"sources,omitempty"`
+	LastVerifiedAt      *time.Time        `json:"last_verified_at,omitempty"`
+	LastVerifiedBy      string            `json:"last_verified_by,omitempty"`
+	LastVerifiedAgent   string            `json:"last_verified_agent,omitempty"`
+	LastVerifiedCommits map[string]string `json:"last_verified_commits,omitempty"`
 }
 
 // MarshalJSON encodes f in its flat wire form.
@@ -207,6 +228,12 @@ func (f Fact) MarshalJSON() ([]byte, error) {
 		EmbeddingDim:    f.EmbeddingDim,
 		CreatedAt:       f.CreatedAt,
 		UpdatedAt:       f.UpdatedAt,
+
+		Sources:             f.Sources,
+		LastVerifiedAt:      f.LastVerifiedAt,
+		LastVerifiedBy:      f.LastVerifiedBy,
+		LastVerifiedAgent:   f.LastVerifiedAgent,
+		LastVerifiedCommits: f.LastVerifiedCommits,
 	})
 }
 
@@ -240,6 +267,12 @@ func (f *Fact) UnmarshalJSON(data []byte) error {
 		EmbeddingDim:    w.EmbeddingDim,
 		CreatedAt:       w.CreatedAt,
 		UpdatedAt:       w.UpdatedAt,
+
+		Sources:             w.Sources,
+		LastVerifiedAt:      w.LastVerifiedAt,
+		LastVerifiedBy:      w.LastVerifiedBy,
+		LastVerifiedAgent:   w.LastVerifiedAgent,
+		LastVerifiedCommits: w.LastVerifiedCommits,
 	}
 	return nil
 }
@@ -259,15 +292,20 @@ type NewFact struct {
 	CreatedBy       string
 	Confidence      Confidence
 	ExpiresAt       *time.Time
+	Sources         []Source
 	Embedding       Embedding
 }
 
-// ScoredFact pairs a Fact with its semantic similarity and weighted cascade rank score.
+// ScoredFact pairs a Fact with its semantic similarity and weighted cascade
+// rank score: FinalScore is Similarity * ScopeWeight * VerificationWeight.
 type ScoredFact struct {
 	Fact        Fact    `json:"fact"`
 	Similarity  float64 `json:"similarity"`
 	ScopeWeight float64 `json:"scope_weight"`
-	FinalScore  float64 `json:"final_score"`
+	// VerificationWeight is 1 for a verified fact, and for any fact found by
+	// duplicate detection, which ranks by similarity alone.
+	VerificationWeight float64 `json:"verification_weight"`
+	FinalScore         float64 `json:"final_score"`
 }
 
 // StoreFactInput is the raw request to persist a new fact, as it arrives over HTTP or MCP.
@@ -278,6 +316,7 @@ type StoreFactInput struct {
 	Summary          string         `json:"summary,omitempty"`
 	Tags             []string       `json:"tags,omitempty"`
 	Metadata         map[string]any `json:"metadata,omitempty"`
+	Sources          []Source       `json:"sources,omitempty"`
 	Confidence       float32        `json:"confidence,omitempty"`
 	TTLHours         *int           `json:"ttl_hours,omitempty"`
 	SupersedesFactID *uuid.UUID     `json:"supersedes_fact_id,omitempty"`
@@ -319,6 +358,8 @@ type SearchFactsInput struct {
 	Limit         int           `json:"limit,omitempty"`
 	MinSimilarity *float64      `json:"min_similarity,omitempty"`
 	Weights       *ScopeWeights `json:"weights,omitempty"`
+	// UnverifiedWeight, in [0, 1], replaces DefaultUnverifiedWeight; 1 turns it off.
+	UnverifiedWeight *float64 `json:"unverified_weight,omitempty"`
 }
 
 // ListFactsInput is the raw request for listing active facts in a scope.

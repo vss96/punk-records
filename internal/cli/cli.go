@@ -81,6 +81,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		err = a.runList(ctx, args[1:])
 	case "archive":
 		err = a.runArchive(ctx, args[1:])
+	case "verify":
+		err = a.runVerify(ctx, args[1:])
 	case "export":
 		err = a.runExport(ctx, args[1:])
 	case "import":
@@ -115,6 +117,7 @@ Commands:
   store       Store a new fact
   list        List active facts in a scope
   archive     Archive a fact by UUID
+  verify      Compare a fact's sources with a local checkout, and record that it still holds
   export      Export active facts to JSONL
   import      Import facts from JSONL, JSON, or YAML
   version     Print version information

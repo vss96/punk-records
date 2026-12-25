@@ -21,11 +21,15 @@ type ListFilter struct {
 }
 
 // SearchQuery runs a per-scope top-K vector search over each of Scopes and
-// merges the results ranked by similarity * scope weight. A search of one
-// scope with uniform weights is the near-duplicate lookup: see SimilarInScopeQuery.
+// merges the results ranked by similarity * scope weight * verification weight.
+// A search of one scope with uniform weights is the near-duplicate lookup: see SimilarInScopeQuery.
 //
 // Weights are used exactly as given: a zero weight scores that scope's facts
 // zero rather than defaulting to anything.
+//
+// UnverifiedWeight multiplies the score of a fact that was never verified, and
+// is also used exactly as given. Like the scope weights it ranks the candidates
+// each scope contributes, which are chosen by similarity alone.
 //
 // Exact ranks every matching fact by exact distance, never through an
 // approximate index. SimilarInScopeQuery sets it: dedup decides whether a
@@ -40,7 +44,16 @@ type SearchQuery struct {
 	PerScopeLimit int
 	Limit         int
 	Weights       domain.ScopeWeights
-	Exact         bool
+	// UnverifiedWeight is 1 to ignore verification.
+	UnverifiedWeight float64
+	Exact            bool
+}
+
+// Verification records who checked a fact and at which commits, keyed by repository.
+type Verification struct {
+	By      string
+	Agent   string
+	Commits map[string]string
 }
 
 // SimilarInScopeQuery builds the SearchQuery for the active facts most
@@ -51,14 +64,15 @@ func SimilarInScopeQuery(companyID uuid.UUID, scope domain.Scope, query domain.E
 		limit = 5
 	}
 	return SearchQuery{
-		CompanyID:     companyID,
-		Scopes:        []domain.Scope{scope},
-		Query:         query,
-		MinSimilarity: minSimilarity,
-		PerScopeLimit: limit,
-		Limit:         limit,
-		Weights:       domain.UniformScopeWeights(),
-		Exact:         true,
+		CompanyID:        companyID,
+		Scopes:           []domain.Scope{scope},
+		Query:            query,
+		MinSimilarity:    minSimilarity,
+		PerScopeLimit:    limit,
+		Limit:            limit,
+		Weights:          domain.UniformScopeWeights(),
+		UnverifiedWeight: 1,
+		Exact:            true,
 	}
 }
 
@@ -121,6 +135,12 @@ type Store interface {
 	// archiving an archived one again succeeds.
 	GetFact(ctx context.Context, companyID, id uuid.UUID) (*domain.Fact, error)
 	ArchiveFact(ctx context.Context, companyID, id uuid.UUID) error
+	// VerifyFact records that a fact of companyID was checked now and still
+	// holds, merging v's commits into the ones already recorded, and returns
+	// it. UpdatedAt is left alone, since the fact itself did not change. Only
+	// an active, unexpired fact can be verified, and only at commits of
+	// repositories it cites (see CheckVerifiable).
+	VerifyFact(ctx context.Context, companyID, id uuid.UUID, v Verification) (*domain.Fact, error)
 	ListFacts(ctx context.Context, filter ListFilter) ([]domain.Fact, error)
 	Search(ctx context.Context, query SearchQuery) ([]domain.ScoredFact, error)
 

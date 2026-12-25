@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -100,6 +101,14 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 	ttlHours := fs.Int("ttl-hours", 0, "Optional TTL in hours (1 to 876000)")
 	dedupMode := fs.String("dedup", "", "Near-duplicate mode: allow (default), skip, or supersede")
 	supersedes := fs.String("supersedes", "", "Optional UUID of an active fact in the same scope superseded by this one")
+	var sources []domain.Source
+	fs.Func("source", "Evidence for the fact: a URL, or host/repo:path@commit with a full commit ID (repeatable)", func(raw string) error {
+		src, err := parseSourceFlag(raw)
+		if err == nil {
+			sources = append(sources, src)
+		}
+		return err
+	})
 	jsonOut := fs.Bool("json", false, "Output result as JSON")
 	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return err
@@ -135,6 +144,7 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 		Content:          content,
 		Summary:          *summary,
 		Tags:             splitCSV(*tagsRaw),
+		Sources:          sources,
 		Confidence:       float32(*confidence),
 		TTLHours:         ttlPtr,
 		SupersedesFactID: supersedesID,
@@ -166,6 +176,27 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 		}
 	}
 	return nil
+}
+
+// httpFileSource matches a file source whose repository is an HTTP remote. A
+// short commit matches too, so that punkd rejects it instead of storing a link.
+var httpFileSource = regexp.MustCompile(`^(https?://[^/?#]+/[^:?#]+):(.+)@([0-9a-fA-F]{7,64})$`)
+
+// parseSourceFlag parses a --source value. It only splits it; punkd checks the parts.
+func parseSourceFlag(raw string) (domain.Source, error) {
+	raw = strings.TrimSpace(raw)
+	if m := httpFileSource.FindStringSubmatch(raw); m != nil {
+		return domain.Source{Repo: m[1], Path: m[2], Commit: m[3]}, nil
+	}
+	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+		return domain.Source{URL: raw}, nil
+	}
+	repo, rest, ok := strings.Cut(raw, ":")
+	at := strings.LastIndex(rest, "@") // a path may hold "@", a commit can't
+	if !ok || at < 0 {
+		return domain.Source{}, errors.New("want a URL or host/repo:path@commit, such as github.com/acme/app:internal/db.go@<full commit ID>")
+	}
+	return domain.Source{Repo: repo, Path: rest[:at], Commit: rest[at+1:]}, nil
 }
 
 func (a *App) runList(ctx context.Context, args []string) error {
@@ -251,21 +282,23 @@ func (a *App) runArchive(ctx context.Context, args []string) error {
 
 // portableFact is the portable JSONL/YAML record format used by `punk export` and `punk import`.
 type portableFact struct {
-	Company         string         `json:"company,omitempty" yaml:"company,omitempty"`
-	ScopeType       string         `json:"scope_type,omitempty" yaml:"scope_type,omitempty"`
-	ScopeSlug       string         `json:"scope_slug,omitempty" yaml:"scope_slug,omitempty"`
-	Team            string         `json:"team,omitempty" yaml:"team,omitempty"`
-	Unit            string         `json:"unit,omitempty" yaml:"unit,omitempty"`
-	Function        string         `json:"function,omitempty" yaml:"function,omitempty"`
-	Content         string         `json:"content" yaml:"content"`
-	Summary         string         `json:"summary,omitempty" yaml:"summary,omitempty"`
-	Tags            []string       `json:"tags,omitempty" yaml:"tags,omitempty"`
-	Metadata        map[string]any `json:"metadata,omitempty" yaml:"metadata,omitempty"`
-	Confidence      float32        `json:"confidence,omitempty" yaml:"confidence,omitempty"`
-	TTLHours        *int           `json:"ttl_hours,omitempty" yaml:"ttl_hours,omitempty"`
-	CreatedBy       string         `json:"created_by,omitempty" yaml:"created_by,omitempty"`
-	SourceAgent     string         `json:"source_agent,omitempty" yaml:"source_agent,omitempty"`
-	SourceSessionID string         `json:"source_session_id,omitempty" yaml:"source_session_id,omitempty"`
+	Company   string         `json:"company,omitempty" yaml:"company,omitempty"`
+	ScopeType string         `json:"scope_type,omitempty" yaml:"scope_type,omitempty"`
+	ScopeSlug string         `json:"scope_slug,omitempty" yaml:"scope_slug,omitempty"`
+	Team      string         `json:"team,omitempty" yaml:"team,omitempty"`
+	Unit      string         `json:"unit,omitempty" yaml:"unit,omitempty"`
+	Function  string         `json:"function,omitempty" yaml:"function,omitempty"`
+	Content   string         `json:"content" yaml:"content"`
+	Summary   string         `json:"summary,omitempty" yaml:"summary,omitempty"`
+	Tags      []string       `json:"tags,omitempty" yaml:"tags,omitempty"`
+	Metadata  map[string]any `json:"metadata,omitempty" yaml:"metadata,omitempty"`
+	// Verification isn't carried: an import is a new write, not a check.
+	Sources         []domain.Source `json:"sources,omitempty" yaml:"sources,omitempty"`
+	Confidence      float32         `json:"confidence,omitempty" yaml:"confidence,omitempty"`
+	TTLHours        *int            `json:"ttl_hours,omitempty" yaml:"ttl_hours,omitempty"`
+	CreatedBy       string          `json:"created_by,omitempty" yaml:"created_by,omitempty"`
+	SourceAgent     string          `json:"source_agent,omitempty" yaml:"source_agent,omitempty"`
+	SourceSessionID string          `json:"source_session_id,omitempty" yaml:"source_session_id,omitempty"`
 }
 
 func (a *App) runExport(ctx context.Context, args []string) error {
@@ -388,6 +421,7 @@ func (a *App) runExport(ctx context.Context, args []string) error {
 					Summary:         f.Summary,
 					Tags:            f.Tags,
 					Metadata:        f.Metadata,
+					Sources:         f.Sources,
 					Confidence:      float32(f.Confidence),
 					TTLHours:        ttlHours,
 					CreatedBy:       f.CreatedBy,
@@ -560,7 +594,11 @@ func validateStoreInput(in domain.StoreFactInput) error {
 	}
 	// punkd checks this too; checking here keeps the secret on this machine and
 	// stops a bad file before any of its facts are stored.
-	return in.RejectSecrets()
+	if err := in.RejectSecrets(); err != nil {
+		return err
+	}
+	_, err := domain.ParseSources(in.Sources)
+	return err
 }
 
 // recordToStoreInput fills the gaps in rec from the operator's defaults. The
@@ -646,6 +684,7 @@ func recordToStoreInput(rec portableFact, defaults domain.CallerContext, dedup d
 		Summary:    rec.Summary,
 		Tags:       rec.Tags,
 		Metadata:   rec.Metadata,
+		Sources:    rec.Sources,
 		Confidence: rec.Confidence,
 		TTLHours:   rec.TTLHours,
 		DedupMode:  dedup,

@@ -21,7 +21,7 @@ company (e.g. "acme")                         [weight: 0.78]
 
 - **`cmd/punkd`**: Shared HTTP REST API + Streamable HTTP MCP server (`/mcp`). Uses PostgreSQL + `pgvector` (auto-runs [`migrations/`](migrations/) and creates an HNSW index for dimensions `<= 2000`), or falls back to an in-memory store when `DATABASE_URL` is unset.
 - **`cmd/punk-mcp`**: Lightweight stdio MCP server for local agent clients (Claude Code, Cursor, Antigravity) that forwards tool calls to `punkd` with session org defaults.
-- **`cmd/punk`**: Operator & developer CLI for declarative org sync (`org apply` / `org show`), diagnostics (`doctor`), MCP config generation (`init`), terminal search/store/list/archive, and bulk `import`/`export`.
+- **`cmd/punk`**: Operator & developer CLI for declarative org sync (`org apply` / `org show`), diagnostics (`doctor`), MCP config generation (`init`), terminal search/store/list/archive/verify, and bulk `import`/`export`.
 
 ## Quickstart
 
@@ -169,10 +169,11 @@ Point an HTTP-capable MCP client at `http://localhost:8080/mcp` and pass optiona
 
 ### Exposed MCP Tools
 - `search_facts` *(read-only)*: Weighted upward cascade across `team > unit > function > company` (or `team_only: true`).
-- `store_fact`: Store a fact (defaults to `team` scope; supports `dedup_mode`: `allow`, `skip`, `supersede`, plus `ttl_hours` and `supersedes_fact_id`).
+- `store_fact`: Store a fact (defaults to `team` scope; supports `dedup_mode`: `allow`, `skip`, `supersede`, plus `sources`, `ttl_hours`, and `supersedes_fact_id`).
 - `list_facts` *(read-only)*: List active facts in a scope.
 - `get_fact` *(read-only)*: Fetch one fact by UUID, with its full content, provenance, and status.
 - `archive_fact`: Archive an outdated fact by UUID.
+- `verify_fact`: Record that you checked a fact and it still holds.
 - `get_org_hierarchy` *(read-only)*: Inspect available units, teams, functions, and session defaults.
 
 ## Development & Tests

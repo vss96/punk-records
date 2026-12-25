@@ -140,7 +140,7 @@ func runScenario(t *testing.T, storageEnv []string) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "archive_fact,get_fact,get_org_hierarchy,list_facts,search_facts,store_fact" {
+	if got := strings.Join(names, ","); got != "archive_fact,get_fact,get_org_hierarchy,list_facts,search_facts,store_fact,verify_fact" {
 		t.Fatalf("tools = %s", got)
 	}
 
@@ -233,6 +233,18 @@ func runScenario(t *testing.T, storageEnv []string) {
 		if err != nil || !res.IsError {
 			t.Fatalf("get_fact over %s from another company: got %+v, %v; want a tool error", name, res, err)
 		}
+	}
+
+	// Bob verifies a fact Alice stored with a source; Alice sees who checked it and where.
+	var sourced storeOut
+	cited, checked := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	call(t, ctx, alice, "store_fact", map[string]any{"content": "Payments retries webhooks five times", "scope_type": "unit",
+		"sources": []map[string]any{{"repo": "https://github.com/acme/payments.git", "path": "retry.go", "commit": cited}}}, &sourced)
+	call(t, ctx, bob, "verify_fact", map[string]any{"id": sourced.Fact.ID, "commits": map[string]any{"github.com/acme/payments": checked}}, nil)
+	seen, err := admin.GetFact(ctx, domain.CallerContext{CompanySlug: company}, uuid.MustParse(sourced.Fact.ID))
+	if err != nil || seen.LastVerifiedAt == nil || seen.LastVerifiedBy != "bob" || seen.LastVerifiedCommits["github.com/acme/payments"] != checked ||
+		len(seen.Sources) != 1 || seen.Sources[0].Commit != cited {
+		t.Fatalf("verified fact over REST = %+v, %v", seen, err)
 	}
 
 	// Archive over MCP; REST listing of the team scope then comes back empty.
