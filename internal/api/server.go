@@ -548,8 +548,13 @@ func (s *Server) respondError(w http.ResponseWriter, r *http.Request, err error)
 }
 
 func writeError(w http.ResponseWriter, err error) {
-	status := statusForError(err)
-	msg := err.Error()
+	status, msg := PublicError(err)
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// PublicError is the status and message a client gets for err.
+func PublicError(err error) (status int, msg string) {
+	status, msg = statusForError(err), err.Error()
 	// The details of a server-side failure go to the log only.
 	switch status {
 	case http.StatusInternalServerError:
@@ -557,5 +562,5 @@ func writeError(w http.ResponseWriter, err error) {
 	case http.StatusServiceUnavailable:
 		msg = "the embedding provider can't be reached or refused the request; punkd's log says why"
 	}
-	writeJSON(w, status, map[string]string{"error": msg})
+	return status, msg
 }

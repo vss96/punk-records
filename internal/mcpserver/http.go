@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -20,7 +22,9 @@ import (
 func NewHTTPHandler(svc *service.Service, defaults domain.CallerContext) http.Handler {
 	sessions := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		p := api.PrincipalFromContext(r.Context())
-		return NewServer(svc.As(p), sessionContext(p, defaults, api.ContextFromHeaders(r)))
+		server := NewServer(svc.As(p), sessionContext(p, defaults, api.ContextFromHeaders(r)))
+		server.AddReceivingMiddleware(hideServerErrors)
+		return server
 	}, nil)
 
 	// The SDK ties a session to the user ID in its token info, which only its
@@ -40,6 +44,28 @@ func NewHTTPHandler(svc *service.Service, defaults domain.CallerContext) http.Ha
 		r.Header.Set("Authorization", "Bearer checked")
 		bound.ServeHTTP(w, r)
 	})
+}
+
+// hideServerErrors keeps the details of a failure of punkd itself, such as the
+// address of its embedding provider, in the log, as the REST API does.
+func hideServerErrors(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		tool, ok := res.(*mcp.CallToolResult)
+		if err != nil || !ok || tool == nil || tool.GetError() == nil {
+			return res, err
+		}
+		status, msg := api.PublicError(tool.GetError())
+		if status < http.StatusInternalServerError {
+			return res, nil
+		}
+		if ctx.Err() == nil {
+			slog.ErrorContext(ctx, "mcp tool failed", "error", tool.GetError())
+		}
+		var public mcp.CallToolResult
+		public.SetError(errors.New(msg))
+		return &public, nil
+	}
 }
 
 // sessionContext is the default caller context of p's session.

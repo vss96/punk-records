@@ -35,7 +35,7 @@ mkdir -p ~/.local/bin
 curl -fsSL $repo/releases/download/$tag/$name.tar.gz | tar -xz -C ~/.local/bin --strip-components=1 $name/punk $name/punk-mcp
 ```
 
-On Windows, download the `.zip` from [Releases](https://github.com/vss96/punk-records/releases/latest). With Go, you can run `go install ./cmd/punk ./cmd/punk-mcp` in the checkout instead.
+Each release lists its SHA-256 checksums in `checksums.txt`. On Windows, download the `.zip` from [Releases](https://github.com/vss96/punk-records/releases/latest). With Go, you can run `go install ./cmd/punk ./cmd/punk-mcp` in the checkout instead.
 
 If your shell can't find `punk` afterwards, add `~/.local/bin` (or `$(go env GOPATH)/bin`) to your `PATH`.
 

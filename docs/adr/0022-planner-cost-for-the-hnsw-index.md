@@ -5,7 +5,7 @@
 
 ## Context
 
-ADR-0011 sends a scope with more than 1,000 facts to the HNSW index. Its query only allows the index, though; the planner still chooses, and at PostgreSQL's default `random_page_cost` of 4 it chose to read and sort every fact of a 10,000-fact team. That default assumes random reads are far slower than sequential ones, as on a spinning disk. It also can't see that embeddings are stored out of line, so it underestimates what the sort reads.
+ADR-0011 sent a scope with more than 1,000 facts to the HNSW index. Its query only allows the index, though; the planner still chooses, and at PostgreSQL's default `random_page_cost` of 4 it chose to read and sort every fact of a 10,000-fact team. That default assumes random reads are far slower than sequential ones, as on a spinning disk. It also can't see that embeddings are stored out of line, so it underestimates what the sort reads.
 
 Measured on 4 vCPUs with the `pgvector/pgvector:pg17` image and its default settings. The table held 63,800 made-up 768-dimension facts in five companies, and each search covered one team and its company. Times are medians in milliseconds, and searches per second are with 8 callers. Recall is how many of the exact top 10 the search returned, over 60 searches.
 
@@ -23,12 +23,16 @@ The runs were made one after the other, so differences of a millisecond or two a
 
 Each pooled connection sets `random_page_cost` to 1.1, the usual value for SSDs, if it is still 4. A server, role, database, or `DATABASE_URL` that sets another value keeps it.
 
+The default of `PUNK_EXACT_SEARCH_MAX_FACTS` rises from 1,000 to 2,500 facts, so scopes up to that size are always searched exactly.
+
+The second change came from a review of the first. With 59,100 made-up facts, pgvector 0.8.1, and the old limit, the lower cost moved a 1,500-fact team from an exact search to the index. That was faster (8.5 to 3.2 ms) but found only 375 of the 400 facts in the exact top tens. When another company's facts were closer to the query, it found all 400 but took 52.5 ms instead of 8.8, because the index had to read past the other company's facts. An exact search of a scope that size is both quick and right.
+
 ## Rationale & Trade-offs
 
 - **Pros**: Searches of large scopes use the index that ADR-0011 built for them, with no setup.
 - **Cons / Trade-offs**:
   - Someone who chose 4 on purpose can't be told apart from the default, and gets 1.1.
-  - The planner still picks the exact path at 2,500 facts in this table. That is its call, and the result is exact.
+  - Above 2,500 facts, a search can now miss a fact that sorting every row would have found, and can slow down when other scopes' facts crowd the query, as in the review's test. Raising `PUNK_EXACT_SEARCH_MAX_FACTS` avoids both, at the cost of time.
   - The vectors were random clusters, not real embeddings, so recall on real facts may differ.
 
 ## Alternatives Considered

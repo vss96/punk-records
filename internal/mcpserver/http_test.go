@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -148,5 +149,37 @@ func TestMCPWithoutAuthentication(t *testing.T) {
 	s := connect(t, url, &bearer{})
 	if text, isErr := toolText(t, s, "store_fact", map[string]any{"content": "x", "company": "acme", "team": "checkout"}); isErr {
 		t.Errorf("store_fact: %s", text)
+	}
+}
+
+type downEmbedder struct{ embedder.Embedder }
+
+func (downEmbedder) Embed(context.Context, string, embedder.TaskType) (domain.Embedding, error) {
+	return domain.Embedding{}, fmt.Errorf("%w: dial tcp 10.0.0.42:11434: connection refused", domain.ErrEmbeddingFailed)
+}
+
+func TestHTTPToolErrorsHideServerDetails(t *testing.T) {
+	st := memory.New()
+	if _, err := st.UpsertCompany(t.Context(), "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(st, downEmbedder{embedder.NewLocalHash(8)})
+	srv := httptest.NewServer(api.NewServer(svc, "", mcpserver.NewHTTPHandler(svc, domain.CallerContext{CompanySlug: "acme"})).Handler())
+	defer srv.Close()
+	session := connect(t, srv.URL, &bearer{})
+
+	call := func(args map[string]any) string {
+		t.Helper()
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "search_facts", Arguments: args})
+		if err != nil || !res.IsError || len(res.Content) != 1 {
+			t.Fatalf("search_facts(%v) = %+v, %v; want a tool error", args, res, err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	if got := call(map[string]any{"query": "x"}); strings.Contains(got, "10.0.0.42") || !strings.Contains(got, "embedding provider") {
+		t.Errorf("embedding failure: got %q, want the provider named without its address", got)
+	}
+	if got := call(map[string]any{"query": "x", "company": "nowhere"}); !strings.Contains(got, "nowhere") {
+		t.Errorf("the caller's own mistake: got %q, want it explained", got)
 	}
 }

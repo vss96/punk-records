@@ -21,8 +21,8 @@ import (
 )
 
 // DefaultExactSearchMaxFacts is the scope size at or below which Search
-// ranks a scope by exact distance instead of the HNSW index; see ADR-0011.
-const DefaultExactSearchMaxFacts = 1000
+// ranks a scope by exact distance instead of the HNSW index; see ADR-0011 and ADR-0022.
+const DefaultExactSearchMaxFacts = 2500
 
 // Store persists organizational hierarchies and fact embeddings in PostgreSQL + pgvector.
 type Store struct {
