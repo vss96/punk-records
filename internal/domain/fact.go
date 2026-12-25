@@ -17,12 +17,15 @@ const (
 	StatusActive     FactStatus = "active"
 	StatusSuperseded FactStatus = "superseded"
 	StatusArchived   FactStatus = "archived"
+	// StatusProposed waits for a maintainer, who makes it active or archived
+	// (ADR-0021). Searches and listings leave it out.
+	StatusProposed FactStatus = "proposed"
 )
 
 // Valid reports whether st is a recognized FactStatus.
 func (st FactStatus) Valid() bool {
 	switch st {
-	case StatusActive, StatusSuperseded, StatusArchived:
+	case StatusActive, StatusSuperseded, StatusArchived, StatusProposed:
 		return true
 	default:
 		return false
@@ -160,6 +163,14 @@ type Fact struct {
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 
+	// Supersedes is the fact a proposed one replaces once it is approved. It is
+	// kept after the review, and nil for a fact that was never proposed.
+	Supersedes *uuid.UUID
+	// ReviewedAt is when a proposed fact was approved or rejected, and
+	// ReviewedByKey the named key that did, or empty for PUNK_API_KEY.
+	ReviewedAt    *time.Time
+	ReviewedByKey string
+
 	// Sources are the evidence the author gave. They never change.
 	Sources []Source
 	// LastVerifiedAt is nil until an agent verifies the fact (ADR-0017).
@@ -197,6 +208,10 @@ type factJSON struct {
 	CreatedAt       time.Time      `json:"created_at"`
 	UpdatedAt       time.Time      `json:"updated_at"`
 
+	Supersedes    *uuid.UUID `json:"supersedes_fact_id,omitempty"`
+	ReviewedAt    *time.Time `json:"reviewed_at,omitempty"`
+	ReviewedByKey string     `json:"reviewed_by_key,omitempty"`
+
 	Sources             []Source          `json:"sources,omitempty"`
 	LastVerifiedAt      *time.Time        `json:"last_verified_at,omitempty"`
 	LastVerifiedBy      string            `json:"last_verified_by,omitempty"`
@@ -231,6 +246,10 @@ func (f Fact) MarshalJSON() ([]byte, error) {
 		EmbeddingDim:    f.EmbeddingDim,
 		CreatedAt:       f.CreatedAt,
 		UpdatedAt:       f.UpdatedAt,
+
+		Supersedes:    f.Supersedes,
+		ReviewedAt:    f.ReviewedAt,
+		ReviewedByKey: f.ReviewedByKey,
 
 		Sources:             f.Sources,
 		LastVerifiedAt:      f.LastVerifiedAt,
@@ -272,6 +291,10 @@ func (f *Fact) UnmarshalJSON(data []byte) error {
 		CreatedAt:       w.CreatedAt,
 		UpdatedAt:       w.UpdatedAt,
 
+		Supersedes:    w.Supersedes,
+		ReviewedAt:    w.ReviewedAt,
+		ReviewedByKey: w.ReviewedByKey,
+
 		Sources:             w.Sources,
 		LastVerifiedAt:      w.LastVerifiedAt,
 		LastVerifiedBy:      w.LastVerifiedBy,
@@ -283,7 +306,7 @@ func (f *Fact) UnmarshalJSON(data []byte) error {
 
 // NewFact is a fact ready to be written to a store. Every field is already
 // validated: the service builds NewFacts only from parsed input. A store
-// assigns the ID, sets the status to active, and stamps the timestamps.
+// assigns the ID, sets the status, and stamps the timestamps.
 type NewFact struct {
 	CompanyID       uuid.UUID
 	Scope           Scope
@@ -329,6 +352,8 @@ type StoreFactInput struct {
 }
 
 // StoreFactResult describes the outcome of StoreFact, including deduplication or supersede info.
+// Fact is proposed rather than active if it waits for review; a proposal has
+// superseded nothing yet, so SupersededID is nil and Fact.Supersedes is set.
 type StoreFactResult struct {
 	Fact            Fact         `json:"fact"`
 	Deduplicated    bool         `json:"deduplicated"`
@@ -337,7 +362,7 @@ type StoreFactResult struct {
 }
 
 // NearDuplicates returns the similar facts left next to the stored one:
-// SimilarExisting without the fact this write superseded. It is empty for a
+// SimilarExisting without the fact this write superseded or proposes to. It is empty for a
 // deduplicated write, which stored nothing. The list may be incomplete, and a
 // fact in it may have been retired since the search that found it.
 func (r StoreFactResult) NearDuplicates() []ScoredFact {
@@ -346,7 +371,9 @@ func (r StoreFactResult) NearDuplicates() []ScoredFact {
 	}
 	var out []ScoredFact
 	for _, s := range r.SimilarExisting {
-		if r.SupersededID == nil || s.Fact.ID != *r.SupersededID {
+		superseded := r.SupersededID != nil && s.Fact.ID == *r.SupersededID ||
+			r.Fact.Supersedes != nil && s.Fact.ID == *r.Fact.Supersedes
+		if !superseded {
 			out = append(out, s)
 		}
 	}
@@ -374,4 +401,11 @@ type ListFactsInput struct {
 	Tag       string        `json:"tag,omitempty"`
 	Limit     int           `json:"limit,omitempty"`
 	Offset    int           `json:"offset,omitempty"`
+}
+
+// ListProposalsInput is the raw request for a company's facts that wait for review.
+type ListProposalsInput struct {
+	Context CallerContext `json:"context"`
+	Limit   int           `json:"limit,omitempty"`
+	Offset  int           `json:"offset,omitempty"`
 }

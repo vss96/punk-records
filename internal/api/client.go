@@ -247,6 +247,43 @@ func (c *Client) VerifyFact(ctx context.Context, id uuid.UUID, input domain.Veri
 	return &out, nil
 }
 
+// ListProposals lists the facts of the caller's company that wait for review.
+func (c *Client) ListProposals(ctx context.Context, input domain.ListProposalsInput) ([]domain.Fact, error) {
+	q := url.Values{}
+	if input.Limit > 0 {
+		q.Set("limit", strconv.Itoa(input.Limit))
+	}
+	if input.Offset > 0 {
+		q.Set("offset", strconv.Itoa(input.Offset))
+	}
+	var resp struct {
+		Facts []domain.Fact `json:"facts"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, withCompany("/api/v1/proposals", input.Context, q), nil, &input.Context, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Facts, nil
+}
+
+// ApproveFact publishes a fact that waits for review.
+func (c *Client) ApproveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error) {
+	return c.reviewFact(ctx, caller, id, "/approve")
+}
+
+// RejectFact archives a fact that waits for review.
+func (c *Client) RejectFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error) {
+	return c.reviewFact(ctx, caller, id, "/reject")
+}
+
+func (c *Client) reviewFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID, action string) (*domain.Fact, error) {
+	var out domain.Fact
+	path := withCompany("/api/v1/proposals/"+id.String()+action, caller, nil)
+	if err := c.doJSON(ctx, http.MethodPost, path, nil, &caller, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // CreateKey creates a named API key and returns it with its secret.
 func (c *Client) CreateKey(ctx context.Context, input domain.CreateKeyInput) (*domain.CreatedKey, error) {
 	var out domain.CreatedKey
@@ -294,9 +331,19 @@ func companyPath(companySlug, suffix string) (string, error) {
 // factPath is the URL of one fact (plus suffix), naming the caller's company
 // in the query so the server can confine the lookup to it.
 func factPath(caller domain.CallerContext, id uuid.UUID, suffix string) string {
-	path := "/api/v1/facts/" + id.String() + suffix
+	return withCompany("/api/v1/facts/"+id.String()+suffix, caller, nil)
+}
+
+// withCompany adds a query of q and the caller's company, if any, to path.
+func withCompany(path string, caller domain.CallerContext, q url.Values) string {
+	if q == nil {
+		q = url.Values{}
+	}
 	if company := strings.TrimSpace(caller.CompanySlug); company != "" {
-		path += "?" + url.Values{"company": {company}}.Encode()
+		q.Set("company", company)
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
 	}
 	return path
 }

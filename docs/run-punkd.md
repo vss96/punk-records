@@ -54,7 +54,8 @@ Upgrade `punkd` before `punk` and `punk-mcp`. It rejects request fields it doesn
 | --- | --- | --- | --- |
 | Read every team's facts in the company | Yes | Yes | Yes |
 | Add, supersede, or archive the key's own team's facts | Yes | Yes | Yes |
-| Add, supersede, or archive unit, function, and company facts | No | Yes | Yes |
+| Add or supersede unit, function, and company facts | [Proposes it](#review-wider-facts) | Yes | Yes |
+| Archive those, and review proposed ones | No | Yes | Yes |
 | Change another team's facts | No | No | Yes |
 | Verify facts | Own team's and wider ones | Own team's and wider ones | Yes |
 | Change the org, manage keys, reach other companies | No | No | Yes |
@@ -76,6 +77,20 @@ Each prints a secret once. Use it as `PUNK_API_KEY` for [that team's agents](con
 - `punk keys revoke <name>` cuts a key off from its next request. Its name can't be used again, because facts refer to it.
 - `punkd` won't start without `PUNK_API_KEY` while its database has keys in use, since it would then let anyone in. It checks this only at startup, so before you create the first key, make sure every `punkd` that shares the database has `PUNK_API_KEY` set.
 - `punkd` won't start with one of these secrets as its own `PUNK_API_KEY` either, since that would give a team's agents full access.
+
+### Review wider facts
+
+A unit, function, or company fact reaches other teams' agents, so one stored with a member key waits until someone with a maintainer or admin key approves it. Until then, searches and listings leave it out.
+
+```bash
+punk review list                # what waits, oldest first, and what each would replace
+punk review approve <fact-id>   # publish it, and retire the fact it replaces
+punk review reject <fact-id>    # archive it
+```
+
+- Nobody is notified, so look at the list regularly. A fact nobody reviews is one nobody finds.
+- Any maintainer in the company can review any of its proposed facts. The fact records which key decided, and when.
+- Agents can't approve facts over MCP. Keep maintainer keys out of their settings, since an agent with a shell and such a key could run `punk review`.
 
 ### Use TLS beyond localhost
 

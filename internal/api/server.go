@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -100,6 +101,10 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/v1/facts/{id}", s.requireAuth(http.HandlerFunc(s.handleGetFact)))
 	s.mux.Handle("POST /api/v1/facts/{id}/archive", s.requireAuth(http.HandlerFunc(s.handleArchiveFact)))
 	s.mux.Handle("POST /api/v1/facts/{id}/verify", s.requireAuth(http.HandlerFunc(s.handleVerifyFact)))
+
+	s.mux.Handle("GET /api/v1/proposals", s.requireAuth(http.HandlerFunc(s.handleListProposals)))
+	s.mux.Handle("POST /api/v1/proposals/{id}/approve", s.requireAuth(s.handleReview((*service.Service).ApproveFact)))
+	s.mux.Handle("POST /api/v1/proposals/{id}/reject", s.requireAuth(s.handleReview((*service.Service).RejectFact)))
 
 	s.mux.Handle("POST /api/v1/keys", s.requireAuth(http.HandlerFunc(s.handleCreateKey)))
 	s.mux.Handle("GET /api/v1/keys", s.requireAuth(http.HandlerFunc(s.handleListKeys)))
@@ -268,6 +273,18 @@ func (s *Server) handleSearchFacts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
+// pageParams reads the limit and offset query parameters, 0 if not given.
+func pageParams(q url.Values) (limit, offset int, err error) {
+	for name, dst := range map[string]*int{"limit": &limit, "offset": &offset} {
+		if raw := q.Get(name); raw != "" {
+			if *dst, err = strconv.Atoi(raw); err != nil {
+				return 0, 0, domain.ErrInvalidInput
+			}
+		}
+	}
+	return limit, offset, nil
+}
+
 func (s *Server) handleListFacts(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	caller := ContextFromHeaders(r).Merge(domain.CallerContext{
@@ -277,23 +294,10 @@ func (s *Server) handleListFacts(w http.ResponseWriter, r *http.Request) {
 		FunctionSlug: q.Get("function"),
 	})
 
-	limit := 0
-	if raw := q.Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			s.respondError(w, r, domain.ErrInvalidInput)
-			return
-		}
-		limit = n
-	}
-	offset := 0
-	if raw := q.Get("offset"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			s.respondError(w, r, domain.ErrInvalidInput)
-			return
-		}
-		offset = n
+	limit, offset, err := pageParams(q)
+	if err != nil {
+		s.respondError(w, r, err)
+		return
 	}
 
 	facts, err := s.as(r).ListFacts(r.Context(), domain.ListFactsInput{

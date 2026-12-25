@@ -45,6 +45,16 @@ func New() *Store {
 }
 
 func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error) {
+	return s.addFact(nf, supersedeID, domain.StatusActive)
+}
+
+func (s *Store) ProposeFact(_ context.Context, nf domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error) {
+	return s.addFact(nf, supersedeID, domain.StatusProposed)
+}
+
+// addFact stores nf with the given status, active or proposed. An active fact
+// supersedes supersedeID, if set, and a proposed one only names it.
+func (s *Store) addFact(nf domain.NewFact, supersedeID *uuid.UUID, status domain.FactStatus) (*domain.Fact, error) {
 	if nf.Scope.IsZero() || nf.Embedding.IsZero() {
 		return nil, fmt.Errorf("fact needs a scope and an embedding: %w", domain.ErrInvalidInput)
 	}
@@ -78,7 +88,7 @@ func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uu
 		CreatedBy:       nf.CreatedBy,
 		CreatedByKey:    nf.CreatedByKey,
 		Confidence:      nf.Confidence,
-		Status:          domain.StatusActive,
+		Status:          status,
 		ExpiresAt:       nf.ExpiresAt,
 		Sources:         nf.Sources,
 		EmbeddingModel:  nf.Embedding.Model(),
@@ -89,23 +99,94 @@ func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uu
 	f = cloneFact(f)
 
 	if supersedeID != nil {
-		old, ok := s.facts[*supersedeID]
-		if !ok || old.fact.CompanyID != f.CompanyID {
-			return nil, fmt.Errorf("supersedes_fact_id %s: %w", *supersedeID, domain.ErrNotFound)
-		}
-		if err := store.CheckSupersedable(old.fact.ID, old.fact.Scope, old.fact.Status, f.Scope); err != nil {
+		old, err := s.supersedableLocked(*supersedeID, f)
+		if err != nil {
 			return nil, err
 		}
-		newID := f.ID
-		old.fact.Status = domain.StatusSuperseded
-		old.fact.SupersededBy = &newID
-		old.fact.UpdatedAt = now
-		s.facts[old.fact.ID] = old
+		if status == domain.StatusProposed {
+			f.Supersedes = &old.fact.ID
+		} else {
+			s.retireLocked(old, f.ID, now)
+		}
 	}
 
 	s.facts[f.ID] = factRecord{fact: f, emb: nf.Embedding}
 	out := s.readLocked(f)
 	return &out, nil
+}
+
+// supersedableLocked returns the fact id, which must be one f may supersede.
+func (s *Store) supersedableLocked(id uuid.UUID, f domain.Fact) (factRecord, error) {
+	old, ok := s.facts[id]
+	if !ok || old.fact.CompanyID != f.CompanyID {
+		return factRecord{}, fmt.Errorf("supersedes_fact_id %s: %w", id, domain.ErrNotFound)
+	}
+	return old, store.CheckSupersedable(id, old.fact.Scope, old.fact.Status, f.Scope)
+}
+
+func (s *Store) retireLocked(old factRecord, newID uuid.UUID, now time.Time) {
+	old.fact.Status = domain.StatusSuperseded
+	old.fact.SupersededBy = &newID
+	old.fact.UpdatedAt = now
+	s.facts[old.fact.ID] = old
+}
+
+func (s *Store) ReviewFact(_ context.Context, companyID, id uuid.UUID, review store.Review) (*domain.Fact, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.facts[id]
+	if !ok || rec.fact.CompanyID != companyID {
+		return nil, fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
+	}
+	now := time.Now().UTC()
+	if err := store.CheckReviewable(id, rec.fact.Status, expired(rec.fact, now), review.Approve); err != nil {
+		return nil, err
+	}
+	rec.fact.Status = domain.StatusArchived
+	if review.Approve {
+		rec.fact.Status = domain.StatusActive
+		if rec.fact.Supersedes != nil {
+			old, err := s.supersedableLocked(*rec.fact.Supersedes, rec.fact)
+			if err != nil {
+				return nil, fmt.Errorf("fact %s cannot be approved: %w", id, err)
+			}
+			s.retireLocked(old, id, now)
+		}
+	}
+	rec.fact.ReviewedAt = &now
+	rec.fact.ReviewedByKey = review.ByKey
+	rec.fact.UpdatedAt = now
+	s.facts[id] = rec
+	out := s.readLocked(rec.fact)
+	return &out, nil
+}
+
+func (s *Store) ListProposals(_ context.Context, companyID uuid.UUID, limit, offset int) ([]domain.Fact, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	now := time.Now().UTC()
+	out := []domain.Fact{}
+	for _, rec := range s.facts {
+		if f := rec.fact; f.CompanyID == companyID && f.Status == domain.StatusProposed && !expired(f, now) {
+			out = append(out, s.readLocked(f))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		return bytes.Compare(out[i].ID[:], out[j].ID[:]) < 0
+	})
+	return page(out, limit, offset), nil
+}
+
+// page returns up to limit facts, 50 if it isn't positive, from offset on.
+func page(facts []domain.Fact, limit, offset int) []domain.Fact {
+	if limit <= 0 {
+		limit = 50
+	}
+	facts = facts[min(max(offset, 0), len(facts)):]
+	return facts[:min(limit, len(facts))]
 }
 
 func (s *Store) GetFact(_ context.Context, companyID, id uuid.UUID) (*domain.Fact, error) {
@@ -172,12 +253,8 @@ func (s *Store) ListFacts(_ context.Context, filter store.ListFilter) ([]domain.
 	if status == "" {
 		status = domain.StatusActive
 	}
-	limit := filter.Limit
-	if limit <= 0 {
-		limit = 50
-	}
 
-	var matched []domain.Fact
+	matched := []domain.Fact{}
 	for _, rec := range s.facts {
 		f := rec.fact
 		if f.CompanyID != filter.CompanyID || f.Status != status || expired(f, now) {
@@ -193,15 +270,7 @@ func (s *Store) ListFacts(_ context.Context, filter store.ListFilter) ([]domain.
 	}
 	sort.Slice(matched, func(i, j int) bool { return newerFirst(matched[i], matched[j]) })
 
-	offset := max(filter.Offset, 0)
-	if offset >= len(matched) {
-		return []domain.Fact{}, nil
-	}
-	matched = matched[offset:]
-	if len(matched) > limit {
-		matched = matched[:limit]
-	}
-	return matched, nil
+	return page(matched, filter.Limit, filter.Offset), nil
 }
 
 func (s *Store) Search(_ context.Context, params store.SearchQuery) ([]domain.ScoredFact, error) {
@@ -222,8 +291,7 @@ func (s *Store) Search(_ context.Context, params store.SearchQuery) ([]domain.Sc
 	defer s.mu.RUnlock()
 	combined := []domain.ScoredFact{}
 	for _, scope := range params.Scopes {
-		weight := params.Weights.WeightFor(scope.Type())
-		combined = append(combined, s.nearestInScopeLocked(params.CompanyID, scope, params.Query, params.Tags, params.MinSimilarity, perScopeLimit, weight, params.UnverifiedWeight)...)
+		combined = append(combined, s.nearestInScopeLocked(params, scope, perScopeLimit)...)
 	}
 	sort.Slice(combined, func(i, j int) bool { return rankedFirst(combined[i], combined[j]) })
 	if len(combined) > limit {
@@ -232,27 +300,31 @@ func (s *Store) Search(_ context.Context, params store.SearchQuery) ([]domain.Sc
 	return combined, nil
 }
 
-// nearestInScopeLocked returns up to limit visible facts in exactly scope whose
-// similarity to query is at least minSim and which carry every tag in tags,
-// most similar first, scored with the given scope weight and, if never verified, unverifiedWeight.
-func (s *Store) nearestInScopeLocked(companyID uuid.UUID, scope domain.Scope, query domain.Embedding, tags []string, minSim float64, limit int, weight, unverifiedWeight float64) []domain.ScoredFact {
+// nearestInScopeLocked returns up to limit of the facts q matches in exactly
+// scope, most similar first, scored with q's weights.
+func (s *Store) nearestInScopeLocked(q store.SearchQuery, scope domain.Scope, limit int) []domain.ScoredFact {
+	weight := q.Weights.WeightFor(scope.Type())
+	status := q.Status
+	if status == "" {
+		status = domain.StatusActive
+	}
 	now := time.Now().UTC()
 	var out []domain.ScoredFact
 	for _, rec := range s.facts {
 		f := rec.fact
-		if f.CompanyID != companyID || f.Status != domain.StatusActive || expired(f, now) {
+		if f.CompanyID != q.CompanyID || f.Status != status || expired(f, now) {
 			continue
 		}
-		if f.Scope != scope || !rec.emb.Comparable(query) || !hasAllTags(f.Tags, tags) {
+		if f.Scope != scope || !rec.emb.Comparable(q.Query) || !hasAllTags(f.Tags, q.Tags) {
 			continue
 		}
-		sim := rec.emb.CosineSimilarity(query)
-		if sim < minSim {
+		sim := rec.emb.CosineSimilarity(q.Query)
+		if sim < q.MinSimilarity {
 			continue
 		}
 		verification := 1.0
 		if f.LastVerifiedAt == nil {
-			verification = unverifiedWeight
+			verification = q.UnverifiedWeight
 		}
 		out = append(out, domain.ScoredFact{
 			Fact:               s.readLocked(f),
@@ -409,6 +481,14 @@ func cloneFact(f domain.Fact) domain.Fact {
 	if f.SupersededBy != nil {
 		id := *f.SupersededBy
 		out.SupersededBy = &id
+	}
+	if f.Supersedes != nil {
+		id := *f.Supersedes
+		out.Supersedes = &id
+	}
+	if f.ReviewedAt != nil {
+		at := *f.ReviewedAt
+		out.ReviewedAt = &at
 	}
 	if len(f.Sources) > 0 {
 		out.Sources = slices.Clone(f.Sources)

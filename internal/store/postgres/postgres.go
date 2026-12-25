@@ -171,7 +171,8 @@ const factColumns = `f.id, f.company_id, f.scope_type, f.team_id, f.unit_id, f.f
 		f.source_session_id, f.source_agent, f.created_by, f.created_by_key,
 		f.confidence, f.status, f.superseded_by, f.expires_at,
 		f.embedding_model, f.embedding_dim, f.created_at, f.updated_at,
-		f.sources, f.last_verified_at, f.last_verified_by, f.last_verified_agent, f.last_verified_commits`
+		f.sources, f.last_verified_at, f.last_verified_by, f.last_verified_agent, f.last_verified_commits,
+		f.supersedes_fact_id, f.reviewed_at, f.reviewed_by_key`
 
 // factJoins resolves the scope slug for factColumns.
 const factJoins = `JOIN companies co ON co.id = f.company_id
@@ -183,6 +184,16 @@ const factJoins = `JOIN companies co ON co.id = f.company_id
 const maxQueryDim = 16000
 
 func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error) {
+	return s.addFact(ctx, nf, supersedeID, domain.StatusActive)
+}
+
+func (s *Store) ProposeFact(ctx context.Context, nf domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error) {
+	return s.addFact(ctx, nf, supersedeID, domain.StatusProposed)
+}
+
+// addFact stores nf with the given status, active or proposed. An active fact
+// supersedes supersedeID, if set, and a proposed one only names it.
+func (s *Store) addFact(ctx context.Context, nf domain.NewFact, supersedeID *uuid.UUID, status domain.FactStatus) (*domain.Fact, error) {
 	if nf.Scope.IsZero() || nf.Embedding.IsZero() {
 		return nil, fmt.Errorf("fact needs a scope and an embedding: %w", domain.ErrInvalidInput)
 	}
@@ -226,7 +237,7 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 			$1, $2, $3, $4, $5,
 			$6, $7, $8, $9,
 			$10, $11, $12,
-			$13, 'active', $14,
+			$13, $20, $14,
 			$15, $16, $17, $18, $19
 		)
 		RETURNING id
@@ -236,48 +247,26 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 		nf.SourceSessionID, nf.SourceAgent, nf.CreatedBy,
 		float32(nf.Confidence), nf.ExpiresAt,
 		pgvector.NewVector(nf.Embedding.Vector()), nf.Embedding.Model(), nf.Embedding.Dim(), sourceBytes, nf.CreatedByKey,
+		string(status),
 	).Scan(&id)
 	if err != nil {
 		return nil, mapPGError(err)
 	}
 
 	if supersedeID != nil {
-		// Lock the old fact, so concurrent supersedes of it queue here and only
-		// the first finds it still active. This comes after the INSERT, like
-		// the memory store's order: a bad scope is reported before the target.
-		var (
-			status                              domain.FactStatus
-			scopeType                           domain.ScopeType
-			oldTeamID, oldUnitID, oldFunctionID *uuid.UUID
-		)
-		err := tx.QueryRow(ctx, `
-			SELECT status, scope_type, team_id, unit_id, function_id
-			FROM facts WHERE id = $1 AND company_id = $2 FOR UPDATE
-		`, *supersedeID, nf.CompanyID).Scan(&status, &scopeType, &oldTeamID, &oldUnitID, &oldFunctionID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("supersedes_fact_id %s: %w", *supersedeID, domain.ErrNotFound)
-		}
-		if err != nil {
-			return nil, mapPGError(err)
-		}
-		oldScope, err := domain.ScopeFromColumns(scopeType, oldTeamID, oldUnitID, oldFunctionID)
-		if err != nil {
-			return nil, fmt.Errorf("fact %s: %w", *supersedeID, err)
-		}
-		if err := store.CheckSupersedable(*supersedeID, oldScope, status, nf.Scope); err != nil {
+		// This comes after the INSERT, like the memory store's order: a bad
+		// scope is reported before the target.
+		if err := lockSupersedable(ctx, tx, nf.CompanyID, *supersedeID, nf.Scope); err != nil {
 			return nil, err
 		}
-		// The row is locked and active; the status guard is a backstop.
-		tag, err := tx.Exec(ctx, `
-			UPDATE facts
-			SET status = 'superseded', superseded_by = $1, updated_at = now()
-			WHERE id = $2 AND company_id = $3 AND status = 'active'
-		`, id, *supersedeID, nf.CompanyID)
-		if err != nil {
-			return nil, mapPGError(err)
+		if status == domain.StatusProposed {
+			_, err = tx.Exec(ctx, `UPDATE facts SET supersedes_fact_id = $1 WHERE id = $2`, *supersedeID, id)
+			err = mapPGError(err)
+		} else {
+			err = retire(ctx, tx, nf.CompanyID, *supersedeID, id)
 		}
-		if tag.RowsAffected() == 0 {
-			return nil, fmt.Errorf("supersedes_fact_id %s is not active: %w", *supersedeID, domain.ErrConflict)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -285,6 +274,113 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 		return nil, err
 	}
 	return s.GetFact(ctx, nf.CompanyID, id)
+}
+
+// lockSupersedable locks the fact id, so concurrent supersedes of it queue here
+// and only the first finds it still active, and checks that a fact in newScope
+// may supersede it.
+func lockSupersedable(ctx context.Context, tx pgx.Tx, companyID, id uuid.UUID, newScope domain.Scope) error {
+	var (
+		status                     domain.FactStatus
+		scopeType                  domain.ScopeType
+		teamID, unitID, functionID *uuid.UUID
+	)
+	err := tx.QueryRow(ctx, `
+		SELECT status, scope_type, team_id, unit_id, function_id
+		FROM facts WHERE id = $1 AND company_id = $2 FOR UPDATE
+	`, id, companyID).Scan(&status, &scopeType, &teamID, &unitID, &functionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("supersedes_fact_id %s: %w", id, domain.ErrNotFound)
+	}
+	if err != nil {
+		return mapPGError(err)
+	}
+	scope, err := domain.ScopeFromColumns(scopeType, teamID, unitID, functionID)
+	if err != nil {
+		return fmt.Errorf("fact %s: %w", id, err)
+	}
+	return store.CheckSupersedable(id, scope, status, newScope)
+}
+
+// retire marks a fact that lockSupersedable passed as superseded by newID.
+func retire(ctx context.Context, tx pgx.Tx, companyID, id, newID uuid.UUID) error {
+	// The row is locked and active; the status guard is a backstop.
+	tag, err := tx.Exec(ctx, `
+		UPDATE facts
+		SET status = 'superseded', superseded_by = $1, updated_at = now()
+		WHERE id = $2 AND company_id = $3 AND status = 'active'
+	`, newID, id, companyID)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("supersedes_fact_id %s is not active: %w", id, domain.ErrConflict)
+	}
+	return nil
+}
+
+func (s *Store) ReviewFact(ctx context.Context, companyID, id uuid.UUID, review store.Review) (*domain.Fact, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Lock the proposal, so the second of two reviews sees the first one's
+	// decision. It is locked before the fact it replaces, and nothing locks a
+	// proposal after an active fact, so reviews can't deadlock.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM facts WHERE id = $1 AND company_id = $2 FOR UPDATE`, id, companyID); err != nil {
+		return nil, mapPGError(err)
+	}
+	f, err := scanFact(tx.QueryRow(ctx, `SELECT `+factColumns+` FROM facts f `+factJoins+` WHERE f.id = $1 AND f.company_id = $2`, id, companyID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("fact %s: %w", id, domain.ErrNotFound)
+	}
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	// clock_timestamp, unlike now, is read after any wait for the lock.
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return nil, mapPGError(err)
+	}
+	expired := f.ExpiresAt != nil && !f.ExpiresAt.After(now)
+	if err := store.CheckReviewable(id, f.Status, expired, review.Approve); err != nil {
+		return nil, err
+	}
+	status := domain.StatusArchived
+	if review.Approve {
+		status = domain.StatusActive
+		if f.Supersedes != nil {
+			if err := lockSupersedable(ctx, tx, companyID, *f.Supersedes, f.Scope); err != nil {
+				return nil, fmt.Errorf("fact %s cannot be approved: %w", id, err)
+			}
+			if err := retire(ctx, tx, companyID, *f.Supersedes, id); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE facts
+		SET status = $1, reviewed_at = $2, reviewed_by_key = $3, updated_at = $2
+		WHERE id = $4
+	`, string(status), now, review.ByKey, id); err != nil {
+		return nil, mapPGError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.GetFact(ctx, companyID, id)
+}
+
+func (s *Store) ListProposals(ctx context.Context, companyID uuid.UUID, limit, offset int) ([]domain.Fact, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	return s.queryFacts(ctx, `SELECT `+factColumns+` FROM facts f `+factJoins+`
+		WHERE f.company_id = $1 AND f.status = 'proposed' AND (f.expires_at IS NULL OR f.expires_at > now())
+		ORDER BY f.created_at, f.id
+		LIMIT $2 OFFSET $3`, companyID, limit, max(offset, 0))
 }
 
 func (s *Store) GetFact(ctx context.Context, companyID, id uuid.UUID) (*domain.Fact, error) {
@@ -419,6 +515,11 @@ func (s *Store) ListFacts(ctx context.Context, filter store.ListFilter) ([]domai
 		ORDER BY f.created_at DESC, f.id
 		LIMIT $%d OFFSET $%d`,
 		factColumns, factJoins, strings.Join(conds, " AND "), len(args)-1, len(args))
+	return s.queryFacts(ctx, query, args...)
+}
+
+// queryFacts runs a query that selects factColumns.
+func (s *Store) queryFacts(ctx context.Context, query string, args ...any) ([]domain.Fact, error) {
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, mapPGError(err)
@@ -484,6 +585,13 @@ func searchSQL(params store.SearchQuery, exactMax int) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	status := params.Status
+	if status == "" {
+		status = domain.StatusActive
+	}
+	if !status.Valid() {
+		return "", nil, fmt.Errorf("invalid status %q: %w", status, domain.ErrInvalidInput)
+	}
 	limit, perScopeLimit := params.Limits()
 
 	args := []any{pgvector.NewVector(params.Query.Vector()), params.CompanyID, params.Query.Model(), perScopeLimit}
@@ -502,7 +610,7 @@ func searchSQL(params store.SearchQuery, exactMax int) (string, []any, error) {
 	ctes := make([]string, 0, 3*len(params.Scopes))
 	branches := make([]string, 0, len(params.Scopes))
 	for i, scope := range params.Scopes {
-		cond, err := visibleInScopeCond(scope, dim, tagsCond, &args)
+		cond, err := visibleInScopeCond(scope, status, dim, tagsCond, &args)
 		if err != nil {
 			return "", nil, err
 		}
@@ -553,25 +661,25 @@ func searchSQL(params store.SearchQuery, exactMax int) (string, []any, error) {
 	return query, args, nil
 }
 
-// visibleInScopeCond returns the WHERE condition for the visible facts in
-// exactly scope with the query's model and dimension. It expects $2 = company
+// visibleInScopeCond returns the WHERE condition for the unexpired facts in
+// exactly scope with the given valid status and the query's model and dimension. It expects $2 = company
 // ID and $3 = embedding model, and appends the scope's argument to args.
 //
-// The dimension is inlined as a literal (never a parameter) so the planner can
-// match the partial HNSW index's embedding_dim predicate even under generic
+// The status and dimension are inlined as literals (never parameters) so the
+// planner can match the partial HNSW index's predicate even under generic
 // cached plans; see ADR-0007.
-func visibleInScopeCond(scope domain.Scope, dim int, extraCond string, args *[]any) (string, error) {
+func visibleInScopeCond(scope domain.Scope, status domain.FactStatus, dim int, extraCond string, args *[]any) (string, error) {
 	scopeCond, err := scopeCondition(scope, args)
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf(`f.company_id = $2
-			  AND f.status = 'active'
+			  AND f.status = '%s'
 			  AND (f.expires_at IS NULL OR f.expires_at > now())
 			  AND f.embedding_model = $3
 			  AND f.embedding_dim = %d
 			  AND %s
-			  %s`, dim, scopeCond, extraCond), nil
+			  %s`, status, dim, scopeCond, extraCond), nil
 }
 
 // nearestSQL returns a SELECT of (id, scope_type, similarity) for the facts
@@ -665,6 +773,7 @@ func scanFactInto(row rowScanner, f *domain.Fact, extra ...any) error {
 		&confidence, &f.Status, &f.SupersededBy, &f.ExpiresAt,
 		&f.EmbeddingModel, &f.EmbeddingDim, &f.CreatedAt, &f.UpdatedAt,
 		&rawSources, &f.LastVerifiedAt, &f.LastVerifiedBy, &f.LastVerifiedAgent, &rawCommits,
+		&f.Supersedes, &f.ReviewedAt, &f.ReviewedByKey,
 	}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return err

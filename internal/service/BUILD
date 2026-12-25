@@ -3,6 +3,7 @@ go_library(
     srcs = [
         "access.go",
         "request.go",
+        "review.go",
         "service.go",
     ],
     visibility = [
@@ -25,6 +26,7 @@ go_test(
     name = "service_test",
     srcs = [
         "access_test.go",
+        "review_test.go",
         "service_property_test.go",
         "service_test.go",
     ],

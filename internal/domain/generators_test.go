@@ -87,8 +87,9 @@ func genFact() *rapid.Generator[Fact] {
 			SourceAgent:     rapid.String().Draw(t, "agent"),
 			CreatedBy:       rapid.String().Draw(t, "user"),
 			CreatedByKey:    rapid.String().Draw(t, "key"),
+			ReviewedByKey:   rapid.String().Draw(t, "reviewer"),
 			Confidence:      Confidence(rapid.Float32Range(0.01, 1).Draw(t, "confidence")),
-			Status:          rapid.SampledFrom([]FactStatus{StatusActive, StatusSuperseded, StatusArchived}).Draw(t, "status"),
+			Status:          rapid.SampledFrom([]FactStatus{StatusActive, StatusSuperseded, StatusArchived, StatusProposed}).Draw(t, "status"),
 			EmbeddingModel:  rapid.String().Draw(t, "model"),
 			EmbeddingDim:    rapid.IntRange(1, 4096).Draw(t, "dim"),
 			CreatedAt:       genTime().Draw(t, "created"),
@@ -104,6 +105,8 @@ func genFact() *rapid.Generator[Fact] {
 			}
 		}
 		f.SupersededBy = rapid.Ptr(genUUID(), true).Draw(t, "superseded by")
+		f.Supersedes = rapid.Ptr(genUUID(), true).Draw(t, "supersedes")
+		f.ReviewedAt = rapid.Ptr(genTime(), true).Draw(t, "reviewed at")
 		f.ExpiresAt = rapid.Ptr(genTime(), true).Draw(t, "expires at")
 		return f
 	})

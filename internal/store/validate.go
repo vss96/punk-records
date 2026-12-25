@@ -69,10 +69,26 @@ func CheckTeamUnit(teamSlug, teamUnitSlug, unitSlug string) error {
 
 // CheckArchivable returns the ErrConflict that ArchiveFact reports for a
 // superseded fact: it is already retired, and marking it archived would hide
-// that it was replaced. Archiving an archived fact again is allowed.
+// that it was replaced. A proposed fact is one too, since only a review records
+// who turned it down. Archiving an archived fact again is allowed.
 func CheckArchivable(id uuid.UUID, status domain.FactStatus) error {
 	if status == domain.StatusSuperseded {
 		return fmt.Errorf("fact %s is already superseded, so it cannot be archived; archive its replacement if that is obsolete too: %w", id, domain.ErrConflict)
+	}
+	if status == domain.StatusProposed {
+		return fmt.Errorf("fact %s waits for review, so it cannot be archived; reject it instead: %w", id, domain.ErrConflict)
+	}
+	return nil
+}
+
+// CheckReviewable returns the ErrConflict that ReviewFact reports for a fact
+// that isn't waiting for review, or for approving one that has expired.
+func CheckReviewable(id uuid.UUID, status domain.FactStatus, expired, approve bool) error {
+	if status != domain.StatusProposed {
+		return fmt.Errorf("fact %s is %s, not waiting for review: %w", id, status, domain.ErrConflict)
+	}
+	if expired && approve {
+		return fmt.Errorf("fact %s has expired, so it cannot be approved: %w", id, domain.ErrConflict)
 	}
 	return nil
 }

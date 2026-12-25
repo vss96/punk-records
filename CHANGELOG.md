@@ -6,7 +6,8 @@ Each release has a section here, headed by its tag. [The release workflow](https
 
 ### Added
 
-- **Keys for each team.** `punk keys create checkout-agents --team checkout` makes a key that can read all of the company's facts and change only that team's. A maintainer key can also change unit, function, and company facts, and an admin key can do everything. Facts record the name of the key they were written with. See [Give each team a key](https://vss96.github.io/punk-records/run-punkd#give-each-team-a-key) and [ADR-0021](https://github.com/vss96/punk-records/blob/v0.3.0/docs/adr/0021-team-keys-and-fact-review.md).
+- **Keys for each team.** `punk keys create checkout-agents --team checkout` makes a key that can read all of the company's facts and change only that team's. A maintainer key can also change unit, function, and company facts, which reach every team they apply to, and an admin key can do everything. Facts record the name of the key they were written with. See [Give each team a key](https://vss96.github.io/punk-records/run-punkd#give-each-team-a-key) and [ADR-0021](https://github.com/vss96/punk-records/blob/v0.3.0/docs/adr/0021-team-keys-and-fact-review.md).
+- **Review for wider facts.** A unit, function, or company fact stored with a member key is only proposed: searches leave it out until someone with a maintainer key approves it with `punk review`. See [Review wider facts](https://vss96.github.io/punk-records/run-punkd#review-wider-facts).
 - Facts that contain a Punk Records key are rejected, like those with other credentials.
 
 ### Changed
@@ -15,7 +16,7 @@ Each release has a section here, headed by its tag. [The release workflow](https
 
 ### Upgrading from v0.2.x
 
-Nothing changes until you create a key: `PUNK_API_KEY` still opens everything, and a `punkd` without it still runs without authentication. After you create one, `punkd` needs `PUNK_API_KEY` to start. It must be a key of its own, not one from `punk keys create`. Until the review step that ADR-0021 describes is released, a member key can't add unit, function, or company facts at all.
+Nothing changes until you create a key: `PUNK_API_KEY` still opens everything, and a `punkd` without it still runs without authentication. After you create one, `punkd` needs `PUNK_API_KEY` to start. It must be a key of its own, not one from `punk keys create`. Existing facts stay active.
 
 ## v0.2.1
 

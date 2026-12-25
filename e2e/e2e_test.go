@@ -304,12 +304,53 @@ func checkTeamKey(t *testing.T, ctx context.Context, baseURL string, admin *api.
 		if stored.Fact.CreatedByKey != keyName {
 			t.Fatalf("%s: fact written with a key = %+v, want key %s", name, stored, keyName)
 		}
-		for _, args := range []map[string]any{{"team": "refunds"}, {"scope_type": "company"}} {
-			args["content"] = "not allowed"
-			res, err := agent.CallTool(ctx, &mcp.CallToolParams{Name: "store_fact", Arguments: args})
-			if err != nil || !res.IsError {
-				t.Fatalf("%s: storing %v with a member key: got %+v, %v; want a tool error", name, args, res, err)
+		res, err := agent.CallTool(ctx, &mcp.CallToolParams{Name: "store_fact", Arguments: map[string]any{"content": "not allowed", "team": "refunds"}})
+		if err != nil || !res.IsError {
+			t.Fatalf("%s: storing another team's fact with a member key: got %+v, %v; want a tool error", name, res, err)
+		}
+
+		// A company fact is only found once someone has approved it.
+		var proposed struct {
+			Fact struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+			} `json:"fact"`
+		}
+		content := "Deploys freeze in December, says " + name
+		call(t, ctx, agent, "store_fact", map[string]any{"content": content, "scope_type": "company"}, &proposed)
+		if proposed.Fact.Status != "proposed" {
+			t.Fatalf("%s: company fact from a member key = %+v, want it proposed", name, proposed)
+		}
+		found := func() bool {
+			t.Helper()
+			var out struct {
+				Results []struct {
+					Fact struct {
+						ID string `json:"id"`
+					} `json:"fact"`
+				} `json:"results"`
 			}
+			call(t, ctx, agent, "search_facts", map[string]any{"query": content}, &out)
+			for _, r := range out.Results {
+				if r.Fact.ID == proposed.Fact.ID {
+					return true
+				}
+			}
+			return false
+		}
+		if found() {
+			t.Fatalf("%s: search finds a fact nobody has approved", name)
+		}
+		caller := domain.CallerContext{CompanySlug: company}
+		waiting, err := admin.ListProposals(ctx, domain.ListProposalsInput{Context: caller})
+		if err != nil || len(waiting) != 1 || waiting[0].ID.String() != proposed.Fact.ID {
+			t.Fatalf("%s: ListProposals = %+v, %v", name, waiting, err)
+		}
+		if _, err := admin.ApproveFact(ctx, caller, waiting[0].ID); err != nil {
+			t.Fatalf("%s: ApproveFact: %v", name, err)
+		}
+		if !found() {
+			t.Fatalf("%s: search doesn't find an approved fact", name)
 		}
 	}
 

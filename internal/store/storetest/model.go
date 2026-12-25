@@ -160,6 +160,71 @@ func runModel(t *rapid.T, st store.Store) {
 			old.fact.SupersededBy = &f.ID
 			m.add(*f, nf.Embedding)
 		},
+		"propose": func(t *rapid.T) {
+			nf := drawNewFact(t)
+			var replaces *uuid.UUID
+			if len(m.facts) > 0 && rapid.Bool().Draw(t, "replaces one?") {
+				old := pickFact(t)
+				nf.Scope = old.fact.Scope
+				replaces = &old.fact.ID
+				if old.fact.Status != domain.StatusActive {
+					if _, err := st.ProposeFact(ctx, nf, replaces); !errors.Is(err, domain.ErrConflict) {
+						t.Fatalf("proposing to replace %s fact %s: want ErrConflict, got %v", old.fact.Status, old.fact.ID, err)
+					}
+					return
+				}
+			}
+			f, err := st.ProposeFact(ctx, nf, replaces)
+			if err != nil {
+				t.Fatalf("ProposeFact: %v", err)
+			}
+			if f.Status != domain.StatusProposed || !sameID(f.Supersedes, replaces) {
+				t.Fatalf("ProposeFact replacing %v: got %+v", replaces, f)
+			}
+			m.add(*f, nf.Embedding)
+		},
+		"review": func(t *rapid.T) {
+			f := pickFact(t)
+			approve := rapid.Bool().Draw(t, "approve?")
+			var old *modelFact
+			if f.fact.Supersedes != nil {
+				old = m.find(*f.fact.Supersedes)
+			}
+			expired := f.fact.ExpiresAt != nil && !f.fact.ExpiresAt.After(time.Now())
+			allowed := f.fact.Status == domain.StatusProposed &&
+				(!approve || !expired && (old == nil || old.fact.Status == domain.StatusActive))
+			got, err := st.ReviewFact(ctx, o.company.ID, f.fact.ID, store.Review{Approve: approve, ByKey: "lead"})
+			if !allowed {
+				if !errors.Is(err, domain.ErrConflict) {
+					t.Fatalf("review (approve=%v) of %+v: want ErrConflict, got %v", approve, f.fact, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ReviewFact: %v", err)
+			}
+			f.fact.Status = domain.StatusArchived
+			if approve {
+				f.fact.Status = domain.StatusActive
+				if old != nil {
+					old.fact.Status = domain.StatusSuperseded
+					old.fact.SupersededBy = &f.fact.ID
+				}
+			}
+			if got.Status != f.fact.Status || got.ReviewedAt == nil || got.ReviewedByKey != "lead" {
+				t.Fatalf("ReviewFact (approve=%v): got %+v", approve, got)
+			}
+		},
+		"list proposals": func(t *rapid.T) {
+			limit, offset := rapid.IntRange(0, 8).Draw(t, "limit"), rapid.IntRange(0, 3).Draw(t, "offset")
+			got, err := st.ListProposals(ctx, o.company.ID, limit, offset)
+			if err != nil {
+				t.Fatalf("ListProposals: %v", err)
+			}
+			if want := m.proposals(limit, offset); !slices.Equal(ids(got), ids(want)) {
+				t.Fatalf("ListProposals(%d, %d): got %v, want %v", limit, offset, ids(got), ids(want))
+			}
+		},
 		"supersede unknown": func(t *rapid.T) {
 			missing := uuid.New()
 			if _, err := st.InsertFact(ctx, drawNewFact(t), &missing); !errors.Is(err, domain.ErrNotFound) {
@@ -169,10 +234,10 @@ func runModel(t *rapid.T, st store.Store) {
 		"archive": func(t *rapid.T) {
 			f := pickFact(t)
 			err := st.ArchiveFact(ctx, o.company.ID, f.fact.ID)
-			if f.fact.Status == domain.StatusSuperseded {
-				// Already retired, and its trail must stay intact.
+			if f.fact.Status == domain.StatusSuperseded || f.fact.Status == domain.StatusProposed {
+				// Already retired, and its trail must stay intact; or up for review.
 				if !errors.Is(err, domain.ErrConflict) {
-					t.Fatalf("archiving superseded fact %s: want ErrConflict, got %v", f.fact.ID, err)
+					t.Fatalf("archiving %s fact %s: want ErrConflict, got %v", f.fact.Status, f.fact.ID, err)
 				}
 				return
 			}
@@ -215,6 +280,12 @@ func runModel(t *rapid.T, st store.Store) {
 			if err := st.ArchiveFact(ctx, otherCo.ID, f.fact.ID); !errors.Is(err, domain.ErrNotFound) {
 				t.Fatalf("ArchiveFact from another company: want ErrNotFound, got %v", err)
 			}
+			if _, err := st.ReviewFact(ctx, otherCo.ID, f.fact.ID, store.Review{Approve: true}); !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("ReviewFact from another company: want ErrNotFound, got %v", err)
+			}
+			if got, err := st.ListProposals(ctx, otherCo.ID, 0, 0); err != nil || len(got) != 0 {
+				t.Fatalf("ListProposals of another company: got %v, %v", ids(got), err)
+			}
 		},
 		"list": func(t *rapid.T) {
 			filter := store.ListFilter{
@@ -246,12 +317,15 @@ func runModel(t *rapid.T, st store.Store) {
 				rapid.SampledFrom(thresholds).Draw(t, "min similarity"),
 				rapid.IntRange(1, 6).Draw(t, "limit"),
 			)
+			if rapid.Bool().Draw(t, "proposals?") {
+				q.Status = domain.StatusProposed
+			}
 			got, err := st.Search(ctx, q)
 			if err != nil {
 				t.Fatalf("Search (similar in scope): %v", err)
 			}
 			one := func(domain.ScopeType) float64 { return 1 }
-			m.checkRanked(t, got, q.Scopes, one, 1, q.Query, nil, q.MinSimilarity, q.PerScopeLimit, q.Limit)
+			m.checkRanked(t, got, q.Status, q.Scopes, one, 1, q.Query, nil, q.MinSimilarity, q.PerScopeLimit, q.Limit)
 		},
 		"search": func(t *rapid.T) {
 			all := make([]domain.Scope, 0, len(o.scopes()))
@@ -275,7 +349,7 @@ func runModel(t *rapid.T, st store.Store) {
 			if err != nil {
 				t.Fatalf("Search: %v", err)
 			}
-			m.checkRanked(t, got, q.Scopes, q.Weights.WeightFor, q.UnverifiedWeight, q.Query, q.Tags, q.MinSimilarity, q.PerScopeLimit, q.Limit)
+			m.checkRanked(t, got, q.Status, q.Scopes, q.Weights.WeightFor, q.UnverifiedWeight, q.Query, q.Tags, q.MinSimilarity, q.PerScopeLimit, q.Limit)
 		},
 	})
 }
@@ -285,7 +359,42 @@ func (m *model) add(f domain.Fact, emb domain.Embedding) {
 }
 
 func (m *model) visible(f domain.Fact, now time.Time) bool {
-	return f.Status == domain.StatusActive && (f.ExpiresAt == nil || f.ExpiresAt.After(now))
+	return unexpiredWith(f, domain.StatusActive, now)
+}
+
+func unexpiredWith(f domain.Fact, status domain.FactStatus, now time.Time) bool {
+	return f.Status == status && (f.ExpiresAt == nil || f.ExpiresAt.After(now))
+}
+
+func (m *model) find(id uuid.UUID) *modelFact {
+	for _, mf := range m.facts {
+		if mf.fact.ID == id {
+			return mf
+		}
+	}
+	return nil
+}
+
+// proposals is ListProposals by brute force: oldest first, ties by ID.
+func (m *model) proposals(limit, offset int) []domain.Fact {
+	now := time.Now()
+	var out []domain.Fact
+	for _, mf := range m.facts {
+		if unexpiredWith(mf.fact, domain.StatusProposed, now) {
+			out = append(out, mf.fact)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		return bytes.Compare(out[i].ID[:], out[j].ID[:]) < 0
+	})
+	if limit <= 0 {
+		limit = 50
+	}
+	out = out[min(offset, len(out)):]
+	return out[:min(limit, len(out))]
 }
 
 // list is ListFacts by brute force: newest first, ties by ID.
@@ -320,9 +429,12 @@ func (m *model) list(filter store.ListFilter) []domain.Fact {
 // scope's K-th best may stand in for one another. If some of those are verified
 // and some aren't, the scores depend on which ones do, so each score is checked
 // against the lowest and highest possible.
-func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, scopes []domain.Scope, weightFor func(domain.ScopeType) float64, unverifiedWeight float64,
+func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, status domain.FactStatus, scopes []domain.Scope, weightFor func(domain.ScopeType) float64, unverifiedWeight float64,
 	query domain.Embedding, tags []string, minSim float64, perScope, limit int) {
 	t.Helper()
+	if status == "" {
+		status = domain.StatusActive
+	}
 	now := time.Now()
 	type candidate struct {
 		fact domain.Fact
@@ -340,7 +452,7 @@ func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, scopes []domain
 		var cands []candidate
 		for _, mf := range m.facts {
 			f := mf.fact
-			if !m.visible(f, now) || f.Scope != scope || !mf.emb.Comparable(query) || !hasAll(f.Tags, tags) {
+			if !unexpiredWith(f, status, now) || f.Scope != scope || !mf.emb.Comparable(query) || !hasAll(f.Tags, tags) {
 				continue
 			}
 			if sim := mf.emb.CosineSimilarity(query); sim >= minSim {
@@ -405,7 +517,7 @@ func (m *model) checkRanked(t *rapid.T, got []domain.ScoredFact, scopes []domain
 			t.Fatalf("result %d: ranked below a lower score; got %v", i, scoredIDs(got))
 		case r.FinalScore < lowest[i]-eps || r.FinalScore > highest[i]+eps:
 			t.Fatalf("result %d: score %.6f, want %.6f to %.6f (all: %v)", i, r.FinalScore, lowest[i], highest[i], scoredIDs(got))
-		case r.Fact.Status != domain.StatusActive || r.Fact.ScopeSlug != m.slugOf[r.Fact.Scope]:
+		case r.Fact.Status != status || r.Fact.ScopeSlug != m.slugOf[r.Fact.Scope]:
 			t.Fatalf("result %d: fact %+v", i, r.Fact)
 		}
 		seen[r.Fact.ID] = true

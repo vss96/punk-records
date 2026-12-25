@@ -12,6 +12,7 @@ go install github.com/vss96/punk-records/cmd/punk@latest
 | [`punk init`](#init) | Print MCP config for a client |
 | [`punk org apply`, `punk org show`](#org) | Create or inspect the org hierarchy |
 | [`punk keys`](#keys) | Create, list, and revoke API keys |
+| [`punk review`](#review) | List, approve, and reject facts that wait for review |
 | [`punk search`](#search) | Search facts |
 | [`punk store`](#store) | Store a fact |
 | [`punk list`](#list-and-archive) | List the active facts in one scope |
@@ -86,6 +87,16 @@ punk keys revoke checkout-agents
 
 These need `punkd`'s own `PUNK_API_KEY` or an admin key. `create` prints the secret alone on stdout, once, so you can pipe it into a secret store. A name is up to 63 lowercase letters, digits, `.`, `_`, or `-`, and is never free again, even after `revoke`. `--json` works with all three. [Who can do what](run-punkd.md#who-can-do-what) explains the roles.
 
+## review
+
+```bash
+punk review list
+punk review approve <fact-id>
+punk review reject <fact-id>
+```
+
+`list` shows the unit, function, and company facts that member keys proposed, across the company, with the text of any fact each would replace. It takes `--limit` (default 50) and `--offset`. `approve` and `reject` need a maintainer or admin key. All three take `--json`. See [Review wider facts](run-punkd.md#review-wider-facts).
+
 ## search
 
 ```bash
@@ -156,6 +167,8 @@ punk import -f backup.jsonl
 ```
 
 `export` writes the active facts of one scope (your team, or `--scope`), or of the whole company with `--all-scopes`. `import` reads JSONL, JSON, or YAML, from a file or from stdin with `-f -`.
+
+With a member key, unit, function, and company facts wait for [review](#review); the summary counts them separately.
 
 Near-duplicates are skipped by default, so importing a file twice is safe. Change that with `--dedup allow` or `--dedup supersede`.
 

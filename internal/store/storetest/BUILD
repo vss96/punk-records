@@ -4,6 +4,7 @@ go_library(
         "keys_contract.go",
         "model.go",
         "org_contract.go",
+        "review_contract.go",
         "storetest.go",
     ],
     visibility = [

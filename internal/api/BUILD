@@ -3,6 +3,7 @@ go_library(
     srcs = [
         "auth.go",
         "client.go",
+        "review.go",
         "server.go",
     ],
     visibility = [

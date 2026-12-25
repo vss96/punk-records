@@ -170,8 +170,14 @@ func (p Principal) CheckAdmin() error {
 	return nil
 }
 
-// CheckChange reports ErrForbidden unless p may add, supersede, or archive
-// facts in scope, which must be in a company Confine let p act in.
+// MustPropose reports whether a fact p stores in scope waits for review: a
+// member's fact for more than one team does.
+func (p Principal) MustPropose(scope Scope) bool {
+	return p.Role == RoleMember && scope.Type() != ScopeTeam
+}
+
+// CheckChange reports ErrForbidden unless p may add, supersede, archive, or
+// review facts in scope, which must be in a company Confine let p act in.
 func (p Principal) CheckChange(scope Scope) error {
 	switch p.Role {
 	case RoleAdmin:
@@ -184,7 +190,7 @@ func (p Principal) CheckChange(scope Scope) error {
 		return p.checkOwnTeam(scope)
 	}
 	if p.Role != RoleMaintainer {
-		return fmt.Errorf("key %q is a member key, so it can only change its own team's facts; a %s fact needs a maintainer key: %w", p.KeyName, scope.Type(), ErrForbidden)
+		return fmt.Errorf("key %q is a member key, so it can't change or review a %s fact; that needs a maintainer key: %w", p.KeyName, scope.Type(), ErrForbidden)
 	}
 	return nil
 }
