@@ -187,7 +187,7 @@ func parseSourceFlag(raw string) (domain.Source, error) {
 	raw = strings.TrimSpace(raw)
 	// Sources can't be changed after the store, so don't guess.
 	if ambiguousSource.MatchString(raw) {
-		return domain.Source{}, errors.New(`could be a file or a URL: for a file, leave out "https://"; for a URL, write the last "@" as "%40"`)
+		return domain.Source{}, errors.New(`could be a file or a URL: for a file, start with the host, such as github.com/acme/app:internal/db.go@<full commit ID>; for a URL, write the last "@" as "%40"`)
 	}
 	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
 		return domain.Source{URL: raw}, nil

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -246,6 +247,9 @@ func TestVerifyInTreelessClone(t *testing.T) {
 
 	t.Run("git", func(t *testing.T) { checkTreelessClone(t, clone, first, second) })
 	t.Run("git that ignores GIT_NO_LAZY_FETCH", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the stand-in for git is a shell script")
+		}
 		git, err := exec.LookPath("git")
 		if err != nil {
 			t.Fatal(err)
