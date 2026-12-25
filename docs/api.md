@@ -52,7 +52,7 @@ A fact may cite the evidence it is based on. Each source is one of:
 - a file: `repo` (a Git remote that names its host, stored as `host/path`, so `git@github.com:acme/app.git` becomes `github.com/acme/app`), `path` (relative to the repository root, without `..`), and `commit` (the full 40- or 64-digit ID of a commit where the file supports the fact);
 - a `url`: `http` or `https`, without a user name or password.
 
-Each field is at most 1024 bytes. `punkd` never opens a source or checks that it exists, and a fact's sources can't be changed after it is stored. They are what the author claimed: quote a stored path before using it in a shell. See [ADR-0017](adr/0017-fact-sources-and-verification.md).
+Each field is at most 1024 bytes. `punkd` never opens a source or checks that it exists, and a fact's sources can't be changed after it is stored. They are what the author claimed: quote a stored path before using it in a shell.
 
 ### Secrets
 
@@ -73,7 +73,7 @@ A fact whose `content`, `summary`, `tags`, `sources`, or `metadata` (keys and st
 
 A prefix counts only with a body of realistic length, and samples such as `AKIAIOSFODNN7EXAMPLE` or `ghp_xxxxxxxx...` pass. A URL password passes when every host is loopback or reserved for documentation (`localhost`, `127.0.0.1`, `example.com`, `*.test`), or when the password is a placeholder (`$DB_PASSWORD`, `<password>`, `****`, `password`).
 
-This catches accidents, not every secret: a bare password, an AWS secret access key without its ID, or a JWT is not recognised. See [ADR-0015](adr/0015-reject-secrets-on-store.md).
+This catches accidents, not every secret: a bare password, an AWS secret access key without its ID, or a JWT is not recognised.
 
 ---
 

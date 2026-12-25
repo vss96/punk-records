@@ -14,7 +14,7 @@ company (e.g. "acme")                         [weight: 0.78]
 ```
 
 - **Tree + Cross-Cutting Axis**: Every `team` belongs to one `unit` under a `company`. Passing a `team` automatically resolves its parent `unit`. `function` (`engineering`, `product`, `ops`, etc.) cuts across units inside the same `company`.
-- **Weighted Upward Cascade (default)**: Searching checks every scope along the caller's path (`team`, `unit`, `function`, `company`), runs a per-scope top-K vector search so large company corpora never crowd out team facts, and ranks by `cosine_similarity * scope_weight`.
+- **Weighted Upward Cascade (default)**: Searching checks every scope along the caller's path (`team`, `unit`, `function`, `company`), runs a per-scope top-K vector search so large company corpora never crowd out team facts, and ranks by `cosine_similarity * scope_weight * verification_weight`, where a fact nobody has verified weighs `0.95`.
 - **Team-Only Mode**: Set `team_only: true` on search requests (or `POST /api/v1/facts/search`) to restrict strictly to the caller's team.
 
 ## Components
@@ -53,7 +53,7 @@ This pulls `nomic-embed-text` into Ollama automatically and exposes `punkd` on `
    export PUNK_COMPANY=acme PUNK_TEAM=checkout PUNK_FUNCTION=engineering
    go run ./cmd/punk import -f examples/facts.jsonl
    go run ./cmd/punk doctor
-   go run ./cmd/punk search "postgres connection pool limit"
+   go run ./cmd/punk search "how many pgxpool connections per pod"
    ```
 
 4. **Generate MCP client config**:
@@ -72,32 +72,11 @@ This pulls `nomic-embed-text` into Ollama automatically and exposes `punkd` on `
 
 Override defaults with `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS`. Note: facts are matched only against embeddings created with the same `embedding_model` and `embedding_dim`.
 
-With Ollama, models trained with retrieval prompts (`nomic-embed-text`, `nomic-embed-text-v2-moe`, `embeddinggemma`, `qwen3-embedding`, `mxbai-embed-large`, `snowflake-arctic-embed`, `snowflake-arctic-embed2`) get their query and document prompts added, and their facts are stored under the model name plus `+prompts-v1` (for example `nomic-embed-text+prompts-v1`). **Upgrading from an earlier release with facts already stored under one of those models?** Set `OLLAMA_TASK_PROMPTS=false` to keep them searchable and deduplicated. See [ADR-0013](docs/adr/0013-ollama-task-prompts-and-prompted-model-labels.md).
-
-### Local Embedding Performance (Ollama, CPU only)
-
-Measured with Ollama 0.40.22 on a 4 vCPU Xeon @ 2.1 GHz with 15 GB RAM and no GPU. Each text was sent as its own `/api/embed` request, which is how `punkd` calls Ollama. Latencies are median / p95 in milliseconds.
-
-| Model | Size | Dim | Cold load | Query (~5 tokens) | Fact (~60 tokens) | Long (~480 tokens) | Throughput |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `all-minilm` | 45 MB | 384 | 0.27 s | 7 / 11 | 13 / 17 | 35 / 39 | ~75 texts/s |
-| `snowflake-arctic-embed:s` | 67 MB | 384 | 0.27 s | 9 / 12 | 20 / 23 | 138 / 153 | ~42 texts/s |
-| `nomic-embed-text` (default) | 274 MB | 768 | 0.54 s | 27 / 37 | 88 / 98 | 615 / 634 | ~10 texts/s |
-| `embeddinggemma` | 621 MB | 768 | 1.07 s | 27 / 35 | 85 / 93 | 596 / 613 | ~10 texts/s |
-| `qwen3-embedding:0.6b` | 639 MB | 1024 | 1.33 s | 28 / 38 | 103 / 112 | 836 / 881 | ~9 texts/s |
-| `mxbai-embed-large` | 669 MB | 1024 | 0.85 s | 62 / 73 | 202 / 237 | 1356 / 1483 | ~4.7 texts/s |
-| `bge-m3` | 1.2 GB | 1024 | 2.11 s | 62 / 78 | 239 / 263 | 1567 / 1661 | ~4.5 texts/s |
-
-- **End to end with the default model:** `punkd` (in-memory store, `nomic-embed-text`) took 65–80 ms to store a fact and 30–43 ms to search.
-- **Cold load:** the first request after Ollama unloads an idle model (5 minutes by default) adds the cold-load time. Set `OLLAMA_KEEP_ALIVE` on the Ollama server to keep the model loaded.
-- **Bulk imports:** this is the slow case on CPU. 10,000 facts take about 17 minutes with `nomic-embed-text` and about 2 minutes with `all-minilm`.
-- **Batching:** on CPU, sending 64 texts in one request was no faster than 4 concurrent single-text callers.
-- **Other hardware:** machines with a GPU or Apple Silicon should be faster. These numbers were measured on CPU only.
-- **Licenses:** Ollama models are free to pull and run locally, but each keeps its own license. `embeddinggemma` is under the Gemma Terms of Use; the others listed are Apache 2.0 or MIT.
+See [Embedding providers](docs/embeddings.md) for Ollama task prompts (read it before upgrading a deployment that uses Ollama) and CPU benchmarks.
 
 ## MCP Client Configuration
 
-Download prebuilt `punk-mcp`, `punk`, and `punkd` archives from [GitHub Releases](https://github.com/vss96/punk-records/releases), install onto your `PATH` via Go, or build locally into `./bin/`:
+Install onto your `PATH` via Go, or build locally into `./bin/`. Tagged versions also attach prebuilt archives to [GitHub Releases](https://github.com/vss96/punk-records/releases).
 ```bash
 go install github.com/vss96/punk-records/cmd/punk-mcp@latest
 go install github.com/vss96/punk-records/cmd/punk@latest
@@ -107,65 +86,12 @@ make build
 
 Both `punkd` and `punk-mcp` send built-in MCP server `instructions` and tool annotations (`readOnlyHint` on `search_facts`, `list_facts`, `get_fact`, and `get_org_hierarchy`), so clients can auto-approve memory lookups and guide agents without extra prompting.
 
-### Claude Code
+Print the config for your client, filled in from your `PUNK_*` variables:
 ```bash
-# Stdio via punk-mcp
-claude mcp add punk-records \
-  -e PUNK_URL=http://localhost:8080 \
-  -e PUNK_COMPANY=acme \
-  -e PUNK_TEAM=checkout \
-  -e PUNK_FUNCTION=engineering \
-  -e PUNK_USER=alice \
-  -- punk-mcp
-
-# Or Streamable HTTP directly against punkd
-claude mcp add --transport http punk-records http://localhost:8080/mcp \
-  -H "X-Punk-Company: acme" \
-  -H "X-Punk-Team: checkout" \
-  -H "X-Punk-Function: engineering"
+punk init --client claude   # or: cursor, vscode, codex, http
 ```
 
-### Cursor / Antigravity / Generic Stdio (`punk-mcp`)
-Add to `.cursor/mcp.json` (or your MCP client config):
-```json
-{
-  "mcpServers": {
-    "punk-records": {
-      "command": "punk-mcp",
-      "env": {
-        "PUNK_URL": "http://localhost:8080",
-        "PUNK_COMPANY": "acme",
-        "PUNK_TEAM": "checkout",
-        "PUNK_FUNCTION": "engineering",
-        "PUNK_USER": "alice"
-      }
-    }
-  }
-}
-```
-
-### VS Code (`.vscode/mcp.json`)
-```json
-{
-  "servers": {
-    "punk-records": {
-      "type": "stdio",
-      "command": "punk-mcp",
-      "env": {
-        "PUNK_URL": "http://localhost:8080",
-        "PUNK_COMPANY": "acme",
-        "PUNK_TEAM": "checkout",
-        "PUNK_FUNCTION": "engineering"
-      }
-    }
-  }
-}
-```
-
-### Streamable HTTP (`/mcp` on `punkd`)
-Point an HTTP-capable MCP client at `http://localhost:8080/mcp` and pass optional headers:
-- `Authorization: Bearer <PUNK_API_KEY>` (when `PUNK_API_KEY` is set)
-- `X-Punk-Company`, `X-Punk-Team`, `X-Punk-Unit`, `X-Punk-Function`, `X-Punk-User`, `X-Punk-Session-ID`, `X-Punk-Agent`
+[Connect agents](docs/connect-agents.md) has ready-made configs for Claude Code, Cursor, VS Code, Codex, and Streamable HTTP.
 
 ### Exposed MCP Tools
 - `search_facts` *(read-only)*: Weighted upward cascade across `team > unit > function > company` (or `team_only: true`).
@@ -207,13 +133,22 @@ Before tagging, add a `## v1.2.3` section to [the changelog](CHANGELOG.md); it b
 
 ## Documentation & ADRs
 
-These pages are also published at <https://vss96.github.io/punk-records/>. To preview the site, with Node.js 22 or newer: `cd website && npm ci && npm run build && npm run preview`.
+The user docs are published at <https://vss96.github.io/punk-records/>. To preview the site, with Node.js 22 or newer: `cd website && npm ci && npm run build && npm run preview`.
 
-- [Using Punk Records](docs/guide.md): running `punkd`, modelling your org, connecting agents, and using the tools well
+**Using Punk Records**
+
+- [Getting started](docs/getting-started.md)
+- [Concepts](docs/concepts.md)
+- [Run punkd](docs/run-punkd.md), [Embedding providers](docs/embeddings.md), and [Model your org](docs/model-your-org.md)
+- [Connect agents](docs/connect-agents.md) and [Using the tools well](docs/guide.md)
+- [CLI](docs/cli.md) and [HTTP & MCP API](docs/api.md) reference
+- [Architecture](docs/architecture.md)
+- [Troubleshooting](docs/troubleshooting.md)
+
+**Working on Punk Records** (not on the site)
+
 - [Testing](docs/testing.md)
 - [Domain Context & Invariants](CONTEXT.md)
-- [Architecture Overview](docs/architecture.md)
-- [HTTP & MCP API Reference](docs/api.md)
 - [Architecture Decision Records (ADRs)](docs/adr/README.md)
 
 ## License
