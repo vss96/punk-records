@@ -15,14 +15,14 @@
 {{- end }}
 
 {{- define "punk-records.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "punk-records.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/name: {{ include "punk-records.name" . | quote }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end }}
 
 {{- define "punk-records.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{ include "punk-records.selectorLabels" . }}
-app.kubernetes.io/version: {{ .Values.image.tag | default .Chart.AppVersion | regexFind "^[^@]*" | trunc 63 | quote }}
+app.kubernetes.io/version: {{ .Values.image.tag | default .Chart.AppVersion | regexFind "^[^@]*" | trunc 63 | trimAll "-_." | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
@@ -37,10 +37,10 @@ Takes a dict of root, existingSecret, and key (the key in the chart's Secret).
 {{- define "punk-records.secretKeyRef" -}}
 secretKeyRef:
   {{- if .existingSecret.name }}
-  name: {{ .existingSecret.name }}
-  key: {{ .existingSecret.key }}
+  name: {{ .existingSecret.name | quote }}
+  key: {{ .existingSecret.key | quote }}
   {{- else }}
-  name: {{ include "punk-records.fullname" .root }}
+  name: {{ include "punk-records.fullname" .root | quote }}
   key: {{ .key }}
   {{- end }}
 {{- end }}

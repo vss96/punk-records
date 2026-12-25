@@ -3,7 +3,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ $fullname }}
+  name: {{ $fullname | quote }}
   labels:
     {{- include "punk-records.labels" . | nindent 4 }}
     app.kubernetes.io/component: punkd

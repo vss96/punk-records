@@ -45,4 +45,11 @@ pinned="$(render "${bundled[@]}" --set image.tag=1.2.3@sha256:abc)"
 grep -qF 'image: ghcr.io/vss96/punk-records:1.2.3@sha256:abc' <<<"$pinned"
 grep -qF 'app.kubernetes.io/version: "1.2.3"' <<<"$pinned"
 
+# Names that YAML would read as numbers or booleans stay strings.
+numeric="$(render "${external[@]}" --set-string 'fullnameOverride=123,auth.existingSecret.name=456,ingress.className=true,ingress.tlsSecretName=789')"
+if grep -nE '(name|Name|key): (123|456|true|789)$' <<<"$numeric"; then
+  echo "the names above are not quoted" >&2
+  exit 1
+fi
+
 echo "chart checks passed"

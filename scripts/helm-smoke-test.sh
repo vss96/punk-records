@@ -38,7 +38,12 @@ deploy() {
 # Forwards a free local port to punkd and sets base to its address. A forward
 # stays with one pod, so call it again after that pod is replaced.
 connect() {
-  [ -z "$forward" ] || kill "$forward" 2>/dev/null || true
+  if [ -n "$forward" ]; then
+    kill "$forward" 2>/dev/null || true
+    wait "$forward" 2>/dev/null || true
+  fi
+  # Emptied first, so that the loop below can't read the previous address.
+  : >"$workdir/forward"
   kubectl port-forward svc/punk-records :8080 >"$workdir/forward" &
   forward=$!
   for _ in $(seq 30); do

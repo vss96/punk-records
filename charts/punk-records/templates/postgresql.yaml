@@ -3,7 +3,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ $name }}
+  name: {{ $name | quote }}
   labels:
     {{- include "punk-records.labels" . | nindent 4 }}
     app.kubernetes.io/component: postgresql
@@ -20,12 +20,12 @@ spec:
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: {{ $name }}
+  name: {{ $name | quote }}
   labels:
     {{- include "punk-records.labels" . | nindent 4 }}
     app.kubernetes.io/component: postgresql
 spec:
-  serviceName: {{ $name }}
+  serviceName: {{ $name | quote }}
   replicas: 1
   selector:
     matchLabels:
@@ -114,7 +114,7 @@ spec:
       spec:
         accessModes: ["ReadWriteOnce"]
         {{- with .Values.postgresql.storage.className }}
-        storageClassName: {{ . }}
+        storageClassName: {{ . | quote }}
         {{- end }}
         resources:
           requests:
