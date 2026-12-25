@@ -1,0 +1,77 @@
+{{- define "punk-records.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* Cut to 52 characters, so that "-postgresql" still fits in 63. */}}
+{{- define "punk-records.fullname" -}}
+{{- $name := default .Chart.Name .Values.nameOverride }}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 52 | trimSuffix "-" }}
+{{- else if contains $name .Release.Name }}
+{{- .Release.Name | trunc 52 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-%s" .Release.Name $name | trunc 52 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+
+{{- define "punk-records.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "punk-records.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{- define "punk-records.labels" -}}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+{{ include "punk-records.selectorLabels" . }}
+app.kubernetes.io/version: {{ .Values.image.tag | default .Chart.AppVersion | trunc 63 | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{- define "punk-records.image" -}}
+{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+{{- end }}
+
+{{/*
+A secretKeyRef to the user's own Secret if they named one, else to the chart's.
+Takes a dict of root, existingSecret, and key (the key in the chart's Secret).
+*/}}
+{{- define "punk-records.secretKeyRef" -}}
+secretKeyRef:
+  {{- if .existingSecret.name }}
+  name: {{ .existingSecret.name }}
+  key: {{ .existingSecret.key }}
+  {{- else }}
+  name: {{ include "punk-records.fullname" .root }}
+  key: {{ .key }}
+  {{- end }}
+{{- end }}
+
+{{/* Stops an install that punkd would refuse to start with, or that would lose data. */}}
+{{- define "punk-records.validate" -}}
+{{- if not (or .Values.auth.apiKey .Values.auth.existingSecret.name) }}
+{{- fail "Set auth.apiKey (for example, to the output of \"openssl rand -hex 32\") or auth.existingSecret.name" }}
+{{- end }}
+{{- $external := or .Values.database.url .Values.database.existingSecret.name }}
+{{- if .Values.postgresql.enabled }}
+{{- if $external }}
+{{- fail "Set either postgresql.enabled or database, not both" }}
+{{- end }}
+{{- if not (or .Values.postgresql.password .Values.postgresql.existingSecret.name) }}
+{{- fail "Set postgresql.password or postgresql.existingSecret.name" }}
+{{- end }}
+{{- else if not $external }}
+{{- fail "Set database.url or database.existingSecret.name to use your own PostgreSQL with pgvector, or postgresql.enabled=true to run one here" }}
+{{- end }}
+{{- $provider := .Values.embedding.provider }}
+{{- if not $provider }}
+{{- fail "Set embedding.provider to openai, gemini, ollama, or localhash (for trials). Changing it later hides the facts already stored" }}
+{{- end }}
+{{- if and (has $provider (list "openai" "gemini")) (not (or .Values.embedding.apiKey .Values.embedding.existingSecret.name)) }}
+{{- fail (printf "Set embedding.apiKey or embedding.existingSecret.name for %s" $provider) }}
+{{- end }}
+{{- if and (eq $provider "ollama") (not .Values.embedding.baseURL) }}
+{{- fail "Set embedding.baseURL to the address of your Ollama server" }}
+{{- end }}
+{{- if and .Values.httpRoute.enabled (not .Values.httpRoute.parentRefs) }}
+{{- fail "Set httpRoute.parentRefs to the Gateway to attach to" }}
+{{- end }}
+{{- end }}

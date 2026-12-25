@@ -1,0 +1,13 @@
+# Inline secrets, Ollama, and the Gateway API.
+auth:
+  apiKey: ci-api-key
+database:
+  url: postgres://user:password@db.example.com:5432/punk?sslmode=require
+embedding:
+  provider: ollama
+  baseURL: http://ollama.ollama.svc:11434
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: my-gateway
+  hostnames: [punk.example.com]

@@ -1,0 +1,107 @@
+# You must set three things: auth, a database (database or postgresql), and
+# embedding.provider. Every secret can come from this file or from a Secret you
+# created, which wins if both are set.
+
+image:
+  repository: ghcr.io/vss96/punk-records
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Keep this at 1 if agents connect to /mcp directly: each MCP session lives in
+# the memory of one pod. punk-mcp, punk, and the REST API work with any number.
+replicaCount: 1
+
+# punkd's own API key (PUNK_API_KEY). It opens everything, so make one that nobody
+# else has (openssl rand -hex 32), and give teams keys from "punk keys create".
+auth:
+  apiKey: ""
+  existingSecret:
+    name: ""
+    key: api-key
+
+# Your own PostgreSQL with pgvector. Not used if postgresql.enabled is true.
+# Connect directly or through a session-mode pooler: migrations hold a session lock.
+database:
+  # postgres://user:password@host:5432/dbname?sslmode=require
+  url: ""
+  existingSecret:
+    name: ""
+    key: database-url
+
+# One PostgreSQL pod with pgvector and a persistent volume, without backups or
+# failover. Good for a trial or a small team.
+postgresql:
+  enabled: false
+  image: pgvector/pgvector:pg17
+  # Only applied when the volume is first created. To change it later, change it
+  # in PostgreSQL too.
+  password: ""
+  existingSecret:
+    name: ""
+    key: postgres-password
+  storage:
+    size: 8Gi
+    # Empty means the cluster's default storage class.
+    className: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+
+embedding:
+  # openai, gemini, ollama, or localhash (matches shared words only; for trials).
+  # Choose before you store much: changing the provider, model, or dimensions
+  # hides the facts already stored.
+  provider: ""
+  # Empty means the provider's default.
+  model: ""
+  dimensions: null
+  # Provider endpoint. Required for ollama, such as http://ollama.ollama.svc:11434.
+  baseURL: ""
+  # Required for openai and gemini.
+  apiKey: ""
+  existingSecret:
+    name: ""
+    key: embedding-api-key
+
+# More environment variables for punkd, such as PUNK_EXACT_SEARCH_MAX_FACTS or
+# OLLAMA_TASK_PROMPTS. These override the ones the chart sets.
+extraEnv: []
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+# punkd serves plain HTTP, so terminate TLS here. /mcp holds responses open: raise
+# your controller's read timeout if it cuts them off.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  # A TLS Secret for the host. Empty leaves TLS to the controller.
+  tlsSecretName: ""
+
+# Gateway API, instead of an Ingress. Terminate TLS at the Gateway's listener.
+httpRoute:
+  enabled: false
+  annotations: {}
+  parentRefs: []
+  hostnames: []
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

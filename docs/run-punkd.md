@@ -40,6 +40,8 @@ go run ./cmd/punkd
 
 Then [model your org](model-your-org.md) and [connect agents](connect-agents.md).
 
+On Kubernetes, use [the Helm chart](kubernetes.md) instead.
+
 ## Upgrade
 
 Upgrade `punkd` before `punk` and `punk-mcp`. It rejects request fields it doesn't know, so a newer client can fail against an older `punkd`. Migrations run when it starts.

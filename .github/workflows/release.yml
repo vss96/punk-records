@@ -1,7 +1,7 @@
 name: Release
 
 # Pushing a tag such as v1.2.3 publishes ghcr.io/<owner>/<repo>:1.2.3, :1.2 and :latest
-# for linux/amd64 and linux/arm64.
+# for linux/amd64 and linux/arm64, and the Helm chart as ghcr.io/<owner>/charts/<repo>:1.2.3.
 on:
   push:
     # Semver tags only (v1.2.3, v1.2.3-rc.1): metadata-action derives no image tag from anything else.
@@ -76,3 +76,29 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # After the image, so that a published chart never names an image that isn't there.
+  chart:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # helm reads the credentials that docker login saved.
+      - name: Package and push the chart
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          helm package charts/punk-records --version "$version" --app-version "$version" --destination "$RUNNER_TEMP"
+          helm push "$RUNNER_TEMP/punk-records-$version.tgz" "oci://ghcr.io/$GITHUB_REPOSITORY_OWNER/charts"
