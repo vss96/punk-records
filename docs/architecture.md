@@ -5,7 +5,7 @@ Punk Records is structured as a shared knowledge daemon (`punkd`) backed by Post
 ## Component Topology
 
 ```mermaid
-flowchart LR
+flowchart TB
     LocalAgent["Local Agent (Claude / Cursor / CLI)"] -->|stdio JSON-RPC| PunkMCP["cmd/punk-mcp"]
     PunkMCP -->|HTTP REST + Bearer + JSON| APIServer
     RemoteAgent["Remote / HTTP Agent"] -->|Streamable HTTP /mcp + X-Punk-*| APIServer

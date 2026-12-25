@@ -18,3 +18,12 @@
     margin: 0 0 32px;
   }
 }
+
+/* On narrow screens, scroll diagrams sideways instead of shrinking them until they can't be read. */
+.mermaid-diagram {
+  overflow-x: auto;
+}
+
+.mermaid-diagram svg {
+  min-width: 600px;
+}

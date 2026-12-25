@@ -19,6 +19,6 @@ watch(isDark, render)
 </script>
 
 <template>
-  <div v-if="svg" v-html="svg" />
+  <div v-if="svg" class="mermaid-diagram" v-html="svg" />
   <pre v-else>{{ source }}</pre>
 </template>
