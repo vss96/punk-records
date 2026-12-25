@@ -161,8 +161,9 @@ func parseSourceURL(raw string) (string, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 		return "", fmt.Errorf("url must be an http or https URL without a user name or password: %w", ErrInvalidInput)
 	}
-	// Escaping can make it longer, and exported facts are parsed again.
-	out := u.String()
+	// Escaping can make it longer, dropping an empty fragment can leave a space at
+	// the end, and exported facts are parsed again.
+	out := strings.TrimSpace(u.String())
 	return out, checkSourceField("url", out)
 }
 
