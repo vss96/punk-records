@@ -183,3 +183,40 @@ func TestHTTPToolErrorsHideServerDetails(t *testing.T) {
 		t.Errorf("the caller's own mistake: got %q, want it explained", got)
 	}
 }
+
+func TestHTTPToolErrorsExplainTheCallersMistake(t *testing.T) {
+	st := memory.New()
+	if _, err := st.UpsertCompany(t.Context(), "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(st, embedder.NewLocalHash(8))
+	srv := httptest.NewServer(api.NewServer(svc, "", mcpserver.NewHTTPHandler(svc, domain.CallerContext{CompanySlug: "acme"})).Handler())
+	defer srv.Close()
+	session := connect(t, srv.URL, &bearer{})
+
+	const id = "0190a5b0-0000-7000-8000-000000000001"
+	for name, tc := range map[string]struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		"missing argument":   {"search_facts", map[string]any{}, "query"},
+		"wrong type":         {"search_facts", map[string]any{"query": 5}, "string"},
+		"unknown argument":   {"archive_fact", map[string]any{"id": id, "fact": "x"}, "fact"},
+		"bad superseded ID":  {"store_fact", map[string]any{"content": "x", "supersedes_fact_id": "nope"}, "invalid supersedes_fact_id"},
+		"bad ID to get":      {"get_fact", map[string]any{"id": "nope"}, "invalid fact id"},
+		"bad ID to archive":  {"archive_fact", map[string]any{"id": "nope"}, "invalid fact id"},
+		"bad ID to verify":   {"verify_fact", map[string]any{"id": "nope"}, "invalid fact id"},
+		"fact doesn't exist": {"get_fact", map[string]any{"id": id}, "not found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil || !res.IsError || len(res.Content) != 1 {
+				t.Fatalf("%s(%v) = %+v, %v; want a tool error", tc.tool, tc.args, res, err)
+			}
+			if got := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(got, tc.want) || strings.Contains(got, "internal server error") {
+				t.Errorf("%s(%v): got %q, want it to mention %q", tc.tool, tc.args, got, tc.want)
+			}
+		})
+	}
+}
