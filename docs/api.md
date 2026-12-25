@@ -62,7 +62,7 @@ A fact whose `content`, `summary`, `tags`, or `metadata` (keys and string values
 
 A prefix counts only with a body of realistic length, and samples such as `AKIAIOSFODNN7EXAMPLE` or `ghp_xxxxxxxx...` pass. A URL password passes when every host is loopback or reserved for documentation (`localhost`, `127.0.0.1`, `example.com`, `*.test`), or when the password is a placeholder (`$DB_PASSWORD`, `<password>`, `****`, `password`).
 
-This catches accidents, not every secret: a bare password, an AWS secret access key without its ID, or a JWT is not recognised. See [ADR-0015](adr/0015-reject-secrets-on-store.md).
+This catches accidents, not every secret: a bare password, an AWS secret access key without its ID, or a JWT is not recognised.
 
 ---
 

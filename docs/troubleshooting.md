@@ -1,0 +1,20 @@
+# Troubleshooting
+
+Start with `punk doctor`: it checks that `punkd` is reachable, that the API key works, and that your company, team, and function exist.
+
+| Symptom | Cause and fix |
+| --- | --- |
+| Connection refused from another machine | Without `PUNK_API_KEY`, `punkd` listens only on `127.0.0.1`. Set `PUNK_API_KEY` (recommended), or set `PUNK_ADDR` explicitly. With Docker Compose, set `PUNK_API_KEY` and `PUNK_BIND=0.0.0.0` instead. |
+| `401 Unauthorized` | `PUNK_API_KEY` is set on `punkd`; send `Authorization: Bearer <key>` (or set `PUNK_API_KEY` for `punk-mcp`). |
+| `404 not found` when storing or searching | A company, team, unit, or function in the caller context doesn't exist: the org isn't seeded, or a slug is misspelled. See [Model your org](model-your-org.md). |
+| `404 not found` when getting or archiving a fact by `id` | The fact doesn't exist, or it belongs to a different company than the one in your context. Check `company` / `X-Punk-Company`. |
+| `400` with `company slug is required` | The call has no company. Set `PUNK_COMPANY` / `X-Punk-Company`, or pass `company`. |
+| `400` with `scope_type is required when no team is in context` or `scope needs a team` | The call (a store or a listing) has no team. Set `PUNK_TEAM` / `X-Punk-Team`, pass `team`, or pick another `scope_type`. |
+| `400` with `team "x" belongs to unit "a", not "b"` | The context names both a team and a unit that disagree. Drop the unit; it is derived from the team. |
+| `400` on `confidence`, `ttl_hours`, `min_similarity`, or `weights` | The value is out of range; see [the API reference](api.md#error-mapping). |
+| `400` with `... contains a GitHub token` (or another kind of secret) | The named field holds a credential. Replace it with a reference to where the secret lives, and rotate the secret if it was real. `punk import` names the fact by its position in the file and stores nothing from that file. |
+| `punk import` fails with `company "x" is not "y", the company set by --company or PUNK_COMPANY` | The fact at that position names another company, and nothing was stored. Correct the file or your company, or pass `--allow-cross-company` if the file is meant to span companies. |
+| `400` with `supersedes_fact_id ... is in scope ..., but the new fact is in ...` | A fact can only be superseded from its own scope. Pass the original's `scope_type`, and its `team`, `unit`, or `function` if your context differs. |
+| `409` with `supersedes_fact_id ... is superseded, not active` (or `archived`), or `near-duplicate fact ..., picked by dedup_mode supersede, was superseded or archived` | The fact was already replaced or retired, perhaps by another session just now. With `dedup_mode: supersede`, the server picked the near-duplicate itself and another write retired it between that search and this store; nothing was stored. Search again and supersede the current fact instead. To keep both facts, store again with `dedup_mode: allow` and no `supersedes_fact_id`: with `dedup_mode: supersede` the store can still pick a near-duplicate and replace it. |
+| Search finds nothing you know exists | Check the fact's scope is on your path, `min_similarity` isn't too high, and the fact was embedded by the model `punkd` uses now (`embedding_model` on the fact). Superseded, archived, and expired facts never appear. |
+| Facts vanish after a restart | `punkd` is using the in-memory store. Set `DATABASE_URL`, and unset `PUNK_STORAGE` (or set it to `postgres`): `PUNK_STORAGE=memory` wins over `DATABASE_URL`. |
