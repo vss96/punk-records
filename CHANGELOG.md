@@ -2,6 +2,12 @@
 
 Each release has a section here, headed by its tag. [The release workflow](https://github.com/vss96/punk-records/blob/main/.github/workflows/release-binaries.yml) copies that section into the GitHub Release, so links must be absolute.
 
+## v0.2.1
+
+### Changed
+
+- **Agents are asked to search before any change, even of a single value**, and to search again in other words if nothing fits. The instructions `punkd` and `punk-mcp` send used to ask only before a "non-trivial task". In a small test, agents then missed a recorded rule in 3 of 12 small requests that broke one, and in none with the new wording. If you copied the [suggested instructions](https://vss96.github.io/punk-records/guide#suggested-agent-instructions) into your `CLAUDE.md` or `AGENTS.md`, copy them again. [ADR-0020](https://github.com/vss96/punk-records/blob/v0.2.1/docs/adr/0020-search-before-every-change.md) has the details.
+
 ## v0.2.0
 
 ### Changed
