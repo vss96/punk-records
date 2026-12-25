@@ -95,7 +95,7 @@ punk review approve <fact-id>
 punk review reject <fact-id>
 ```
 
-`list` shows the unit, function, and company facts that member keys proposed, across the company, with the text of any fact each would replace. It takes `--limit` (default 50) and `--offset`. `approve` and `reject` need a maintainer or admin key. All three take `--json`. See [Review wider facts](run-punkd.md#review-wider-facts).
+`list` shows the unit, function, and company facts that member keys proposed, across the company, with everything an agent could read in them, and the text of any fact each would replace. It takes `--limit` (default 50) and `--offset`. `approve` and `reject` need a maintainer or admin key. All three take `--json`. See [Review wider facts](run-punkd.md#review-wider-facts).
 
 ## search
 

@@ -195,6 +195,16 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 		for _, w := range waiting {
 			// One that replaces another fact is another proposal.
 			if sameID(w.Fact.Supersedes, supersedeID) {
+				if supersedeID != nil {
+					// It can't be approved any more if that fact was retired.
+					old, err := s.store.GetFact(ctx, resolved.CompanyID, *supersedeID)
+					if err != nil {
+						return nil, err
+					}
+					if err := store.CheckSupersedable(old.ID, old.Scope, old.Status, scope); err != nil {
+						return nil, err
+					}
+				}
 				return &domain.StoreFactResult{Fact: w.Fact, Deduplicated: true, SimilarExisting: similar}, nil
 			}
 		}

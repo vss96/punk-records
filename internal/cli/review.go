@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -69,6 +70,9 @@ func (a *App) runReviewList(ctx context.Context, args []string) error {
 		}
 		_, _ = fmt.Fprintln(a.Stdout)
 		a.printProvenance(f)
+		if err := a.printReviewDetails(f); err != nil {
+			return err
+		}
 		if f.Supersedes == nil {
 			continue
 		}
@@ -121,5 +125,31 @@ func (a *App) runReviewDecide(ctx context.Context, decision string, args []strin
 		printText(a.Stdout, " (superseded %s)", *fact.Supersedes)
 	}
 	_, _ = fmt.Fprintln(a.Stdout)
+	return a.printReviewDetails(*fact)
+}
+
+// printReviewDetails prints the rest of what agents get to read of f. Other
+// listings leave it out, but a reviewer lets all of it through.
+func (a *App) printReviewDetails(f domain.Fact) error {
+	if f.Summary != "" {
+		printText(a.Stdout, "   summary: %s\n", f.Summary)
+	}
+	if len(f.Metadata) > 0 {
+		raw, err := json.Marshal(f.Metadata)
+		if err != nil {
+			return fmt.Errorf("fact %s metadata: %w", f.ID, err)
+		}
+		printText(a.Stdout, "   metadata: %s\n", string(raw))
+	}
+	for _, s := range f.Sources {
+		label := s.URL
+		if s.IsFile() {
+			label = s.Repo + ":" + s.Path + "@" + s.Commit
+		}
+		printText(a.Stdout, "   source: %s\n", label)
+	}
+	if f.SourceSessionID != "" {
+		printText(a.Stdout, "   session: %s\n", f.SourceSessionID)
+	}
 	return nil
 }

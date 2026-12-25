@@ -59,6 +59,7 @@ func TestProposedFactWaitsForAMaintainer(t *testing.T) {
 	if again := propose(content, &old.Fact.ID); !again.Deduplicated || again.Fact.ID != first.Fact.ID {
 		t.Errorf("proposing it again: got %+v; want the one that waits", again)
 	}
+	stale := propose("Nobody deploys on public holidays", &old.Fact.ID)
 	if other := propose(content, nil); other.Deduplicated {
 		t.Error("the same text that replaces nothing is another proposal")
 	} else if f, err := lead.RejectFact(ctx, domain.CallerContext{}, other.Fact.ID); err != nil || f.Status != domain.StatusArchived || f.ReviewedByKey != "growth-lead" || f.ReviewedAt == nil {
@@ -70,7 +71,7 @@ func TestProposedFactWaitsForAMaintainer(t *testing.T) {
 
 	// Its author can read it, but not decide on it, nor can anyone archive or verify it.
 	waiting, err := member.ListProposals(ctx, domain.ListProposalsInput{})
-	if err != nil || len(waiting) != 1 || waiting[0].ID != first.Fact.ID {
+	if err != nil || len(waiting) != 2 || waiting[0].ID != first.Fact.ID {
 		t.Fatalf("ListProposals: got %+v, %v", waiting, err)
 	}
 	for name, decide := range map[string]func(context.Context, domain.CallerContext, uuid.UUID) (*domain.Fact, error){"approve": member.ApproveFact, "reject": member.RejectFact} {
@@ -94,6 +95,10 @@ func TestProposedFactWaitsForAMaintainer(t *testing.T) {
 	}
 	if _, err := lead.RejectFact(ctx, domain.CallerContext{}, first.Fact.ID); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("review it twice: want ErrConflict, got %v", err)
+	}
+	// The other proposal replaces a fact that is now retired, so it no longer counts.
+	if _, err := member.StoreFact(ctx, domain.StoreFactInput{ScopeType: domain.ScopeCompany, Content: stale.Fact.Content, SupersedesFactID: &old.Fact.ID}); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("proposing to replace a retired fact again: want ErrConflict, got %v", err)
 	}
 	// Once it is active, dedup works as for any fact.
 	res, err := member.StoreFact(ctx, domain.StoreFactInput{ScopeType: domain.ScopeCompany, Content: content, DedupMode: domain.DedupSkip})
