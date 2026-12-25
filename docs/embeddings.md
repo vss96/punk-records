@@ -17,7 +17,7 @@ Override defaults with `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS`. See [Config
 
 The default is `embeddinggemma`, which found the right fact more often than the others on the project's [retrieval test set](testing.md#scoring-search-quality), at the same speed as `nomic-embed-text`. It is under the Gemma Terms of Use. For an Apache 2.0 model, set `EMBEDDING_MODEL=nomic-embed-text`, or `OLLAMA_EMBED_MODEL` with Docker Compose.
 
-**Already storing facts with `nomic-embed-text`, the default before v0.1.0?** Set it explicitly in the same way, or searches stop finding them.
+**Already storing facts with `nomic-embed-text`, the default in v0.1.0?** Set it explicitly in the same way, or searches stop finding them.
 
 ## Ollama task prompts
 

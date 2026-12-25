@@ -32,7 +32,7 @@ With 340 more invented facts in the team scopes, many of them near-identical err
 - **Pros**:
   - The largest gain found, from a one-line default. On CPU it is as fast as `nomic-embed-text` ([figures](../embeddings.md#ollama-performance-on-cpu)), and its vectors have the same 768 dimensions.
 - **Cons / Trade-offs**:
-  - **An existing deployment that relied on the default stops finding its facts** until it names the old model. This is cheapest before the first release.
+  - **An existing deployment that relied on the default stops finding its facts** until it names the old model. v0.1.0 shipped with the old default, so the v0.2.0 upgrade notes say so.
   - At the `0.92` threshold it recognizes fewer reworded duplicates: 21% of the test pairs, against 57%. Its scores need their own threshold, which is a separate decision.
   - The download is 621 MB instead of 274 MB.
   - It is under the Gemma Terms of Use, which restrict some uses, not an open source license. Punk Records does not ship the model; whoever pulls it accepts the terms. `nomic-embed-text` (Apache 2.0) is one setting away.

@@ -2,6 +2,23 @@
 
 Each release has a section here, headed by its tag. [The release workflow](https://github.com/vss96/punk-records/blob/main/.github/workflows/release-binaries.yml) copies that section into the GitHub Release, so links must be absolute.
 
+## v0.2.0
+
+### Changed
+
+- **Ollama's default model is now `embeddinggemma`** instead of `nomic-embed-text`. On the project's own test set, the right fact comes first for 86% of queries instead of 68%, at the same speed on CPU and with the same vector size. If you use Ollama without naming a model, read the upgrade step below. [ADR-0019](https://github.com/vss96/punk-records/blob/v0.2.0/docs/adr/0019-embeddinggemma-as-default-ollama-model.md) has the comparison.
+  - It is a 621 MB download instead of 274 MB, and needs Ollama 0.11.10 or newer.
+  - It is under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms), not an open source license.
+  - It recognizes fewer reworded duplicates at the current threshold: 21% of test pairs, against 57%.
+
+### Added
+
+- **`make eval`**, for contributors, scores search quality with any supported embedding model on a fixed set of facts and queries. See [Scoring search quality](https://github.com/vss96/punk-records/blob/v0.2.0/docs/testing.md#scoring-search-quality).
+
+### Upgrading from v0.1.0
+
+**If you use Ollama without naming a model, set `EMBEDDING_MODEL=nomic-embed-text`** (`OLLAMA_EMBED_MODEL` with Docker Compose) before you start the new `punkd`. Otherwise it uses `embeddinggemma`, and the facts you already stored don't appear in searches or duplicate checks. They are not deleted: naming the old model brings them back. OpenAI, Gemini, and Ollama setups that name a model need no change.
+
 ## v0.1.0
 
 The first tagged release of Punk Records, a shared, searchable memory for agent sessions, scoped to your company, units, teams, and functions.
@@ -12,7 +29,7 @@ The first tagged release of Punk Records, a shared, searchable memory for agent 
 - **`punk-mcp`**, a stdio MCP server that forwards to `punkd`, and **`punk`**, a CLI for org setup, search, import and export, and diagnostics.
 - **Search** across team, unit, function, and company, ranked by similarity and scope.
 - **Fact history**: duplicate detection, superseding, expiry, sources, and verification. Facts that contain secrets are rejected.
-- **Embeddings** from OpenAI, Gemini, or a local Ollama, with `embeddinggemma` as its default model.
+- **Embeddings** from OpenAI, Gemini, or a local Ollama.
 
 ### Install
 
@@ -27,7 +44,6 @@ The [documentation](https://vss96.github.io/punk-records/) covers setup.
 This applies if you already run Punk Records from a source checkout.
 
 1. **Back up the database.** `punkd` applies pending migrations when it starts, and there are no down migrations. Migration `002` adds an index, and `003` adds five columns to `facts` for sources and verification. Existing facts are kept, and start with no sources and unverified. Migrations and the vector index have 20 seconds in total, after which `punkd` exits with an error.
-2. **If you use Ollama without naming a model, set `EMBEDDING_MODEL=nomic-embed-text`** (`OLLAMA_EMBED_MODEL` with Docker Compose) before you start the new `punkd`. The default is now `embeddinggemma`, and facts stored with the old default don't appear in its searches or duplicate checks. See [ADR-0019](https://github.com/vss96/punk-records/blob/v0.1.0/docs/adr/0019-embeddinggemma-as-default-ollama-model.md).
-3. **If you use Ollama, decide on `OLLAMA_TASK_PROMPTS` too.** Models such as `nomic-embed-text` now get the prompts they were trained with, and their facts are stored under a new model name, such as `nomic-embed-text+prompts-v1`. Facts stored without prompts no longer appear in searches or duplicate checks, though they are still listed. Set `OLLAMA_TASK_PROMPTS=false` to keep using them. `all-minilm`, `bge-m3`, and other models without prompts are not affected. See [ADR-0013](https://github.com/vss96/punk-records/blob/v0.1.0/docs/adr/0013-ollama-task-prompts-and-prompted-model-labels.md).
-4. **Upgrade `punkd` before `punk-mcp` and `punk`.** An older `punkd` rejects a fact with `sources` (`400`) and doesn't have the verify endpoint (`404`).
-5. **Check that clients can still reach `punkd`.** Without `PUNK_API_KEY`, it now listens on `127.0.0.1` unless `PUNK_ADDR` says otherwise. Docker Compose publishes its ports on `127.0.0.1` too; to open `punkd` to other machines, set `PUNK_API_KEY` and `PUNK_BIND=0.0.0.0`.
+2. **If you use Ollama, decide on `OLLAMA_TASK_PROMPTS` before you start the new `punkd`.** Models such as `nomic-embed-text` (the default) now get the prompts they were trained with, and their facts are stored under a new model name, such as `nomic-embed-text+prompts-v1`. Facts stored without prompts no longer appear in searches or duplicate checks, though they are still listed. Set `OLLAMA_TASK_PROMPTS=false` to keep using them. `all-minilm`, `bge-m3`, and other models without prompts are not affected. See [ADR-0013](https://github.com/vss96/punk-records/blob/v0.1.0/docs/adr/0013-ollama-task-prompts-and-prompted-model-labels.md).
+3. **Upgrade `punkd` before `punk-mcp` and `punk`.** An older `punkd` rejects a fact with `sources` (`400`) and doesn't have the verify endpoint (`404`).
+4. **Check that clients can still reach `punkd`.** Without `PUNK_API_KEY`, it now listens on `127.0.0.1` unless `PUNK_ADDR` says otherwise. Docker Compose publishes its ports on `127.0.0.1` too; to open `punkd` to other machines, set `PUNK_API_KEY` and `PUNK_BIND=0.0.0.0`.
