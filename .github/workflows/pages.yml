@@ -3,8 +3,6 @@ name: Docs Site
 on:
   pull_request:
     paths: &docs-paths
-      - 'README.md'
-      - 'CONTEXT.md'
       - 'docs/**'
       - 'website/**'
       - '.github/workflows/pages.yml'
