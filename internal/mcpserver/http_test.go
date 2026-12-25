@@ -202,7 +202,7 @@ func TestHTTPToolErrorsExplainTheCallersMistake(t *testing.T) {
 	}{
 		"missing argument":   {"search_facts", map[string]any{}, "query"},
 		"wrong type":         {"search_facts", map[string]any{"query": 5}, "string"},
-		"unknown argument":   {"archive_fact", map[string]any{"id": id, "fact": "x"}, "fact"},
+		"unknown argument":   {"archive_fact", map[string]any{"id": id, "unexpected": "x"}, "unexpected"},
 		"bad superseded ID":  {"store_fact", map[string]any{"content": "x", "supersedes_fact_id": "nope"}, "invalid supersedes_fact_id"},
 		"bad ID to get":      {"get_fact", map[string]any{"id": "nope"}, "invalid fact id"},
 		"bad ID to archive":  {"archive_fact", map[string]any{"id": "nope"}, "invalid fact id"},

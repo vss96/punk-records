@@ -334,7 +334,7 @@ func (a *App) runDoctor(ctx context.Context, args []string) error {
 			}
 		}
 		check("auth", authErr, detail, hint)
-		printText(a.Stdout, "[WARN] %-14s PUNK_COMPANY is not set; skipping org context check\n", "context")
+		printText(a.Stdout, "[WARN] %-14s PUNK_COMPANY is not set; skipping org context and search checks\n", "context")
 	} else {
 		org, orgErr := client.GetOrgHierarchy(ctx, cfg.DefaultContext.CompanySlug)
 		hint := "Seed your org with `punk org apply -f org.yaml` or check PUNK_API_KEY"

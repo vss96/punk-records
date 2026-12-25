@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `punk doctor`: it checks that `punkd` is reachable, that the API key works, and that your company, team, and function exist, and that the embedding provider answers.
+Start with `punk doctor`: it checks that `punkd` is reachable, that the API key works, that your company, team, and function exist, and that the embedding provider answers. The last two need `PUNK_COMPANY`.
 
 | Symptom | Cause and fix |
 | --- | --- |
