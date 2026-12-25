@@ -20,6 +20,7 @@ go_library(
 go_test(
     name = "eval_test",
     srcs = ["eval_test.go"],
+    resources = glob(["data/*"]),
     deps = [
         ":eval",
         "//internal/domain",
