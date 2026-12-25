@@ -15,6 +15,7 @@ go_library(
         "//internal/cli:all",
         "//internal/config:all",
         "//internal/embedder:all",
+        "//internal/eval:all",
         "//internal/mcpserver:all",
         "//internal/orgsync:all",
         "//internal/service:all",

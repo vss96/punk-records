@@ -62,6 +62,20 @@ PostgreSQL integration tests skip automatically unless `buildconfig.test-databas
   -o 'buildconfig.test-database-url:postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable'
 ```
 
+## Scoring search quality
+
+The layers above check that search follows its rules. `make eval` measures whether the rules find the right fact, on a fixed set of facts and queries ([ADR-0018](adr/0018-retrieval-test-set.md)). It takes the embedding model from the same variables as `punkd`, and needs no database:
+
+```bash
+EMBEDDING_PROVIDER=ollama make eval                                    # nomic-embed-text
+EMBEDDING_PROVIDER=ollama EMBEDDING_MODEL=embeddinggemma make eval
+EMBEDDING_PROVIDER=ollama make eval EVAL_FLAGS=-misses                 # list what went wrong
+```
+
+Run it before and after a change to ranking, a threshold, or the text that gets embedded, with more than one model. Compare the groups of queries, not only the total: the set is small, so one query is 1.3 points of the total and 10 points of the smaller groups. `localhash` runs too, but only matches words, so its scores are not meaningful.
+
+The set is in [`internal/eval/data/`](../internal/eval/data/). To add a case, append a line to `queries.jsonl` whose `want` is the `key` of a fact in `facts.jsonl`. `make test` checks that the fact exists and that the caller can see it.
+
 ## Working with rapid
 
 Each property runs 100 generated cases by default. Useful flags (pass them after the package, e.g. `go test ./internal/service/ -run TestDedupModes -rapid.checks=2000`):

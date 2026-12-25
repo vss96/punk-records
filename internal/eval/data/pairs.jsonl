@@ -1,0 +1,42 @@
+{"kind": "duplicate", "a": "Checkout service requires pgxpool max 20 connections per pod", "b": "Each checkout pod may open at most 20 pgxpool connections"}
+{"kind": "duplicate", "a": "Abandoned carts are deleted from Redis after 72 hours", "b": "Redis drops carts nobody bought after three days"}
+{"kind": "duplicate", "a": "Engineering repositories use conventional commits", "b": "Commit messages in engineering repositories follow the conventional commits format"}
+{"kind": "duplicate", "a": "Push notifications are held between 21:00 and 08:00 local time", "b": "We do not send push notifications from 9 pm to 8 am in the recipient's time zone"}
+{"kind": "duplicate", "a": "The incident postmortem template lives in Notion under Engineering, Postmortems", "b": "Find the postmortem template in Notion, in Engineering > Postmortems"}
+{"kind": "duplicate", "a": "Services read secrets from Vault at startup", "b": "At startup, services load their secrets from Vault"}
+{"kind": "duplicate", "a": "Payments services do not deploy on Fridays between 16:00 and 20:00 UTC", "b": "No payments deploys on Friday from 16:00 to 20:00 UTC"}
+{"kind": "duplicate", "a": "Email templates are written in MJML and compiled at build time", "b": "We write email templates in MJML; the build compiles them to HTML"}
+{"kind": "duplicate", "a": "Stripe webhooks can arrive twice and out of order", "b": "Expect duplicate and out-of-order Stripe webhooks"}
+{"kind": "duplicate", "a": "Production runs in eu-west-1 with a warm standby in eu-central-1", "b": "Our production region is eu-west-1, and eu-central-1 is the warm standby"}
+{"kind": "duplicate", "a": "Only one discount code can apply per order", "b": "An order can use a single discount code"}
+{"kind": "duplicate", "a": "Every pull request needs one approval before it can merge", "b": "Pull requests require one approval to merge"}
+{"kind": "duplicate", "a": "Application logs are kept for 30 days", "b": "We keep application logs for 30 days"}
+{"kind": "duplicate", "a": "Database backups are restored to a scratch cluster every month", "b": "Every month we restore the database backups to a scratch cluster"}
+{"kind": "update", "a": "Checkout service requires pgxpool max 20 connections per pod", "b": "Checkout service requires pgxpool max 40 connections per pod"}
+{"kind": "update", "a": "Abandoned carts are deleted from Redis after 72 hours", "b": "Abandoned carts are deleted from Redis after 24 hours"}
+{"kind": "update", "a": "Application logs are kept for 30 days", "b": "Application logs are kept for 60 days"}
+{"kind": "update", "a": "Marketing email is capped at three messages per person per week", "b": "Marketing email is capped at five messages per person per week"}
+{"kind": "update", "a": "Priya owns the checkout service", "b": "Marco owns the checkout service"}
+{"kind": "update", "a": "The feature flag checkout.guest_v3 is on for the UK only", "b": "The feature flag checkout.guest_v3 is on for every country"}
+{"kind": "update", "a": "New backend services are written in Go", "b": "New backend services are written in Rust"}
+{"kind": "update", "a": "Open tracking pixels are on for recipients in Germany", "b": "Open tracking pixels are off for recipients in Germany"}
+{"kind": "update", "a": "Checkout deploys go out through a 5 percent canary", "b": "Checkout deploys go straight to production without a canary"}
+{"kind": "update", "a": "Shopper sessions are kept in Memcached", "b": "Shopper sessions are kept in Redis"}
+{"kind": "update", "a": "Services send traces to the collector on port 4317", "b": "Services send traces to the collector on port 4318"}
+{"kind": "update", "a": "Stripe is the main processor and Adyen is the fallback", "b": "Adyen is the main processor and Stripe is the fallback"}
+{"kind": "update", "a": "Every pull request needs one approval before it can merge", "b": "Every pull request needs two approvals before it can merge"}
+{"kind": "update", "a": "The weekly digest is generated on Monday at 05:00 UTC", "b": "The weekly digest is generated on Sunday at 05:00 UTC"}
+{"kind": "distinct", "a": "Error CHK-4021 means the cart total changed between review and payment", "b": "Error CHK-4090 means two tabs submitted the same cart"}
+{"kind": "distinct", "a": "NTF_310 in the worker log means the push token expired", "b": "NTF_399 in the worker log means the provider rejected our credentials"}
+{"kind": "distinct", "a": "Checkout service requires pgxpool max 20 connections per pod", "b": "The inventory service requires pgxpool max 20 connections per pod"}
+{"kind": "distinct", "a": "Refunds above 500 USD need approval from a team lead", "b": "Expenses above 500 USD need approval from a team lead"}
+{"kind": "distinct", "a": "The feature flag checkout.express_pay turns on Apple Pay", "b": "The feature flag checkout.guest_v3 lets shoppers order without an account"}
+{"kind": "distinct", "a": "Database backups are restored to a scratch cluster every month", "b": "Database backups are encrypted with a key from Vault"}
+{"kind": "distinct", "a": "Push notifications are held between 21:00 and 08:00", "b": "Text messages are only used for login codes"}
+{"kind": "distinct", "a": "Stripe webhooks can arrive twice and out of order", "b": "Adyen webhooks can arrive twice and out of order"}
+{"kind": "distinct", "a": "Checkout keeps its logs for 90 days", "b": "Notifications keeps its delivery logs for 90 days"}
+{"kind": "distinct", "a": "Dana owns the email pipeline", "b": "Dana owns the push pipeline"}
+{"kind": "distinct", "a": "TLS certificates renew 30 days before they expire", "b": "Feature flags must be removed 60 days after rollout"}
+{"kind": "distinct", "a": "The Adyen sandbox resets every Sunday", "b": "The order archive runs every Sunday night"}
+{"kind": "distinct", "a": "Growth experiments run in Statsig", "b": "Feature flags live in LaunchDarkly"}
+{"kind": "distinct", "a": "Production access is granted for 8 hours at a time", "b": "Staging access is granted for 8 hours at a time"}

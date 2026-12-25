@@ -62,6 +62,7 @@ This document defines the ubiquitous domain language, structural invariants, and
 | [`internal/service/`](internal/service/service.go) | Core business logic: request parsing (`request.go`), context resolution, embedding orchestration, similarity deduplication, supersede transactions, and weighted cascade search. |
 | [`internal/api/`](internal/api/) | HTTP REST server (`Server`), Bearer auth middleware, `X-Punk-*` header extraction, JSON error mapping, and typed HTTP `Client`. |
 | [`internal/mcpserver/`](internal/mcpserver/server.go) | MCP server exposing `search_facts`, `store_fact`, `list_facts`, `get_fact`, `archive_fact`, `verify_fact`, and `get_org_hierarchy` over a shared `Backend` interface, with server instructions and tool annotations. `format.go` writes the text of fact results. |
+| [`internal/eval/`](internal/eval/eval.go), [`cmd/punk-eval/main.go`](cmd/punk-eval/main.go) | Retrieval test set and its scorer (`make eval`). A development tool, not released. See [ADR-0018](docs/adr/0018-retrieval-test-set.md). |
 | [`internal/version/`](internal/version/version.go) | Build version metadata populated via `-ldflags` or Go module build info (`--version` output and MCP server version). |
 | [`migrations/`](migrations/) | Embedded SQL migrations (`001_init.sql` onwards, applied in order) and `embed.FS` package. |
 | [`e2e/`](e2e/) | End-to-end tests over the built `punkd` and `punk-mcp` binaries (build tag `e2e`). |

@@ -1,0 +1,15 @@
+company:
+  slug: acme
+
+units:
+  - slug: payments
+    teams:
+      - slug: checkout
+      - slug: refunds
+  - slug: growth
+    teams:
+      - slug: notifications
+
+functions:
+  - slug: engineering
+  - slug: ops

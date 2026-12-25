@@ -51,18 +51,7 @@ func run(logger *slog.Logger) error {
 			"addr", cfg.ListenAddr)
 	}
 
-	emb, err := embedder.New(embedder.Config{
-		Provider:      cfg.EmbeddingProvider,
-		Model:         cfg.EmbeddingModel,
-		Dimensions:    cfg.EmbeddingDimensions,
-		OpenAIAPIKey:  cfg.OpenAIAPIKey,
-		OpenAIBaseURL: cfg.OpenAIBaseURL,
-		GeminiAPIKey:  cfg.GeminiAPIKey,
-		GeminiBaseURL: cfg.GeminiBaseURL,
-		OllamaURL:     cfg.OllamaURL,
-		// Off only when OLLAMA_TASK_PROMPTS=false (ADR-0013).
-		DisableOllamaTaskPrompts: !cfg.OllamaTaskPrompts,
-	})
+	emb, err := embedder.New(cfg.Embedder())
 	if err != nil {
 		logger.Error("failed to initialize embedding provider", "error", err)
 		return err

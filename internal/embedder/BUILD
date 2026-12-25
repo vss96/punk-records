@@ -8,9 +8,12 @@ go_library(
         "openai.go",
     ],
     visibility = [
+        "//cmd/punk-eval:all",
         "//cmd/punkd:all",
         "//internal/api:all",
         "//internal/cli:all",
+        "//internal/config:all",
+        "//internal/eval:all",
         "//internal/mcpserver:all",
         "//internal/orgsync:all",
         "//internal/service:all",

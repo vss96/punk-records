@@ -92,7 +92,7 @@ func parseSearch(in domain.SearchFactsInput) (searchRequest, error) {
 		query:            strings.TrimSpace(in.Query),
 		tags:             normalizeTags(in.Tags),
 		limit:            clamp(in.Limit, defaultSearchLimit, maxSearchLimit),
-		minSimilarity:    defaultMinSimilarity,
+		minSimilarity:    DefaultMinSimilarity,
 		weights:          domain.DefaultScopeWeights(),
 		unverifiedWeight: domain.DefaultUnverifiedWeight,
 	}

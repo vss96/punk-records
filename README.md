@@ -184,6 +184,7 @@ make test              # domain, store contract (memory), service, transport; no
 make up                # PostgreSQL + pgvector in Docker
 make test-integration  # store contract against PostgreSQL
 make test-e2e          # real punkd + punk-mcp binaries
+make eval              # score search quality with your embedding model
 make docker-build docker-smoke  # build the image and smoke-test it
 ```
 
