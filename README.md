@@ -14,7 +14,7 @@ company (e.g. "acme")                         [weight: 0.78]
 ```
 
 - **Tree + Cross-Cutting Axis**: Every `team` belongs to one `unit` under a `company`. Passing a `team` automatically resolves its parent `unit`. `function` (`engineering`, `product`, `ops`, etc.) cuts across units inside the same `company`.
-- **Weighted Upward Cascade (default)**: Searching checks every scope along the caller's path (`team`, `unit`, `function`, `company`), runs a per-scope top-K vector search so large company corpora never crowd out team facts, and ranks by `cosine_similarity * scope_weight`.
+- **Weighted Upward Cascade (default)**: Searching checks every scope along the caller's path (`team`, `unit`, `function`, `company`), runs a per-scope top-K vector search so large company corpora never crowd out team facts, and ranks by `cosine_similarity * scope_weight * verification_weight`, where a fact nobody has verified weighs `0.95`.
 - **Team-Only Mode**: Set `team_only: true` on search requests (or `POST /api/v1/facts/search`) to restrict strictly to the caller's team.
 
 ## Components

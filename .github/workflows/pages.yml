@@ -4,6 +4,9 @@ on:
   pull_request:
     paths: &docs-paths
       - 'docs/**'
+      # Not published on the site.
+      - '!docs/adr/**'
+      - '!docs/testing.md'
       - 'website/**'
       - '.github/workflows/pages.yml'
   push:
