@@ -1,29 +1,24 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { posix, resolve } from 'node:path'
 import { defineConfig } from 'vitepress'
 
-// The site renders README.md, CONTEXT.md, and docs/ in place; nothing is copied.
+// The site renders website/index.md and the user docs in docs/ in place; nothing is copied.
+// Contributor docs (docs/adr/, docs/testing.md, CONTEXT.md, README.md) stay on GitHub.
 const repoRoot = resolve(import.meta.dirname, '../..')
 const repoURL = 'https://github.com/vss96/punk-records'
 
-// README.md -> index.md, docs/adr/README.md -> adr/index.md, docs/guide.md -> guide.md
-const sitePath = (file: string) =>
-  file.replace(/^docs\//, '').replace(/(^|\/)README\.md$/, '$1index.md').replace(/^CONTEXT\.md$/, 'context.md')
+// docs/guide.md -> guide.md, website/index.md -> index.md
+const sitePath = (file: string) => file.replace(/^(docs|website)\//, '')
 
-const isPage = (file: string) => /^(README|CONTEXT|docs\/.+)\.md$/.test(file)
+const isPage = (file: string) => /^docs\/[^/]+\.md$/.test(file) && file !== 'docs/testing.md'
 
 const heading = (file: string) =>
   readFileSync(resolve(repoRoot, file), 'utf8').match(/^# (.+)$/m)?.[1].replaceAll('`', '') ?? file
 
 const item = (file: string, text = heading(file)) => ({
   text,
-  link: '/' + sitePath(file).replace(/\.md$/, '').replace(/\/index$/, '/')
+  link: '/' + sitePath(file).replace(/\.md$/, '')
 })
-
-const adrs = readdirSync(resolve(repoRoot, 'docs/adr'))
-  .filter((name) => /^\d{4}-.+\.md$/.test(name))
-  .sort()
-  .map((name) => item(`docs/adr/${name}`))
 
 // Links are written for GitHub, relative to the source file. Point them at the
 // matching site page, or at GitHub for anything the site doesn't publish.
@@ -42,11 +37,11 @@ function siteLink(href: string, source: string): string {
 
 export default defineConfig({
   title: 'Punk Records',
-  description: 'A shared, embedding-backed knowledge store for agent sessions, in Go and PostgreSQL',
+  description: 'Shared memory for AI agents: store what one session learns and find it by meaning across your org',
   lang: 'en',
   base: '/punk-records/',
   srcDir: '..',
-  srcExclude: ['!(README|CONTEXT).md', '!(docs)/**/*.md'],
+  srcExclude: ['*.md', '!(docs|website)/**/*.md', 'docs/*/**/*.md', 'docs/testing.md'],
   rewrites: sitePath,
   cleanUrls: true,
 
@@ -84,21 +79,27 @@ export default defineConfig({
   },
 
   themeConfig: {
-    nav: [item('docs/guide.md', 'Guide'), item('docs/api.md', 'API'), item('docs/adr/README.md', 'ADRs')],
+    nav: [
+      item('docs/getting-started.md', 'Get started'),
+      item('docs/guide.md', 'Guide'),
+      item('docs/cli.md', 'CLI'),
+      item('docs/api.md', 'API')
+    ],
     sidebar: [
+      { text: 'Introduction', items: [item('docs/getting-started.md'), item('docs/concepts.md')] },
       {
-        text: 'Documentation',
+        text: 'Set up',
         items: [
-          item('README.md', 'Overview'),
-          item('docs/guide.md'),
-          item('docs/api.md'),
-          item('docs/architecture.md'),
-          item('CONTEXT.md', 'Domain Context'),
-          item('docs/testing.md')
+          item('docs/run-punkd.md'),
+          item('docs/embeddings.md'),
+          item('docs/model-your-org.md'),
+          item('docs/connect-agents.md')
         ]
       },
-      { text: 'Decisions', items: [item('docs/adr/README.md', 'All ADRs'), ...adrs] }
+      { text: 'Use', items: [item('docs/guide.md'), item('docs/troubleshooting.md')] },
+      { text: 'Reference', items: [item('docs/cli.md'), item('docs/api.md'), item('docs/architecture.md')] }
     ],
+    editLink: { pattern: `${repoURL}/edit/main/:path`, text: 'Edit this page on GitHub' },
     outline: [2, 3],
     search: { provider: 'local' },
     socialLinks: [{ icon: 'github', link: repoURL }]
