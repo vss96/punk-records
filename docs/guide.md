@@ -289,8 +289,8 @@ punk verify <fact-id> --confirm   # you checked it, and it still holds
 | `unchanged` | The file is the same as when the fact was last verified, or as cited |
 | `changed` | The file differs: read it before deciding |
 | `missing` | The file is gone, so `--confirm` is refused: supersede or archive the fact |
-| `no baseline` | Your clone doesn't have the earlier commit, or the file isn't in it: read the file |
-| `not compared` | A URL, or there is no checkout to compare with |
+| `no baseline` | Your clone doesn't have the earlier commit or its files, or the file isn't in it: read the file |
+| `not compared` | A URL, or there is no checkout to compare with, or a partial clone lacks the current files |
 
 "Now" is the remote's default branch as you last fetched it, or `--ref`; uncommitted work is ignored and nothing is fetched. `punk` looks in the current directory and in each `--repo-dir`. It works without Git too, and then only reports `not compared`.
 

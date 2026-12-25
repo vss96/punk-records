@@ -60,8 +60,8 @@ The server can't do the checking: it has no access to repositories, and calls no
     | unchanged | The path holds the same content now as at the last verified commit, or at the cited one if the fact was never verified |
     | changed | The content differs. Read the file before deciding. |
     | missing | The path no longer exists |
-    | no baseline | The file exists now, but the checkout doesn't have the earlier commit (a shallow clone, or a commit lost to a squash merge), or the file isn't in it. Read the file, as if it had changed. |
-    | not compared | There is nothing to compare with: the folder isn't a Git repository, no checkout matches, `git` isn't installed, or there is no default branch. This is a normal result, not an error. |
+    | no baseline | The file exists now, but the checkout doesn't have the earlier commit (a shallow clone, or a commit lost to a squash merge) or its files (a partial clone), or the file isn't in it. Read the file, as if it had changed. |
+    | not compared | There is nothing to compare with: the folder isn't a Git repository, no checkout matches, `git` isn't installed, there is no default branch, or a partial clone lacks the current files. This is a normal result, not an error. |
 
     URL sources are listed for the reader to check.
 17. **"Now" is the default branch as the checkout last fetched it** (such as `origin/HEAD`, or `--ref`), not the working tree, which may hold unmerged work. The remote is the one that matches the source. Some clones don't record its default branch; `punk` then asks for `--ref` instead of guessing. It doesn't fetch; it prints the commit it compared with and its date.

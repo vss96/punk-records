@@ -230,3 +230,59 @@ func TestVerifyIgnoresGitEnvironment(t *testing.T) {
 		t.Fatalf("got %+v, %v; want commit %s", co, err, first)
 	}
 }
+
+// A treeless clone has every commit, but the files of only those checked out.
+func TestVerifyInTreelessClone(t *testing.T) {
+	repo, first := newTestRepo(t)
+	second := repo.commit(map[string]string{"db/pool.go": "max = 30\n"})
+	repo.git(repo.remote, "config", "uploadpack.allowFilter", "true")
+	clone := filepath.Join(t.TempDir(), "treeless")
+	repo.git(".", "clone", "-q", "--filter=tree:0", "file://"+repo.remote, clone)
+	repo.git(clone, "remote", "set-url", "origin", "https://"+repoName)
+
+	fact := domain.Fact{Sources: []domain.Source{{Repo: repoName, Path: "db/pool.go", Commit: first}}}
+	for _, tc := range []struct{ ref, result, commit string }{
+		{"", sourceNoBaseline, second},
+		{first, sourceNotCompared, ""},
+	} {
+		checks, commits, err := checkSources(t.Context(), fact, []string{clone}, tc.ref)
+		if err != nil {
+			t.Fatalf("ref %q: %v", tc.ref, err)
+		}
+		if checks[0].Result != tc.result || !strings.Contains(checks[0].Reason, "can't read commit") || commits[repoName] != tc.commit {
+			t.Errorf("ref %q: got %+v, commits %v; want %s at %q", tc.ref, checks[0], commits, tc.result, tc.commit)
+		}
+	}
+}
+
+// Git on macOS composes the Unicode of its arguments unless told not to.
+func TestVerifyDecomposedFileName(t *testing.T) {
+	repo, first := newTestRepo(t)
+	const name = "cafe\u0301.go"
+	blob := repo.git(repo.remote, "rev-parse", first+":other.go")
+	repo.git(repo.remote, "-c", "core.precomposeunicode=false", "update-index", "--add", "--cacheinfo", "100644,"+blob+","+name)
+	repo.git(repo.remote, "commit", "-q", "-m", "decomposed name")
+	commit := repo.git(repo.remote, "rev-parse", "HEAD")
+	repo.fetch()
+	repo.git(repo.clone, "config", "core.precomposeunicode", "true")
+	if got, err := gitDir(repo.clone).object(t.Context(), commit, name); err != nil || got != blob {
+		t.Errorf("object = %q, %v; want %s", got, err, blob)
+	}
+}
+
+func TestParseSourceFlagHTTP(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	for raw, want := range map[string]domain.Source{
+		"https://github.com/acme/app:db/pool.go@" + sha:      {Repo: "https://github.com/acme/app", Path: "db/pool.go", Commit: sha},
+		"https://git.test:8443/acme/app.git:a@b:c.go@" + sha: {Repo: "https://git.test:8443/acme/app.git", Path: "a@b:c.go", Commit: sha},
+		"https://github.com/acme/app:db/pool.go@abc1234":     {Repo: "https://github.com/acme/app", Path: "db/pool.go", Commit: "abc1234"},
+		"https://wiki.test:8443/db":                          {URL: "https://wiki.test:8443/db"},
+		"https://wiki.test/Help:Contents":                    {URL: "https://wiki.test/Help:Contents"},
+		"https://wiki.test/diff?from=a:b@" + sha:             {URL: "https://wiki.test/diff?from=a:b@" + sha},
+		"https://git.test:8443/acme/app/blob/pool.go@" + sha: {URL: "https://git.test:8443/acme/app/blob/pool.go@" + sha},
+	} {
+		if got, err := parseSourceFlag(raw); err != nil || got != want {
+			t.Errorf("parseSourceFlag(%q) = %+v, %v; want %+v", raw, got, err, want)
+		}
+	}
+}

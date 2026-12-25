@@ -133,7 +133,9 @@ func (d gitDir) commit(ctx context.Context, rev string) (string, error) {
 func (d gitDir) object(ctx context.Context, commit, path string) (string, error) {
 	// Unlike rev-parse commit:path, this tells a missing path from a failure.
 	// A path such as ":(top)x" is a file name here, not a pathspec.
-	out, err := d.run(ctx, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", path)
+	// On macOS git would also compose the path's Unicode, and then not match a
+	// name committed in decomposed form.
+	out, err := d.run(ctx, "-c", "core.precomposeunicode=false", "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", path)
 	if err != nil {
 		return "", err
 	}

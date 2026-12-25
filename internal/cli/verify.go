@@ -126,37 +126,41 @@ func checkSources(ctx context.Context, f domain.Fact, dirs []string, ref string)
 			continue
 		}
 		commits[src.Repo] = at.co.commit
-		check, err := at.co.compare(ctx, src, f.LastVerifiedCommits[src.Repo])
-		if err != nil {
-			return nil, nil, fmt.Errorf("compare %s: %w", sourceLabel(src), err)
+		checks = append(checks, at.co.compare(ctx, src, f.LastVerifiedCommits[src.Repo]))
+	}
+	// Don't claim a commit for a repository with a file that wasn't compared.
+	for _, c := range checks {
+		if c.Result == sourceNotCompared {
+			delete(commits, c.Source.Repo)
 		}
-		checks = append(checks, check)
 	}
 	return checks, commits, ctx.Err()
 }
 
 // compare checks src against c. lastVerified, if any, is the baseline instead
-// of the cited commit.
-func (c *checkout) compare(ctx context.Context, src domain.Source, lastVerified string) (sourceCheck, error) {
+// of the cited commit. A partial clone may have a commit but not its files,
+// which leaves nothing to compare with; that is a normal outcome.
+func (c *checkout) compare(ctx context.Context, src domain.Source, lastVerified string) sourceCheck {
 	check := sourceCheck{Source: src, Baseline: src.Commit, ComparedWith: c.commit, ComparedDate: c.date}
 	if lastVerified != "" {
 		check.Baseline = lastVerified
 	}
 	now, err := c.dir.object(ctx, c.commit, src.Path)
 	if err != nil {
-		return check, err
+		return sourceCheck{Source: src, Result: sourceNotCompared, Reason: fmt.Sprintf("can't read commit %s in the checkout: %v", shortCommit(c.commit), err)}
 	}
 	if now == "" {
 		check.Result = sourceMissing
-		return check, nil
+		return check
 	}
 	if _, err := c.dir.commit(ctx, check.Baseline); err != nil {
 		check.Result, check.Reason = sourceNoBaseline, "the checkout doesn't have commit "+shortCommit(check.Baseline)
-		return check, nil
+		return check
 	}
 	before, err := c.dir.object(ctx, check.Baseline, src.Path)
 	if err != nil {
-		return check, err
+		check.Result, check.Reason = sourceNoBaseline, fmt.Sprintf("can't read commit %s in the checkout: %v", shortCommit(check.Baseline), err)
+		return check
 	}
 	switch before {
 	case "":
@@ -166,7 +170,7 @@ func (c *checkout) compare(ctx context.Context, src domain.Source, lastVerified 
 	default:
 		check.Result = sourceChanged
 	}
-	return check, nil
+	return check
 }
 
 func (a *App) printChecks(f domain.Fact, checks []sourceCheck) {
