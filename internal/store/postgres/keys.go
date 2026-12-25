@@ -29,18 +29,24 @@ func (s *Store) CreateAPIKey(ctx context.Context, nk domain.NewAPIKey) (*domain.
 			teamID = &resolved.Team.ID
 		}
 	}
-	tag, err := s.pool.Exec(ctx, `
-		INSERT INTO api_keys (name, role, company_id, team_id, secret_hash)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (name) DO NOTHING
-	`, nk.Name, string(nk.Role), companyID, teamID, nk.SecretHash[:])
+	// One statement, so no key is left behind whose secret the caller never got
+	// because reading it back failed.
+	k, err := scanKey(s.pool.QueryRow(ctx, `
+		WITH k AS (
+			INSERT INTO api_keys (name, role, company_id, team_id, secret_hash)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (name) DO NOTHING
+			RETURNING *
+		)
+		SELECT `+keyColumns+` FROM k `+keyJoins,
+		nk.Name, string(nk.Role), companyID, teamID, nk.SecretHash[:]))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("key name %q is already used: %w", nk.Name, domain.ErrConflict)
+	}
 	if err != nil {
 		return nil, mapPGError(err)
 	}
-	if tag.RowsAffected() == 0 {
-		return nil, fmt.Errorf("key name %q is already used: %w", nk.Name, domain.ErrConflict)
-	}
-	return s.apiKeyByName(ctx, nk.Name)
+	return &k, nil
 }
 
 func (s *Store) ListAPIKeys(ctx context.Context) ([]domain.APIKey, error) {

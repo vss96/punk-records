@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -39,6 +40,17 @@ func TestKeysWorkflow(t *testing.T) {
 		t.Errorf("admin key with --team: code=%d, want 1", code)
 	}
 
+	// Nobody can read a secret again, so losing it has to be an error.
+	for _, args := range [][]string{{"keys", "create", "lost"}, {"keys", "create", "lost-json", "--json"}} {
+		app.Stdout = failingWriter{}
+		code, _, errOut := run(args...)
+		app.Stdout = stdout
+		if code != 1 || !strings.Contains(errOut, "key "+args[2]+" was created, but its secret could not be written") {
+			t.Errorf("%v with stdout closed: code=%d err=%q", args, code, errOut)
+		}
+		run("keys", "revoke", args[2])
+	}
+
 	env["PUNK_API_KEY"] = secret
 	if code, _, errOut := run("store", "Checkout deploys on Tuesdays"); code != 0 {
 		t.Errorf("store with the new key: %s", errOut)
@@ -56,10 +68,14 @@ func TestKeysWorkflow(t *testing.T) {
 	}
 	code, out, _ = run("keys", "list", "--json")
 	var keys []domain.APIKey
-	if err := json.Unmarshal([]byte(out), &keys); code != 0 || err != nil || len(keys) != 2 || keys[0].RevokedAt == nil || keys[1].RevokedAt != nil {
+	if err := json.Unmarshal([]byte(out), &keys); code != 0 || err != nil || len(keys) != 4 || keys[0].RevokedAt == nil || keys[3].RevokedAt != nil {
 		t.Errorf("list --json: code=%d err=%v out=%s", code, err, out)
 	}
 	if code, out, _ := run("keys", "list"); code != 0 || !strings.Contains(out, ", revoked ") {
 		t.Errorf("list: code=%d out=%q", code, out)
 	}
 }
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
