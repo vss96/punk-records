@@ -68,6 +68,25 @@ func TestBlankTextIsInvalidInput(t *testing.T) {
 	}
 }
 
+func TestProviderFailureIsErrEmbeddingFailed(t *testing.T) {
+	p, err := NewOllama("", "", 0, true, newHandlerClient(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":"model not found"}`, http.StatusNotFound)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.Embed(context.Background(), "hello", TaskQuery)
+	if !errors.Is(err, domain.ErrEmbeddingFailed) || !strings.Contains(err.Error(), "model not found") {
+		t.Errorf("Embed = %v, want ErrEmbeddingFailed with the provider's reason", err)
+	}
+	// A caller that gave up says nothing about the provider.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := p.Embed(ctx, "hello", TaskQuery); errors.Is(err, domain.ErrEmbeddingFailed) {
+		t.Errorf("Embed after cancel = %v, want no ErrEmbeddingFailed", err)
+	}
+}
+
 func TestOpenAIProvider(t *testing.T) {
 	var gotAuth string
 	var gotModel string

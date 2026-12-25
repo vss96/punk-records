@@ -6,9 +6,11 @@
 go install github.com/vss96/punk-records/cmd/punk@latest
 ```
 
+Without Go, [download it](getting-started.md).
+
 | Command | What it does |
 | --- | --- |
-| [`punk doctor`](#doctor) | Check the connection, API key, and org context |
+| [`punk doctor`](#doctor) | Check the connection, API key, org context, and embeddings |
 | [`punk init`](#init) | Print MCP config for a client |
 | [`punk org apply`, `punk org show`](#org) | Create or inspect the org hierarchy |
 | [`punk keys`](#keys) | Create, list, and revoke API keys |
@@ -16,6 +18,7 @@ go install github.com/vss96/punk-records/cmd/punk@latest
 | [`punk search`](#search) | Search facts |
 | [`punk store`](#store) | Store a fact |
 | [`punk list`](#list-and-archive) | List the active facts in one scope |
+| [`punk get`](#get) | Show one fact |
 | [`punk archive`](#list-and-archive) | Archive a fact |
 | [`punk verify`](#verify) | Compare a fact's sources with your clone, and record that it still holds |
 | [`punk import`, `punk export`](#import-and-export) | Load or save facts in bulk |
@@ -51,9 +54,10 @@ punk doctor
 [OK]   org            company=acme (2 units, 3 teams, 2 functions)
 [OK]   team           checkout (unit=payments)
 [OK]   function       engineering
+[OK]   search         embedding provider answers
 ```
 
-A failed check prints a hint, and the command exits with `1`.
+The last line runs a small search, which embeds a few words with your provider. A failed check prints a hint, and the command exits with `1`.
 
 ## init
 
@@ -130,6 +134,14 @@ punk store "Payments certificates rotate on the first Monday of each quarter" --
 | `--json` | Print JSON |
 
 [Using the tools well](guide.md) covers what makes a good fact and which scope to pick.
+
+## get
+
+```bash
+punk get 3e0d5cc6-ffa9-44b1-a109-8de882c59f96
+```
+
+This shows one fact of your company, whatever its status, with its sources and the fact that replaced it, if any. `--json` prints every field.
 
 ## list and archive
 

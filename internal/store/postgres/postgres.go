@@ -94,6 +94,12 @@ func New(ctx context.Context, databaseURL string, embeddingDim int, opts ...Opti
 				return fmt.Errorf("enable hnsw.iterative_scan: %w", err)
 			}
 		}
+		// PostgreSQL's default, 4, is for spinning disks. With it the planner
+		// sorts every fact of a scope of about 10,000 rather than read the HNSW
+		// index. A server or DATABASE_URL that sets another value keeps it (ADR-0022).
+		if _, err := conn.Exec(ctx, "SELECT set_config('random_page_cost', '1.1', false) WHERE current_setting('random_page_cost') = '4'"); err != nil {
+			return fmt.Errorf("set random_page_cost: %w", err)
+		}
 		return nil
 	}
 

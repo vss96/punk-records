@@ -107,6 +107,25 @@ func TestSearchesCanUseHNSWIndexUnderGenericPlans(t *testing.T) {
 	}
 }
 
+// TestRandomPageCost checks ADR-0022: connections replace PostgreSQL's default,
+// and keep a value that somebody chose.
+func TestRandomPageCost(t *testing.T) {
+	ctx := context.Background()
+	read := func(st *Store) (got string) {
+		t.Helper()
+		if err := st.pool.QueryRow(ctx, "SELECT current_setting('random_page_cost')").Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := read(openHNSWPathStore(t, storetest.Dim, "random_page_cost=4")); got != "1.1" {
+		t.Errorf("over the default: random_page_cost = %s, want 1.1", got)
+	}
+	if got := read(openHNSWPathStore(t, storetest.Dim, "random_page_cost=2.5")); got != "2.5" {
+		t.Errorf("over a chosen value: random_page_cost = %s, want 2.5", got)
+	}
+}
+
 // openHNSWPathStore opens a store whose cascade Search sends every non-empty
 // scope through the HNSW index (exact-search threshold 0), on connections with
 // sorts disabled so the planner takes the index rather than a btree scan plus

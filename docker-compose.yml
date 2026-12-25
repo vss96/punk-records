@@ -18,6 +18,8 @@ services:
 
   punkd:
     profiles: ["full"]
+    # The released image, or your checkout with `docker compose up --build`.
+    image: "${PUNK_IMAGE:-ghcr.io/vss96/punk-records:latest}"
     build:
       context: .
       dockerfile: Dockerfile
@@ -72,6 +74,8 @@ services:
 
   punkd-ollama:
     profiles: ["ollama"]
+    # The released image, or your checkout with `docker compose up --build`.
+    image: "${PUNK_IMAGE:-ghcr.io/vss96/punk-records:latest}"
     build:
       context: .
       dockerfile: Dockerfile

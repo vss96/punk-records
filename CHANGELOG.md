@@ -2,6 +2,19 @@
 
 Each release has a section here, headed by its tag. [The release workflow](https://github.com/vss96/punk-records/blob/main/.github/workflows/release-binaries.yml) copies that section into the GitHub Release, so links must be absolute.
 
+## Unreleased
+
+### Added
+
+- **`punk get <fact-id>`** shows one fact, with its status, sources, and replacement.
+- **`punk doctor` checks search**, so it now fails when the embedding provider is down. Before, every line said `[OK]` while nothing could be stored or found.
+
+### Changed
+
+- **Faster searches of large scopes.** In a test with 10,000 facts in one team, a search took 7 ms in PostgreSQL instead of 61 ms. `punkd` now sets PostgreSQL's `random_page_cost` to 1.1 on its own connections, unless you changed it from the default. [ADR-0022](https://github.com/vss96/punk-records/blob/main/docs/adr/0022-planner-cost-for-the-hnsw-index.md) has the measurements.
+- **Docker Compose runs the released image** instead of compiling `punkd`. To run your checkout, add `--build`. To upgrade, run `docker compose pull` first.
+- **A failing embedding provider is `503`**, with a message that says so, instead of `500 internal server error`. The details stay in `punkd`'s log.
+
 ## v0.3.0
 
 ### Added

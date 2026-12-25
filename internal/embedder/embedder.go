@@ -23,8 +23,9 @@ const (
 
 // Embedder turns text into a validated domain.Embedding of its configured
 // model and dimensions. Every Embedder checks its output, so no caller ever
-// sees an empty, non-finite, zero-length, or wrongly sized vector, and blank
-// text is domain.ErrInvalidInput.
+// sees an empty, non-finite, zero-length, or wrongly sized vector. Blank text
+// is domain.ErrInvalidInput, and a provider that can't be reached or refuses
+// the request is domain.ErrEmbeddingFailed.
 type Embedder interface {
 	Name() string
 	Model() string
@@ -59,7 +60,10 @@ func (e validatedEmbedder) Embed(ctx context.Context, text string, task TaskType
 	}
 	vec, err := e.p.embed(ctx, text, task)
 	if err != nil {
-		return domain.Embedding{}, fmt.Errorf("%s embedding: %w", e.p.name(), err)
+		if ctx.Err() != nil { // the caller gave up, so it says nothing about the provider
+			return domain.Embedding{}, fmt.Errorf("%s embedding: %w", e.p.name(), err)
+		}
+		return domain.Embedding{}, fmt.Errorf("%s: %w: %w", e.p.name(), domain.ErrEmbeddingFailed, err)
 	}
 	emb, err := domain.NewEmbedding(e.p.model(), vec, e.p.dimensions())
 	if err != nil {
