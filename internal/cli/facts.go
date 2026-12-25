@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/vss96/punk-records/internal/api"
 	"github.com/vss96/punk-records/internal/domain"
 	"go.yaml.in/yaml/v3"
 )
@@ -605,21 +604,32 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	for i, input := range inputs {
-		res, err := storeImportedFact(ctx, client, input)
+	for start := 0; start < len(inputs); {
+		n := importBatchLen(inputs[start:])
+		results, err := client.StoreFacts(ctx, inputs[start:start+n])
 		if err != nil {
-			return fmt.Errorf("fact #%d: %w", i+1, err)
-		}
-		switch {
-		case res.Deduplicated:
-			summary.Deduplicated++
-		case res.Fact.Status == domain.StatusProposed:
-			summary.Proposed++
-		default:
-			summary.Stored++
-			if res.SupersededID != nil {
-				summary.Superseded++
+			var failed *domain.BatchError
+			if errors.As(err, &failed) {
+				return fmt.Errorf("fact #%d: %w", start+failed.Index+1, failed.Err)
 			}
+			return fmt.Errorf("facts #%d to #%d: %w", start+1, start+n, err)
+		}
+		for _, res := range results {
+			switch {
+			case res.Deduplicated:
+				summary.Deduplicated++
+			case res.Status == domain.StatusProposed:
+				summary.Proposed++
+			default:
+				summary.Stored++
+				if res.SupersededID != nil {
+					summary.Superseded++
+				}
+			}
+		}
+		start += n
+		if start < len(inputs) && showProgress(start-n, start) {
+			printText(a.Stderr, "%d of %d facts done\n", start, len(inputs))
 		}
 	}
 
@@ -634,8 +644,27 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 	return nil
 }
 
-func storeImportedFact(ctx context.Context, client *api.Client, input domain.StoreFactInput) (*domain.StoreFactResult, error) {
-	return client.StoreFact(ctx, input)
+// importBatchBytes keeps a batch well under punkd's 2 MiB request limit.
+const importBatchBytes = 1 << 20
+
+// showProgress reports whether a long run that went from prev to done facts
+// should say so: about every 100 facts.
+func showProgress(prev, done int) bool { return prev/100 != done/100 }
+
+// importBatchLen is how many of inputs, at least one, go in the next request.
+func importBatchLen(inputs []domain.StoreFactInput) int {
+	size := 0
+	for i, in := range inputs {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return max(i, 1) // the request reports it
+		}
+		size += len(b)
+		if i > 0 && (i == domain.DefaultBatchFacts || size > importBatchBytes) {
+			return i
+		}
+	}
+	return len(inputs)
 }
 
 func validateStoreInput(in domain.StoreFactInput) error {

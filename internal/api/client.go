@@ -396,20 +396,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, call
 		if msg == "" {
 			msg = strings.TrimSpace(string(raw))
 		}
-		switch resp.StatusCode {
-		case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
-			return fmt.Errorf("%w: %s", domain.ErrInvalidInput, msg)
-		case http.StatusUnauthorized:
-			return fmt.Errorf("%w: %s", domain.ErrUnauthorized, msg)
-		case http.StatusForbidden:
-			return fmt.Errorf("%w: %s", domain.ErrForbidden, msg)
-		case http.StatusNotFound:
-			return fmt.Errorf("%w: %s", domain.ErrNotFound, msg)
-		case http.StatusConflict:
-			return fmt.Errorf("%w: %s", domain.ErrConflict, msg)
-		default:
-			return fmt.Errorf("punkd HTTP %d: %s", resp.StatusCode, msg)
-		}
+		return statusError(resp.StatusCode, msg)
 	}
 
 	if out != nil && len(raw) > 0 {
@@ -418,4 +405,22 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, call
 		}
 	}
 	return nil
+}
+
+// statusError is the error for a failed response, matching the domain error that caused it.
+func statusError(status int, msg string) error {
+	switch status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		return fmt.Errorf("%w: %s", domain.ErrInvalidInput, msg)
+	case http.StatusUnauthorized:
+		return fmt.Errorf("%w: %s", domain.ErrUnauthorized, msg)
+	case http.StatusForbidden:
+		return fmt.Errorf("%w: %s", domain.ErrForbidden, msg)
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: %s", domain.ErrNotFound, msg)
+	case http.StatusConflict:
+		return fmt.Errorf("%w: %s", domain.ErrConflict, msg)
+	default:
+		return fmt.Errorf("punkd HTTP %d: %s", status, msg)
+	}
 }

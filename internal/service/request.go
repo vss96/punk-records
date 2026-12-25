@@ -26,11 +26,13 @@ type storeFactRequest struct {
 }
 
 // textToEmbed is what gets embedded for the fact: the summary, if any, then the content.
-func (r storeFactRequest) textToEmbed() string {
-	if r.summary != "" {
-		return r.summary + "\n" + r.content
+func (r storeFactRequest) textToEmbed() string { return textToEmbed(r.summary, r.content) }
+
+func textToEmbed(summary, content string) string {
+	if summary != "" {
+		return summary + "\n" + content
 	}
-	return r.content
+	return content
 }
 
 // parseStoreFact checks every field of in that does not need the store, so the

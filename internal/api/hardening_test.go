@@ -42,9 +42,10 @@ func (w *infoAwareWriter) Write(p []byte) (int, error) {
 	return w.body.Write(p)
 }
 
-func (f failingEmbedder) Name() string    { return "failing" }
-func (f failingEmbedder) Model() string   { return "failing-v1" }
-func (f failingEmbedder) Dimensions() int { return 4 }
+func (f failingEmbedder) Name() string     { return "failing" }
+func (f failingEmbedder) Model() string    { return "failing-v1" }
+func (f failingEmbedder) Dimensions() int  { return 4 }
+func (f failingEmbedder) Concurrency() int { return 1 }
 func (f failingEmbedder) Embed(context.Context, string, embedder.TaskType) (domain.Embedding, error) {
 	return domain.Embedding{}, f.err
 }

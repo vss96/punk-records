@@ -26,9 +26,10 @@ func NewLocalHash(dimensions int) Embedder {
 	return wrapProvider(&localHash{dims: dimensions})
 }
 
-func (p *localHash) name() string    { return "localhash" }
-func (p *localHash) model() string   { return fmt.Sprintf("localhash-v1-%d", p.dims) }
-func (p *localHash) dimensions() int { return p.dims }
+func (p *localHash) name() string     { return "localhash" }
+func (p *localHash) model() string    { return fmt.Sprintf("localhash-v1-%d", p.dims) }
+func (p *localHash) dimensions() int  { return p.dims }
+func (p *localHash) concurrency() int { return 1 }
 
 func (p *localHash) embed(_ context.Context, trimmed string, _ TaskType) ([]float32, error) {
 	vec := make([]float64, p.dims)

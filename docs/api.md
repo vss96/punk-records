@@ -159,6 +159,30 @@ Request body:
 
 With a member key, a `unit`, `function`, or `company` fact is stored with `"status": "proposed"` and [waits for review](#proposals). Its `supersedes_fact_id` names the fact it replaces once approved; that one stays `active` until then. If nearly the same fact (similarity `>= 0.92`) that replaces the same one already waits, that one is returned with `"deduplicated": true`, whatever the `dedup_mode`.
 
+#### `POST /api/v1/facts/batch`
+Store 1 to 100 facts in order (`200 OK`). Each is an object as for `POST /api/v1/facts`.
+
+```json
+{"facts": [{"context": {"company": "acme", "team": "checkout"}, "content": "..."}, {"content": "..."}]}
+```
+
+The batch ends at the first fact that fails, and those before it stay stored. So check `failed` even though the status is `200`:
+
+```json
+{
+  "results": [{"fact_id": "...", "status": "active", "deduplicated": false}],
+  "failed": {"index": 1, "status": 400, "error": "company slug is required: invalid input"}
+}
+```
+- `results` has one entry per stored fact, in order. `fact_id` is the existing fact when `deduplicated`, and `superseded_id` the one it replaced.
+- `failed` is left out when every fact was stored. `index` counts from 0, and `status` is what a single store would have answered.
+
+#### `POST /api/v1/reembed`
+Embed facts of one company again with the model `punkd` uses now (`200 OK`). Only `PUNK_API_KEY` and admin keys may use this.
+- Body: `{"context": {"company": "acme"}, "limit": 8, "dry_run": false}`. `limit` is 8 by default and at most 100. `dry_run` only counts.
+- Response: `{"model": "embeddinggemma+prompts-v1", "dimensions": 768, "reembedded": 8, "remaining": 410}`. Repeat until `remaining` is `0`.
+- Only active and proposed facts that haven't expired are covered. Nothing but the embedding changes.
+
 #### `POST /api/v1/facts/search`
 Weighted upward cascade semantic search (`200 OK`).
 

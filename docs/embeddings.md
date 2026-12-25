@@ -11,19 +11,19 @@
 
 Override defaults with `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS`. See [Configuration](run-punkd.md#configuration) for every variable.
 
-> **Choose before you store much.** Searches only match facts embedded with the same model and dimension, so changing either hides older facts until they are re-stored.
+> **Choose before you store much.** Searches only match facts embedded with the same model and dimension, so changing either hides older facts until you run [`punk reembed`](cli.md#reembed).
 
 ## Which Ollama model
 
 The default is `embeddinggemma`, which found the right fact more often than the others on the project's [retrieval test set](testing.md#scoring-search-quality), at the same speed as `nomic-embed-text`. It is under the Gemma Terms of Use. For an Apache 2.0 model, set `EMBEDDING_MODEL=nomic-embed-text`, or `OLLAMA_EMBED_MODEL` with Docker Compose.
 
-**Already storing facts with `nomic-embed-text`, the default in v0.1.0?** Set it explicitly in the same way, or searches stop finding them.
+**Already storing facts with `nomic-embed-text`, the default in v0.1.0?** Set it explicitly in the same way, or switch to the new default and run [`punk reembed`](cli.md#reembed). Otherwise searches stop finding them.
 
 ## Ollama task prompts
 
 With Ollama, models trained with retrieval prompts (`nomic-embed-text`, `nomic-embed-text-v2-moe`, `embeddinggemma`, `qwen3-embedding`, `mxbai-embed-large`, `snowflake-arctic-embed`, `snowflake-arctic-embed2`) get their query and document prompts added, and their facts are stored under the model name plus `+prompts-v1` (for example `embeddinggemma+prompts-v1`).
 
-**Upgrading from an earlier release with facts already stored under one of those models without prompts?** Set `OLLAMA_TASK_PROMPTS=false` to keep them searchable and deduplicated.
+**Upgrading from an earlier release with facts already stored under one of those models without prompts?** Set `OLLAMA_TASK_PROMPTS=false` to keep them searchable and deduplicated, or run [`punk reembed`](cli.md#reembed).
 
 ## Ollama performance on CPU
 

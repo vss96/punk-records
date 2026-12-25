@@ -96,6 +96,8 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/v1/companies/{company}/org", s.requireAuth(http.HandlerFunc(s.handleGetOrgHierarchy)))
 
 	s.mux.Handle("POST /api/v1/facts", s.requireAuth(http.HandlerFunc(s.handleStoreFact)))
+	s.mux.Handle("POST /api/v1/facts/batch", s.requireAuth(http.HandlerFunc(s.handleStoreFacts)))
+	s.mux.Handle("POST /api/v1/reembed", s.requireAuth(http.HandlerFunc(s.handleReembed)))
 	s.mux.Handle("POST /api/v1/facts/search", s.requireAuth(http.HandlerFunc(s.handleSearchFacts)))
 	s.mux.Handle("GET /api/v1/facts", s.requireAuth(http.HandlerFunc(s.handleListFacts)))
 	s.mux.Handle("GET /api/v1/facts/{id}", s.requireAuth(http.HandlerFunc(s.handleGetFact)))
@@ -537,6 +539,12 @@ func statusForError(err error) int {
 }
 
 func (s *Server) respondError(w http.ResponseWriter, r *http.Request, err error) {
+	s.logServerError(r, err)
+	writeError(w, err)
+}
+
+// logServerError logs err if it is punkd's failure rather than the caller's.
+func (s *Server) logServerError(r *http.Request, err error) {
 	if statusForError(err) >= http.StatusInternalServerError && r.Context().Err() == nil && !errors.Is(err, context.Canceled) {
 		s.logger.ErrorContext(r.Context(), "internal api error",
 			"method", r.Method,
@@ -544,7 +552,6 @@ func (s *Server) respondError(w http.ResponseWriter, r *http.Request, err error)
 			"error", err,
 		)
 	}
-	writeError(w, err)
 }
 
 func writeError(w http.ResponseWriter, err error) {

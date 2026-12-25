@@ -6,6 +6,7 @@ go_library(
         "git.go",
         "keys.go",
         "org.go",
+        "reembed.go",
         "review.go",
         "text.go",
         "verify.go",
@@ -27,6 +28,7 @@ go_test(
     srcs = [
         "cli_test.go",
         "keys_test.go",
+        "reembed_test.go",
         "review_test.go",
         "text_test.go",
         "verify_test.go",

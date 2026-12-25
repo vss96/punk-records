@@ -135,35 +135,57 @@ func (s *Service) GetOrgHierarchy(ctx context.Context, companySlug string) (*dom
 // waits for review instead; if nearly the same one already does, that one is
 // returned, whatever the dedup mode.
 func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*domain.StoreFactResult, error) {
-	req, err := parseStoreFact(input, time.Now().UTC())
+	p, err := s.prepareFact(ctx, input, time.Now().UTC())
 	if err != nil {
 		return nil, err
+	}
+	emb, err := s.embedder.Embed(ctx, p.req.textToEmbed(), embedder.TaskDocument)
+	if err != nil {
+		return nil, err
+	}
+	return s.storePrepared(ctx, p, emb)
+}
+
+// preparedFact is a fact that passed every check that needs no embedding.
+type preparedFact struct {
+	input    domain.StoreFactInput
+	req      storeFactRequest
+	resolved domain.ResolvedContext
+	scope    domain.Scope
+	propose  bool // it must wait for review
+}
+
+// prepareFact checks input and that the caller may store it. now anchors its TTL.
+func (s *Service) prepareFact(ctx context.Context, input domain.StoreFactInput, now time.Time) (preparedFact, error) {
+	req, err := parseStoreFact(input, now)
+	if err != nil {
+		return preparedFact{}, err
 	}
 	caller, err := s.principal.Confine(input.Context)
 	if err != nil {
-		return nil, err
+		return preparedFact{}, err
 	}
 	resolved, err := s.store.ResolveContext(ctx, caller)
 	if err != nil {
-		return nil, err
+		return preparedFact{}, err
 	}
 	scope, err := targetScope(resolved, req.scopeType)
 	if err != nil {
-		return nil, err
+		return preparedFact{}, err
 	}
 	// A fact this one supersedes is in the same scope, so this covers it too.
 	propose := s.principal.MustPropose(scope)
 	if !propose {
 		if err := s.principal.CheckChange(scope); err != nil {
-			return nil, err
+			return preparedFact{}, err
 		}
 	}
+	return preparedFact{input: input, req: req, resolved: resolved, scope: scope, propose: propose}, nil
+}
 
-	emb, err := s.embedder.Embed(ctx, req.textToEmbed(), embedder.TaskDocument)
-	if err != nil {
-		return nil, err
-	}
-
+// storePrepared stores p, embedded as emb, handling near-duplicates and superseding.
+func (s *Service) storePrepared(ctx context.Context, p preparedFact, emb domain.Embedding) (*domain.StoreFactResult, error) {
+	input, req, resolved, scope, propose := p.input, p.req, p.resolved, p.scope, p.propose
 	similar, err := s.store.Search(ctx, store.SimilarInScopeQuery(resolved.CompanyID, scope, emb, similarReportThreshold, 5))
 	if err != nil {
 		return nil, err

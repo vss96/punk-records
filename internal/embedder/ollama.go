@@ -159,6 +159,10 @@ func (p *ollama) name() string    { return "ollama" }
 func (p *ollama) model() string   { return p.label }
 func (p *ollama) dimensions() int { return p.dims }
 
+// concurrency is 1 because Ollama on a CPU answers one request at a time, and
+// time spent waiting for its turn would count towards a request's timeout.
+func (p *ollama) concurrency() int { return 1 }
+
 type ollamaEmbedRequest struct {
 	Model string `json:"model"`
 	Input string `json:"input"`
