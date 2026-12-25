@@ -157,19 +157,35 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 	if *jsonOut {
 		return writeIndentedJSON(a.Stdout, res)
 	}
+	proposed := res.Fact.Status == domain.StatusProposed
+	if res.Deduplicated && proposed {
+		printText(a.Stdout, "Not stored: nearly the same fact already waits for review: %s [%s:%s]: %s\n",
+			res.Fact.ID, res.Fact.Scope.Type(), res.Fact.ScopeSlug, res.Fact.Content)
+		return nil
+	}
 	if res.Deduplicated {
 		printText(a.Stdout, "Deduplicated against %s [%s:%s]: %s\n",
 			res.Fact.ID, res.Fact.Scope.Type(), res.Fact.ScopeSlug, res.Fact.Content)
 		return nil
 	}
-	printText(a.Stdout, "Stored %s [%s:%s]: %s",
-		res.Fact.ID, res.Fact.Scope.Type(), res.Fact.ScopeSlug, res.Fact.Content)
+	verb, advice := "Stored", "; archive any that is redundant or outdated"
+	if proposed {
+		verb, advice = "Proposed", ""
+	}
+	printText(a.Stdout, "%s %s [%s:%s]: %s",
+		verb, res.Fact.ID, res.Fact.Scope.Type(), res.Fact.ScopeSlug, res.Fact.Content)
 	if res.SupersededID != nil {
 		printText(a.Stdout, " (superseded %s)", *res.SupersededID)
 	}
+	if res.Fact.Supersedes != nil {
+		printText(a.Stdout, " (to supersede %s)", *res.Fact.Supersedes)
+	}
 	_, _ = fmt.Fprintln(a.Stdout)
+	if proposed {
+		_, _ = fmt.Fprintln(a.Stdout, "It waits for a maintainer's review (punk review), and searches leave it out until then.")
+	}
 	if dups := res.NearDuplicates(); len(dups) > 0 {
-		printText(a.Stdout, "Closest near-duplicates in this scope, active when checked; archive any that is redundant or outdated:\n")
+		printText(a.Stdout, "Closest near-duplicates in this scope, active when checked%s:\n", advice)
 		for _, d := range dups {
 			printText(a.Stdout, "- [sim=%.3f] %s\n   id=%s\n", d.Similarity, d.Fact.Content, d.Fact.ID)
 			a.printProvenance(d.Fact)
@@ -519,6 +535,7 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 		Stored       int `json:"stored"`
 		Deduplicated int `json:"deduplicated"`
 		Superseded   int `json:"superseded"`
+		Proposed     int `json:"proposed"` // wait for review, and not counted as stored
 	}
 	summary := importSummary{Total: len(inputs)}
 
@@ -535,9 +552,12 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("fact #%d: %w", i+1, err)
 		}
-		if res.Deduplicated {
+		switch {
+		case res.Deduplicated:
 			summary.Deduplicated++
-		} else {
+		case res.Fact.Status == domain.StatusProposed:
+			summary.Proposed++
+		default:
 			summary.Stored++
 			if res.SupersededID != nil {
 				summary.Superseded++
@@ -550,6 +570,9 @@ func (a *App) runImport(ctx context.Context, args []string) error {
 	}
 	printText(a.Stdout, "Imported %d fact(s): %d stored, %d deduplicated, %d superseded; companies: %s\n",
 		summary.Total, summary.Stored, summary.Deduplicated, summary.Superseded, strings.Join(companies, ", "))
+	if summary.Proposed > 0 {
+		printText(a.Stdout, "%d more fact(s) wait for a maintainer's review (punk review)\n", summary.Proposed)
+	}
 	return nil
 }
 

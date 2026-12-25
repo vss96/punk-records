@@ -47,6 +47,15 @@ type SearchQuery struct {
 	// UnverifiedWeight is 1 to ignore verification.
 	UnverifiedWeight float64
 	Exact            bool
+	// Status is active if empty.
+	Status domain.FactStatus
+}
+
+// Review is a maintainer's decision on a proposed fact.
+type Review struct {
+	Approve bool
+	// ByKey names the key that decided. It is empty for PUNK_API_KEY.
+	ByKey string
 }
 
 // Verification records who checked a fact and at which commits, keyed by repository.
@@ -74,6 +83,13 @@ func SimilarInScopeQuery(companyID uuid.UUID, scope domain.Scope, query domain.E
 		UnverifiedWeight: 1,
 		Exact:            true,
 	}
+}
+
+// SimilarProposalsQuery is SimilarInScopeQuery over the facts that wait for review.
+func SimilarProposalsQuery(companyID uuid.UUID, scope domain.Scope, query domain.Embedding, minSimilarity float64, limit int) SearchQuery {
+	q := SimilarInScopeQuery(companyID, scope, query, minSimilarity, limit)
+	q.Status = domain.StatusProposed
+	return q
 }
 
 // Limits returns the result limit and the per-scope candidate limit with
@@ -129,9 +145,22 @@ type Store interface {
 	// ErrConflict (see CheckSupersedable), and of concurrent supersedes of one
 	// fact exactly one succeeds. A failed supersede stores nothing.
 	InsertFact(ctx context.Context, fact domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error)
+	// ProposeFact stores fact as proposed. supersedeID is recorded as the fact
+	// it replaces once approved, under InsertFact's conditions, and is not
+	// changed yet.
+	ProposeFact(ctx context.Context, fact domain.NewFact, supersedeID *uuid.UUID) (*domain.Fact, error)
+	// ReviewFact makes a proposed fact of companyID active or archived and
+	// returns it. Approving it supersedes the fact it replaces in the same
+	// transaction, and is ErrConflict if that one is no longer active. A fact
+	// that isn't proposed is ErrConflict (see CheckReviewable), so of
+	// concurrent reviews of one fact exactly one succeeds.
+	ReviewFact(ctx context.Context, companyID, id uuid.UUID, review Review) (*domain.Fact, error)
+	// ListProposals returns the unexpired facts of companyID, in any scope,
+	// that wait for review, oldest first.
+	ListProposals(ctx context.Context, companyID uuid.UUID, limit, offset int) ([]domain.Fact, error)
 	// GetFact and ArchiveFact see only facts of companyID: a fact of another
 	// company is reported as ErrNotFound, exactly like a missing one.
-	// Archiving a superseded fact is ErrConflict (see CheckArchivable);
+	// Archiving a superseded or proposed fact is ErrConflict (see CheckArchivable);
 	// archiving an archived one again succeeds.
 	GetFact(ctx context.Context, companyID, id uuid.UUID) (*domain.Fact, error)
 	ArchiveFact(ctx context.Context, companyID, id uuid.UUID) error

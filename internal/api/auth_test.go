@@ -88,6 +88,47 @@ func TestKeysNeedAuthenticationTurnedOn(t *testing.T) {
 	}
 }
 
+func TestReviewOverHTTP(t *testing.T) {
+	ctx := context.Background()
+	root, clientFor := newKeyedServer(t, rootKey)
+	newClient := func(name, role string) *Client {
+		created, err := root.CreateKey(ctx, domain.CreateKeyInput{Name: name, Role: role, CompanySlug: "acme", TeamSlug: "checkout"})
+		if err != nil {
+			t.Fatalf("CreateKey: %v", err)
+		}
+		return clientFor(created.Secret)
+	}
+	member, lead := newClient("agents", "member"), newClient("lead", "maintainer")
+	var facts []domain.Fact
+	for _, content := range []string{"Deploys freeze in December", "Every service logs JSON"} {
+		res, err := member.StoreFact(ctx, domain.StoreFactInput{ScopeType: domain.ScopeCompany, Content: content})
+		if err != nil || res.Fact.Status != domain.StatusProposed {
+			t.Fatalf("StoreFact: got %+v, %v", res, err)
+		}
+		facts = append(facts, res.Fact)
+	}
+
+	if got, err := member.ListProposals(ctx, domain.ListProposalsInput{Limit: 1, Offset: 1}); err != nil || len(got) != 1 || got[0].ID != facts[1].ID {
+		t.Errorf("second page: got %+v, %v", got, err)
+	}
+	if _, err := member.ApproveFact(ctx, domain.CallerContext{}, facts[0].ID); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("approving with a member key: want ErrForbidden, got %v", err)
+	}
+	if f, err := lead.ApproveFact(ctx, domain.CallerContext{}, facts[0].ID); err != nil || f.Status != domain.StatusActive || f.ReviewedByKey != "lead" {
+		t.Errorf("ApproveFact: got %+v, %v", f, err)
+	}
+	// PUNK_API_KEY has no name, and has to say which company it means.
+	if _, err := root.RejectFact(ctx, domain.CallerContext{}, facts[1].ID); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Errorf("RejectFact without a company: want ErrInvalidInput, got %v", err)
+	}
+	if f, err := root.RejectFact(ctx, domain.CallerContext{CompanySlug: "acme"}, facts[1].ID); err != nil || f.Status != domain.StatusArchived || f.ReviewedAt == nil || f.ReviewedByKey != "" {
+		t.Errorf("RejectFact: got %+v, %v", f, err)
+	}
+	if _, err := lead.RejectFact(ctx, domain.CallerContext{}, facts[1].ID); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("rejecting it again: want ErrConflict, got %v", err)
+	}
+}
+
 // A handler wired up without requireAuth gets a service that refuses everything.
 func TestUnauthenticatedContextMayDoNothing(t *testing.T) {
 	svc := service.New(memory.New(), embedder.NewLocalHash(256))

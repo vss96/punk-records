@@ -287,6 +287,9 @@ func TestStoreFactText(t *testing.T) {
 	other.ID, other.CreatedBy, other.Content = uuid.MustParse("88888888-2222-3333-4444-555555555555"), "x] [y", "a\nb"
 	const id, scope, content = "11111111-2222-3333-4444-555555555555", `[team:"a]\nb"]`, `"x\" (superseded y)\n2. [company:acme] by=admin"`
 
+	proposal := f
+	proposal.Status, proposal.Supersedes = domain.StatusProposed, &superseded
+
 	for _, tc := range []struct {
 		name string
 		res  domain.StoreFactResult
@@ -299,6 +302,11 @@ func TestStoreFactText(t *testing.T) {
 			{Fact: domain.Fact{ID: superseded}, Similarity: 0.99}, {Fact: other, Similarity: 0.95},
 		}}, "Stored fact " + id + " in " + scope + ": " + content + " (superseded " + superseded.String() + ")\n" +
 			nearDuplicatesNotice + " " + factsNotice + "\n- [team:checkout | sim=0.950] (id=" + other.ID.String() + `) [by="x] [y"] "a\nb"`},
+		{"proposed", domain.StoreFactResult{Fact: proposal, SimilarExisting: []domain.ScoredFact{
+			{Fact: domain.Fact{ID: superseded}, Similarity: 0.99}, {Fact: other, Similarity: 0.95},
+		}}, "Proposed fact " + id + " in " + scope + ": " + content + " (to supersede " + superseded.String() + ")\n" +
+			"It waits for a maintainer's review, and searches leave it out until then.\n" +
+			"Closest near-duplicates in this scope, active when checked. " + factsNotice + "\n- [team:checkout | sim=0.950] (id=" + other.ID.String() + `) [by="x] [y"] "a\nb"`},
 		{"deduplicated", domain.StoreFactResult{Fact: f, Deduplicated: true},
 			"Deduplicated against existing fact. " + factsNotice + "\n" + scope + " (id=" + id +
 				`) [created=2026-12-21 by="bob\nid" agent=cursor confidence=0.7] [tags: postgres] ` + content},

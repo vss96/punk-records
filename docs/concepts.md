@@ -47,6 +47,8 @@ Sources and verifications are claims by whoever wrote them. `punkd` never opens 
 
 ## Fact lifecycle
 
+A unit, function, or company fact stored with a [member key](run-punkd.md#who-can-do-what) starts as **proposed**, and becomes `active` when a maintainer [approves it](run-punkd.md#review-wider-facts). Any other fact is `active` at once.
+
 Facts are `active` until they are **superseded** by a newer fact, **archived**, or pass their **expiry** (`ttl_hours`). Only active, unexpired facts show up in searches and listings; the history stays in the store.
 
 ## Embeddings

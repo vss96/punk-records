@@ -68,11 +68,15 @@ func (a *App) runKeysCreate(ctx context.Context, args []string) error {
 		return err
 	}
 	if *jsonOut {
-		return writeIndentedJSON(a.Stdout, created)
+		err = writeIndentedJSON(a.Stdout, created)
+	} else {
+		// Only the secret goes to stdout, so it can be piped into a secret store.
+		printText(a.Stderr, "Created %s key %s (%s). Save it now: it can't be shown again.\n", created.Key.Role, created.Key.Name, keyTeam(created.Key))
+		_, err = fmt.Fprintln(a.Stdout, escapeText(created.Secret))
 	}
-	// Only the secret goes to stdout, so it can be piped into a secret store.
-	printText(a.Stderr, "Created %s key %s (%s). Save it now: it can't be shown again.\n", created.Key.Role, created.Key.Name, keyTeam(created.Key))
-	printText(a.Stdout, "%s\n", created.Secret)
+	if err != nil {
+		return fmt.Errorf("key %s was created, but its secret could not be written, so revoke it and create another: %w", created.Key.Name, err)
+	}
 	return nil
 }
 

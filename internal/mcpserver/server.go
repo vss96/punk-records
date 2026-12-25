@@ -22,6 +22,7 @@ Usage guidance:
 - When you discover durable knowledge a future session would need, call store_fact with a self-contained sentence that makes sense without this conversation. Default to team scope; use unit, function, or company only when the fact applies beyond the current team. Set confidence below 1 for anything you inferred rather than checked.
 - When a fact comes from a file you read in a Git repository, store it with that file in sources, citing a commit on the default branch that has the same content. If there is none yet, leave the source out. Without Git, cite a URL if there is one, or store the fact without sources.
 - If store_fact reports near-duplicates, the new fact was stored alongside them: archive any that is redundant or outdated.
+- If store_fact says it proposed the fact, a maintainer has to approve it before anyone finds it. Tell the user, and don't store it again.
 - If a fact you found is outdated or wrong, store the replacement with supersedes_fact_id set to that fact's id and match both scope_type and the original scope's slug (pass the original team, unit, or function override, keeping team and unit consistent) so the replacement stays in the same scope. Use archive_fact to retire obsolete facts with no replacement.
 - Call get_org_hierarchy if you need to check valid unit, team, or function slugs or confirm this session's default org context.`
 
@@ -85,6 +86,10 @@ type factDTO struct {
 	EmbeddingDim    int            `json:"embedding_dim"`
 	CreatedAt       time.Time      `json:"created_at"`
 	UpdatedAt       time.Time      `json:"updated_at"`
+
+	Supersedes    string     `json:"supersedes_fact_id,omitempty"`
+	ReviewedAt    *time.Time `json:"reviewed_at,omitempty"`
+	ReviewedByKey string     `json:"reviewed_by_key,omitempty"`
 
 	Sources             []sourceDTO       `json:"sources,omitempty"`
 	LastVerifiedAt      *time.Time        `json:"last_verified_at,omitempty"`
@@ -162,6 +167,10 @@ func toFactDTO(f domain.Fact) factDTO {
 		EmbeddingDim:    f.EmbeddingDim,
 		CreatedAt:       f.CreatedAt,
 		UpdatedAt:       f.UpdatedAt,
+
+		Supersedes:    uuidPtrString(f.Supersedes),
+		ReviewedAt:    f.ReviewedAt,
+		ReviewedByKey: f.ReviewedByKey,
 
 		Sources:             sources,
 		LastVerifiedAt:      f.LastVerifiedAt,
@@ -450,7 +459,7 @@ func registerGetFact(server *mcp.Server, backend Backend, defaults domain.Caller
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get_fact",
 		Title:       "Get Fact",
-		Description: "Fetch one fact of the company by its UUID, with its full content, provenance, and status. Also returns superseded, archived, and expired facts, which search_facts and list_facts leave out; superseded_by names the replacement.",
+		Description: "Fetch one fact of the company by its UUID, with its full content, provenance, and status. Also returns proposed, superseded, archived, and expired facts, which search_facts and list_facts leave out; superseded_by names the replacement.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:          "Get Fact",
 			ReadOnlyHint:   true,

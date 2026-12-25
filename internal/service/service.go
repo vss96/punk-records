@@ -18,6 +18,9 @@ const (
 	// DedupThreshold is the similarity from which dedup_mode skip and supersede
 	// treat an existing fact as the same one.
 	DedupThreshold = 0.92
+	// maxWaitingChecked is how many near-duplicates waiting for review a new
+	// proposal is compared with.
+	maxWaitingChecked = 20
 	// DefaultMinSimilarity is the similarity a search result needs unless the caller says otherwise.
 	DefaultMinSimilarity = 0.20
 	defaultSearchLimit   = 10
@@ -127,7 +130,10 @@ func (s *Service) GetOrgHierarchy(ctx context.Context, companySlug string) (*dom
 	return s.store.GetOrgHierarchy(ctx, companySlug)
 }
 
-// StoreFact embeds and stores a fact in the caller's chosen org scope, handling near-duplicate detection and superseding.
+// StoreFact embeds and stores a fact in the caller's chosen org scope, handling
+// near-duplicate detection and superseding. A fact the caller may only propose
+// waits for review instead; if nearly the same one already does, that one is
+// returned, whatever the dedup mode.
 func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*domain.StoreFactResult, error) {
 	req, err := parseStoreFact(input, time.Now().UTC())
 	if err != nil {
@@ -146,8 +152,11 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 		return nil, err
 	}
 	// A fact this one supersedes is in the same scope, so this covers it too.
-	if err := s.principal.CheckChange(scope); err != nil {
-		return nil, err
+	propose := s.principal.MustPropose(scope)
+	if !propose {
+		if err := s.principal.CheckChange(scope); err != nil {
+			return nil, err
+		}
 	}
 
 	emb, err := s.embedder.Embed(ctx, req.textToEmbed(), embedder.TaskDocument)
@@ -177,7 +186,32 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 		}
 	}
 
-	inserted, err := s.store.InsertFact(ctx, domain.NewFact{
+	insert := s.store.InsertFact
+	if propose {
+		waiting, err := s.store.Search(ctx, store.SimilarProposalsQuery(resolved.CompanyID, scope, emb, DedupThreshold, maxWaitingChecked))
+		if err != nil {
+			return nil, err
+		}
+		for _, w := range waiting {
+			// One that replaces another fact is another proposal.
+			if sameID(w.Fact.Supersedes, supersedeID) {
+				if supersedeID != nil {
+					// It can't be approved any more if that fact was retired.
+					old, err := s.store.GetFact(ctx, resolved.CompanyID, *supersedeID)
+					if err != nil {
+						return nil, err
+					}
+					if err := store.CheckSupersedable(old.ID, old.Scope, old.Status, scope); err != nil {
+						return nil, err
+					}
+				}
+				return &domain.StoreFactResult{Fact: w.Fact, Deduplicated: true, SimilarExisting: similar}, nil
+			}
+		}
+		insert = s.store.ProposeFact
+	}
+
+	inserted, err := insert(ctx, domain.NewFact{
 		CompanyID:       resolved.CompanyID,
 		Scope:           scope,
 		Content:         req.content,
@@ -202,6 +236,9 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 	}
 	if err != nil {
 		return nil, err
+	}
+	if propose {
+		return &domain.StoreFactResult{Fact: *inserted, SimilarExisting: similar}, nil
 	}
 	return &domain.StoreFactResult{
 		Fact:            *inserted,

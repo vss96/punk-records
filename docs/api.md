@@ -156,6 +156,8 @@ Request body:
 - `supersedes_fact_id`: an `active` fact to replace. It must be in the same scope as the new fact (same `scope_type` and same team, unit, or function), else `400`.
 - `dedup_mode`: `allow` (default), `skip` (returns existing fact if similarity `>= 0.92`), or `supersede` (marks top match `>= 0.92` as `superseded`).
 
+With a member key, a `unit`, `function`, or `company` fact is stored with `"status": "proposed"` and [waits for review](#proposals). Its `supersedes_fact_id` names the fact it replaces once approved; that one stays `active` until then. If nearly the same fact (similarity `>= 0.92`) that replaces the same one already waits, that one is returned with `"deduplicated": true`, whatever the `dedup_mode`.
+
 #### `POST /api/v1/facts/search`
 Weighted upward cascade semantic search (`200 OK`).
 
@@ -218,7 +220,7 @@ Fetch a single fact of the caller's company by UUID (`200 OK`).
 #### `POST /api/v1/facts/{id}/archive`
 Mark a fact of the caller's company `archived` (`200 OK`, `{"status": "archived"}`).
 - The company is named as for `GET /api/v1/facts/{id}`; a fact of another company is `404` and is left unchanged.
-- A `superseded` fact is `409` and is left unchanged: it is already retired, and keeps pointing at its replacement. Archiving an `archived` fact again succeeds.
+- A `superseded` fact is `409` and is left unchanged: it is already retired, and keeps pointing at its replacement. Archiving an `archived` fact again succeeds. A `proposed` one is `409` too; [reject it](#proposals) instead.
 
 #### `POST /api/v1/facts/{id}/verify`
 Record that the caller checked a fact and it still holds (`200 OK`, the updated fact).
@@ -232,8 +234,18 @@ Request body, all of it optional:
 ```
 - `commits` gives the commit each repository was checked at. A repository left out keeps the commit of its last verification. One that no file source of the fact names is `400`.
 - The company is named as for `GET /api/v1/facts/{id}`, or in the body; a fact of another company is `404`.
-- A superseded, archived, or expired fact is `409`.
+- A superseded, archived, proposed, or expired fact is `409`.
 - `updated_at` doesn't change.
+
+### Proposals
+
+Facts that member keys proposed for more than their own team. See [Review wider facts](run-punkd.md#review-wider-facts). The company is named as for `GET /api/v1/facts/{id}`.
+
+- **`GET /api/v1/proposals`** — List the company's unexpired proposed facts in every scope, oldest first (`{"facts": [...]}`). Any key may. Query params: `limit` (default `50`, max `200`), `offset`.
+- **`POST /api/v1/proposals/{id}/approve`** — Make the fact `active` and mark the one it replaces `superseded`, in one transaction. Returns the fact. `409` if it has expired, or if the one it replaces is no longer active.
+- **`POST /api/v1/proposals/{id}/reject`** — Mark the fact `archived` and return it.
+
+Both need a maintainer or admin key, and are `409` for a fact that isn't waiting. A reviewed fact has `reviewed_at`, and `reviewed_by_key` unless the review was with `PUNK_API_KEY`.
 
 ---
 

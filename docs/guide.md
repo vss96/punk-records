@@ -27,6 +27,8 @@ The text, in MCP and in `punk search` and `punk list`, also shows when the fact 
 - **function** for discipline-wide standards ("engineering uses conventional commits").
 - **company** for policies and shared resources.
 
+With a member key, anything wider than your team is only proposed: nobody finds it until a maintainer [approves it](run-punkd.md#review-wider-facts), so don't store it again.
+
 Write each fact so it stands alone. A future reader sees only the fact, not your conversation. "Checkout service requires pgxpool max 20 connections per pod" is useful; "we bumped it to 20" is not. Add a `summary` for long facts and `tags` for filtering.
 
 Never store a secret. Facts are shared across the org, may be sent to an external embedding provider, and are never hard-deleted. Store where the secret lives instead: "the checkout Stripe key is in Vault at `kv/checkout/stripe`". `punkd` rejects facts that contain recognisable tokens, private keys, or URL passwords ([full list](api.md#secrets)), but it can't recognise every secret.

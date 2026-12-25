@@ -99,12 +99,20 @@ func TestMCPSessionActsForItsKey(t *testing.T) {
 	}
 	for name, args := range map[string]map[string]any{
 		"another team": {"content": "x", "team": "refunds"},
-		"company fact": {"content": "x", "scope_type": "company"},
 		"other tenant": {"content": "x", "company": "globex", "scope_type": "company"},
 	} {
 		if text, isErr := toolText(t, s, "store_fact", args); !isErr || !strings.Contains(text, "forbidden") {
 			t.Errorf("%s: got %q, want a forbidden error", name, text)
 		}
+	}
+	company := map[string]any{"content": "Deploys freeze in December", "scope_type": "company"}
+	for _, want := range []string{"Proposed fact ", "Not stored: nearly the same fact already waits"} {
+		if text, isErr := toolText(t, s, "store_fact", company); isErr || !strings.HasPrefix(text, want) {
+			t.Errorf("company fact: got %q, want %q", text, want)
+		}
+	}
+	if text, _ := toolText(t, s, "search_facts", map[string]any{"query": "Deploys freeze in December"}); strings.Contains(text, "freeze") {
+		t.Errorf("search_facts returns a proposal: %q", text)
 	}
 }
 

@@ -68,6 +68,15 @@ func TestRolesLimitChanges(t *testing.T) {
 						t.Errorf("%s: want ErrForbidden, got %v", op, err)
 					}
 				}
+				// A member's fact for more than one team is only a proposal.
+				proposes := who.name == "member" && tc.scopeType != domain.ScopeTeam
+				checkStore := func(op string, res *domain.StoreFactResult, err error) {
+					t.Helper()
+					check(op, who.may.change || proposes, err)
+					if err == nil && (res.Fact.Status == domain.StatusProposed) != proposes {
+						t.Errorf("%s: got status %s", op, res.Fact.Status)
+					}
+				}
 				var ids []uuid.UUID
 				for range 3 {
 					res, err := store(svc, "seeded by the operator", nil)
@@ -86,10 +95,10 @@ func TestRolesLimitChanges(t *testing.T) {
 
 				_, err = who.svc.VerifyFact(ctx, ids[0], domain.VerifyFactInput{Context: caller})
 				check("verify", who.may.verify, err)
-				_, err = store(who.svc, "added", nil)
-				check("store", who.may.change, err)
-				_, err = store(who.svc, "replacement", &ids[1])
-				check("supersede", who.may.change, err)
+				res, err := store(who.svc, "added", nil)
+				checkStore("store", res, err)
+				res, err = store(who.svc, "replacement", &ids[1])
+				checkStore("supersede", res, err)
 				check("archive", who.may.change, who.svc.ArchiveFact(ctx, caller, ids[2]))
 
 				for i, retired := range map[int]domain.FactStatus{0: domain.StatusActive, 1: domain.StatusSuperseded, 2: domain.StatusArchived} {

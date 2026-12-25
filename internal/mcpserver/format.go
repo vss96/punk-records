@@ -42,6 +42,10 @@ func factLine(n int, f domain.Fact, ranking string) string {
 // another author's, so it is shown with the notice and its own provenance. So
 // are the near-duplicates of a stored fact.
 func storeFactText(res domain.StoreFactResult) string {
+	proposed := res.Fact.Status == domain.StatusProposed
+	if res.Deduplicated && proposed {
+		return "Not stored: nearly the same fact already waits for a maintainer's review, and searches leave it out until then. " + factsNotice + "\n" + factEntry(res.Fact, "")
+	}
 	if res.Deduplicated {
 		return "Deduplicated against existing fact. " + factsNotice + "\n" + factEntry(res.Fact, "")
 	}
@@ -49,8 +53,17 @@ func storeFactText(res domain.StoreFactResult) string {
 	if res.SupersededID != nil {
 		text += fmt.Sprintf(" (superseded %s)", *res.SupersededID)
 	}
+	notice := nearDuplicatesNotice
+	if proposed {
+		text = fmt.Sprintf("Proposed fact %s in [%s]: %s", res.Fact.ID, scopeLabel(res.Fact), excerpt(res.Fact))
+		if res.Fact.Supersedes != nil {
+			text += fmt.Sprintf(" (to supersede %s)", *res.Fact.Supersedes)
+		}
+		text += "\nIt waits for a maintainer's review, and searches leave it out until then."
+		notice = "Closest near-duplicates in this scope, active when checked."
+	}
 	if dups := res.NearDuplicates(); len(dups) > 0 {
-		text += "\n" + nearDuplicatesNotice + " " + factsNotice
+		text += "\n" + notice + " " + factsNotice
 		for _, d := range dups {
 			text += "\n- " + factEntry(d.Fact, fmt.Sprintf("sim=%.3f", d.Similarity))
 		}
@@ -115,6 +128,11 @@ func factDetail(f domain.Fact) string {
 	add("scope", scopeLabel(f))
 	add("status", token(string(f.Status)))
 	add("superseded_by", uuidPtrString(f.SupersededBy))
+	add("supersedes", uuidPtrString(f.Supersedes))
+	if f.ReviewedAt != nil {
+		add("reviewed", f.ReviewedAt.UTC().Format(minuteLayout))
+		add("reviewed_by_key", token(f.ReviewedByKey))
+	}
 	if !f.CreatedAt.IsZero() {
 		add("created", f.CreatedAt.UTC().Format(minuteLayout))
 	}
