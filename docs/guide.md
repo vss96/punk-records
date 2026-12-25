@@ -277,6 +277,8 @@ punk store "Checkout service requires pgxpool max 20 connections per pod" \
 
 Cite a commit that is on the default branch and has the content you read. A commit from a feature branch can disappear when the branch is squash-merged. If your change isn't merged yet, leave that source out. Sources are optional, so facts from outside Git just cite a URL or nothing.
 
+Write a file source without `https://`. `punk store` refuses `https://host/repo:path@commit`, because it could also be the URL of a page. To cite such a URL, write its last `@` as `%40`.
+
 Before relying on a fact, compare its files with your checkout:
 
 ```bash

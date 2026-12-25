@@ -240,6 +240,28 @@ func TestVerifyInTreelessClone(t *testing.T) {
 	repo.git(".", "clone", "-q", "--filter=tree:0", "file://"+repo.remote, clone)
 	repo.git(clone, "remote", "set-url", "origin", "https://"+repoName)
 
+	// Let a fetch from origin succeed, so that one shows up in the results.
+	repo.git(clone, "config", "url.file://"+repo.remote+".insteadOf", "https://"+repoName)
+	repo.git(clone, "config", "protocol.file.allow", "always")
+
+	t.Run("git", func(t *testing.T) { checkTreelessClone(t, clone, first, second) })
+	t.Run("git that ignores GIT_NO_LAZY_FETCH", func(t *testing.T) {
+		git, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		script := "#!/bin/sh\nunset GIT_NO_LAZY_FETCH\nexec '" + git + "' \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		checkTreelessClone(t, clone, first, second)
+	})
+}
+
+func checkTreelessClone(t *testing.T, clone, first, second string) {
+	t.Helper()
 	fact := domain.Fact{Sources: []domain.Source{{Repo: repoName, Path: "db/pool.go", Commit: first}}}
 	for _, tc := range []struct{ ref, result, commit string }{
 		{"", sourceNoBaseline, second},
@@ -270,19 +292,36 @@ func TestVerifyDecomposedFileName(t *testing.T) {
 	}
 }
 
+// https://host/repo:path@commit is refused, since it could be either kind.
 func TestParseSourceFlagHTTP(t *testing.T) {
 	sha := strings.Repeat("a", 40)
-	for raw, want := range map[string]domain.Source{
-		"https://github.com/acme/app:db/pool.go@" + sha:      {Repo: "https://github.com/acme/app", Path: "db/pool.go", Commit: sha},
-		"https://git.test:8443/acme/app.git:a@b:c.go@" + sha: {Repo: "https://git.test:8443/acme/app.git", Path: "a@b:c.go", Commit: sha},
-		"https://github.com/acme/app:db/pool.go@abc1234":     {Repo: "https://github.com/acme/app", Path: "db/pool.go", Commit: "abc1234"},
-		"https://wiki.test:8443/db":                          {URL: "https://wiki.test:8443/db"},
-		"https://wiki.test/Help:Contents":                    {URL: "https://wiki.test/Help:Contents"},
-		"https://wiki.test/diff?from=a:b@" + sha:             {URL: "https://wiki.test/diff?from=a:b@" + sha},
-		"https://git.test:8443/acme/app/blob/pool.go@" + sha: {URL: "https://git.test:8443/acme/app/blob/pool.go@" + sha},
+	for _, raw := range []string{
+		"https://github.com/acme/app:db/pool.go@" + sha,
+		"https://git.test:8443/acme/app.git:a@b:c.go@" + sha,
+		"https://github.com/acme/app:db/pool.go@abc1234",
+		"http://wiki.test/Help:Contents@" + sha,
 	} {
-		if got, err := parseSourceFlag(raw); err != nil || got != want {
-			t.Errorf("parseSourceFlag(%q) = %+v, %v; want %+v", raw, got, err, want)
+		if got, err := parseSourceFlag(raw); err == nil || !strings.Contains(err.Error(), "could be a file or a URL") {
+			t.Errorf("parseSourceFlag(%q) = %+v, %v; want it refused as ambiguous", raw, got, err)
 		}
+	}
+	for _, raw := range []string{
+		"https://wiki.test:8443/db",
+		"https://wiki.test/Help:Contents",
+		"https://wiki.test/Help:Contents%40" + sha, // the way out that the error names
+		"https://wiki.test/diff?from=a:b@" + sha,
+		"https://git.test:8443/acme/app/blob/pool.go@" + sha,
+	} {
+		got, err := parseSourceFlag(raw)
+		if err != nil || got != (domain.Source{URL: raw}) {
+			t.Errorf("parseSourceFlag(%q) = %+v, %v; want a URL", raw, got, err)
+		}
+		if stored, err := domain.ParseSource(got); err != nil || stored != got {
+			t.Errorf("ParseSource(%+v) = %+v, %v; want it unchanged", got, stored, err)
+		}
+	}
+	want := domain.Source{Repo: repoName, Path: "db/pool.go", Commit: sha}
+	if got, err := parseSourceFlag(repoName + ":db/pool.go@" + sha); err != nil || got != want {
+		t.Errorf("a file source = %+v, %v", got, err)
 	}
 }
