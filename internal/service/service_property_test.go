@@ -124,7 +124,7 @@ func TestSearchResultsAreWellFormed(t *testing.T) {
 		if in.TeamOnly {
 			allowed = map[domain.ScopeType]string{domain.ScopeTeam: caller.TeamSlug}
 		}
-		minSim := defaultMinSimilarity
+		minSim := DefaultMinSimilarity
 		if rapid.Bool().Draw(t, "custom floor?") {
 			minSim = rapid.Float64Range(0, 1).Draw(t, "min similarity")
 			in.MinSimilarity = &minSim

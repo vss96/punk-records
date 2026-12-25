@@ -1,0 +1,125 @@
+{"key": "co-pool", "scope_type": "team", "scope_slug": "checkout", "content": "Checkout service requires pgxpool max 20 connections per pod; more exhausts the shared Postgres primary.", "verified": true}
+{"key": "co-cart-ttl", "scope_type": "team", "scope_slug": "checkout", "content": "Abandoned carts are deleted from Redis after 72 hours by the cart-reaper cron job."}
+{"key": "co-idem", "scope_type": "team", "scope_slug": "checkout", "content": "Every POST /v2/orders call must send an Idempotency-Key header; repeats within 24 hours return the first response.", "verified": true}
+{"key": "co-tax", "scope_type": "team", "scope_slug": "checkout", "content": "Sales tax is computed by the TaxJar API at the address step and cached per postcode for one hour."}
+{"key": "co-e4021", "scope_type": "team", "scope_slug": "checkout", "content": "Error CHK-4021 means the cart total changed between review and payment; the client must reload the cart and ask the shopper to confirm."}
+{"key": "co-e4090", "scope_type": "team", "scope_slug": "checkout", "content": "Error CHK-4090 means two tabs submitted the same cart; the second request is dropped and needs no action."}
+{"key": "co-e5030", "scope_type": "team", "scope_slug": "checkout", "content": "Error CHK-5030 means the inventory reservation service timed out; the order is retried from the reservation queue.", "verified": true}
+{"key": "co-flag-express", "scope_type": "team", "scope_slug": "checkout", "content": "The feature flag checkout.express_pay turns on Apple Pay and Google Pay buttons on the cart page."}
+{"key": "co-flag-guest", "scope_type": "team", "scope_slug": "checkout", "content": "The feature flag checkout.guest_v3 lets shoppers order without an account; it is on for the UK only."}
+{"key": "co-inv-hold", "scope_type": "team", "scope_slug": "checkout", "content": "Stock is reserved for 10 minutes when a shopper reaches the payment step, then released."}
+{"key": "co-deploy", "scope_type": "team", "scope_slug": "checkout", "content": "Checkout deploys go out through a 5 percent canary for 30 minutes before full rollout.", "verified": true}
+{"key": "co-e2e", "scope_type": "team", "scope_slug": "checkout", "content": "The Playwright checkout suite is flaky on WebKit because the 3-D Secure iframe loads late; rerun it once before investigating."}
+{"key": "co-local", "scope_type": "team", "scope_slug": "checkout", "content": "To run checkout locally, start make dev-deps first; the service crashes at boot if the fake Stripe container is not up."}
+{"key": "co-currency", "scope_type": "team", "scope_slug": "checkout", "content": "Prices are stored as integer minor units; JPY and KRW have no decimals, so never divide by 100 without checking the currency.", "verified": true}
+{"key": "co-coupon", "scope_type": "team", "scope_slug": "checkout", "content": "Only one discount code can apply per order; stacking was removed after shoppers combined them to get free items."}
+{"key": "co-timeout", "scope_type": "team", "scope_slug": "checkout", "content": "Checkout calls to the payment gateway use an 8 second timeout with no automatic retry, because a retry can charge the card twice."}
+{"key": "co-owner", "scope_type": "team", "scope_slug": "checkout", "content": "Priya owns the checkout service; Marco covers for her and owns the cart service."}
+{"key": "co-log-retention", "scope_type": "team", "scope_slug": "checkout", "content": "Checkout keeps its application logs for 90 days, longer than the company default, because disputes are filed late.", "verified": true}
+{"key": "co-lang", "scope_type": "team", "scope_slug": "checkout", "content": "The checkout frontend is written in Svelte, not React, to keep the bundle under 90 KB on slow phones."}
+{"key": "co-review", "scope_type": "team", "scope_slug": "checkout", "content": "Checkout pull requests need two approvals, one of them from someone on the payments security rota."}
+{"key": "co-queue", "scope_type": "team", "scope_slug": "checkout", "content": "Order events are published to the orders.v2 Kafka topic, partitioned by customer ID so one shopper's events stay in order."}
+{"key": "co-cache-bug", "scope_type": "team", "scope_slug": "checkout", "content": "Shipping quotes showed the wrong country in November because the CDN cached them without varying on the X-Region header."}
+{"key": "co-address", "scope_type": "team", "scope_slug": "checkout", "content": "Address validation is skipped for military APO and FPO addresses because the provider rejects all of them."}
+{"key": "co-min-order", "scope_type": "team", "scope_slug": "checkout", "content": "Orders under 1 USD are blocked because the card network fee is larger than the sale."}
+{"key": "co-slo", "scope_type": "team", "scope_slug": "checkout", "content": "The checkout availability target is 99.95 percent, measured on successful order submissions.", "verified": true}
+{"key": "co-ret-policy", "scope_type": "team", "scope_slug": "checkout", "content": "The order archive moves rows older than 18 months to S3 every Sunday night."}
+{"key": "co-search-old", "scope_type": "team", "scope_slug": "checkout", "content": "Checkout reads product data from the catalog GraphQL gateway."}
+{"key": "co-search-new", "scope_type": "team", "scope_slug": "checkout", "content": "Checkout reads product data from the catalog gRPC service; the GraphQL gateway was switched off for it in October.", "verified": true}
+{"key": "co-session-old", "scope_type": "team", "scope_slug": "checkout", "content": "Shopper sessions are kept in Memcached."}
+{"key": "co-session-new", "scope_type": "team", "scope_slug": "checkout", "content": "Shopper sessions are kept in Redis since the Memcached cluster was retired.", "verified": true}
+{"key": "no-ratelimit", "scope_type": "team", "scope_slug": "notifications", "content": "Marketing email is capped at three messages per person per week, enforced in the send-gate service.", "verified": true}
+{"key": "no-quiet", "scope_type": "team", "scope_slug": "notifications", "content": "Push notifications are held between 21:00 and 08:00 in the recipient's time zone."}
+{"key": "no-ses", "scope_type": "team", "scope_slug": "notifications", "content": "Transactional email goes through Amazon SES in eu-west-1; marketing email goes through Braze.", "verified": true}
+{"key": "no-bounce", "scope_type": "team", "scope_slug": "notifications", "content": "Addresses that hard bounce twice go on the suppression list and are never mailed again."}
+{"key": "no-e310", "scope_type": "team", "scope_slug": "notifications", "content": "NTF_310 in the worker log means the push token expired; the device re-registers on next launch, so ignore it."}
+{"key": "no-e322", "scope_type": "team", "scope_slug": "notifications", "content": "NTF_322 in the worker log means the template is missing a translation; the message is sent in English instead."}
+{"key": "no-e399", "scope_type": "team", "scope_slug": "notifications", "content": "NTF_399 in the worker log means the provider rejected our credentials; page the on-call engineer."}
+{"key": "no-tmpl", "scope_type": "team", "scope_slug": "notifications", "content": "Email templates are written in MJML and compiled at build time; editing the generated HTML has no effect."}
+{"key": "no-pool", "scope_type": "team", "scope_slug": "notifications", "content": "The notification workers use 50 database connections in total, shared through PgBouncer in transaction mode."}
+{"key": "no-prepared", "scope_type": "team", "scope_slug": "notifications", "content": "Prepared statements fail in the notification workers because PgBouncer runs in transaction mode; use the simple query protocol."}
+{"key": "no-dlq", "scope_type": "team", "scope_slug": "notifications", "content": "Messages that fail five times land in the notify-dlq queue; replay them with bin/replay-dlq --since.", "verified": true}
+{"key": "no-sms", "scope_type": "team", "scope_slug": "notifications", "content": "Text messages are only used for login codes and delivery alerts because each one costs about 4 cents."}
+{"key": "no-unsub", "scope_type": "team", "scope_slug": "notifications", "content": "The one-click unsubscribe header is required on all bulk mail, or Gmail starts sending it to spam.", "verified": true}
+{"key": "no-deploy", "scope_type": "team", "scope_slug": "notifications", "content": "Notification services deploy straight to production on merge; there is no canary because sends are queued."}
+{"key": "no-owner", "scope_type": "team", "scope_slug": "notifications", "content": "Dana owns the email pipeline and Tomasz owns push and SMS."}
+{"key": "no-digest", "scope_type": "team", "scope_slug": "notifications", "content": "The weekly digest is generated on Monday at 05:00 UTC and takes about two hours for all recipients."}
+{"key": "no-preview", "scope_type": "team", "scope_slug": "notifications", "content": "Set NOTIFY_SINK=file to write messages to ./outbox instead of sending them during development."}
+{"key": "no-fcm", "scope_type": "team", "scope_slug": "notifications", "content": "Android push uses the FCM HTTP v1 API; the legacy server key stopped working in 2024."}
+{"key": "no-log-retention", "scope_type": "team", "scope_slug": "notifications", "content": "Notification delivery logs are deleted after 14 days because they contain email addresses."}
+{"key": "no-track", "scope_type": "team", "scope_slug": "notifications", "content": "Open tracking pixels are off for recipients in Germany and France for consent reasons."}
+{"key": "no-lang", "scope_type": "team", "scope_slug": "notifications", "content": "The notification workers are written in Elixir, an approved exception, because of its supervision trees."}
+{"key": "no-webhook-old", "scope_type": "team", "scope_slug": "notifications", "content": "Delivery status comes from polling the SES API every minute."}
+{"key": "no-webhook-new", "scope_type": "team", "scope_slug": "notifications", "content": "Delivery status comes from SES events pushed to an SNS topic; polling was removed.", "verified": true}
+{"key": "re-window", "scope_type": "team", "scope_slug": "refunds", "content": "Refunds are allowed up to 180 days after purchase; older ones are paid by bank transfer.", "verified": true}
+{"key": "re-approve", "scope_type": "team", "scope_slug": "refunds", "content": "Refunds above 500 USD need approval from a team lead in the back office tool."}
+{"key": "re-pool", "scope_type": "team", "scope_slug": "refunds", "content": "The refunds service requires pgxpool max 10 connections per pod."}
+{"key": "re-e4021", "scope_type": "team", "scope_slug": "refunds", "content": "Error RFD-4021 means the original charge is still pending; try the refund again after settlement."}
+{"key": "re-batch", "scope_type": "team", "scope_slug": "refunds", "content": "Refunds are sent to the card processor in a batch every two hours."}
+{"key": "pa-freeze", "scope_type": "unit", "scope_slug": "payments", "content": "Payments services do not deploy between 16:00 and 20:00 UTC on Fridays, when order volume peaks.", "verified": true}
+{"key": "pa-pci", "scope_type": "unit", "scope_slug": "payments", "content": "Card numbers must never reach our servers; only Stripe Elements tokens may be handled, to stay in PCI scope SAQ A.", "verified": true}
+{"key": "pa-psp", "scope_type": "unit", "scope_slug": "payments", "content": "Stripe is the main processor and Adyen is the fallback; traffic moves over when Stripe errors pass 5 percent for 3 minutes."}
+{"key": "pa-recon", "scope_type": "unit", "scope_slug": "payments", "content": "Daily settlement files are reconciled against the ledger at 03:00 UTC; mismatches above 10 USD open a ticket."}
+{"key": "pa-3ds", "scope_type": "unit", "scope_slug": "payments", "content": "Strong customer authentication is mandatory for European cards; exemptions are requested only below 30 EUR."}
+{"key": "pa-ledger", "scope_type": "unit", "scope_slug": "payments", "content": "The ledger is append-only: correct a wrong entry by posting a reversing entry, never by updating the row.", "verified": true}
+{"key": "pa-webhook", "scope_type": "unit", "scope_slug": "payments", "content": "Stripe webhooks can arrive twice and out of order, so handlers must be idempotent and compare the event timestamp."}
+{"key": "pa-sandbox", "scope_type": "unit", "scope_slug": "payments", "content": "The Adyen sandbox resets every Sunday, which deletes test merchants."}
+{"key": "pa-standup", "scope_type": "unit", "scope_slug": "payments", "content": "Payments teams hold a joint planning meeting every other Wednesday."}
+{"key": "pa-chargeback", "scope_type": "unit", "scope_slug": "payments", "content": "Chargeback evidence must be submitted within 7 days through the Stripe dashboard."}
+{"key": "pa-review", "scope_type": "unit", "scope_slug": "payments", "content": "Changes to money movement code in payments need a review from the ledger group."}
+{"key": "gr-exp", "scope_type": "unit", "scope_slug": "growth", "content": "Growth experiments run in Statsig and need at least two full weeks before a decision.", "verified": true}
+{"key": "gr-events", "scope_type": "unit", "scope_slug": "growth", "content": "Product analytics events use the object_action naming style, such as signup_completed."}
+{"key": "gr-consent", "scope_type": "unit", "scope_slug": "growth", "content": "No marketing tracking may load before the visitor accepts the consent banner.", "verified": true}
+{"key": "gr-seg", "scope_type": "unit", "scope_slug": "growth", "content": "Audience segments refresh from the warehouse every 6 hours."}
+{"key": "gr-utm", "scope_type": "unit", "scope_slug": "growth", "content": "Campaign links must carry utm_source, utm_medium and utm_campaign, all in lower case."}
+{"key": "gr-freeze", "scope_type": "unit", "scope_slug": "growth", "content": "Growth services may deploy at any time except during the November sale week."}
+{"key": "gr-hold", "scope_type": "unit", "scope_slug": "growth", "content": "A 5 percent holdout group never receives any growth experiment."}
+{"key": "en-commits", "scope_type": "function", "scope_slug": "engineering", "content": "Engineering repositories use conventional commits so that changelogs can be generated.", "verified": true}
+{"key": "en-lang", "scope_type": "function", "scope_slug": "engineering", "content": "New backend services are written in Go; other languages need an approved exception.", "verified": true}
+{"key": "en-react", "scope_type": "function", "scope_slug": "engineering", "content": "New web frontends use React with TypeScript."}
+{"key": "en-review", "scope_type": "function", "scope_slug": "engineering", "content": "Every pull request needs one approval before it can merge.", "verified": true}
+{"key": "en-migr", "scope_type": "function", "scope_slug": "engineering", "content": "Database migrations must be backward compatible for one release, so add columns first and remove them later."}
+{"key": "en-trace", "scope_type": "function", "scope_slug": "engineering", "content": "Services send traces through the OpenTelemetry collector on port 4317."}
+{"key": "en-retry", "scope_type": "function", "scope_slug": "engineering", "content": "Clients retry failed HTTP calls three times with exponential backoff and jitter."}
+{"key": "en-pool", "scope_type": "function", "scope_slug": "engineering", "content": "A service may open at most 100 database connections in total unless its team documents another limit.", "verified": true}
+{"key": "en-go-ver", "scope_type": "function", "scope_slug": "engineering", "content": "Go services must stay within one minor version of the latest Go release."}
+{"key": "en-secrets", "scope_type": "function", "scope_slug": "engineering", "content": "Services read secrets from Vault at startup; secrets are never put in environment files or images.", "verified": true}
+{"key": "en-flags", "scope_type": "function", "scope_slug": "engineering", "content": "Feature flags live in LaunchDarkly and must be removed within 60 days of full rollout."}
+{"key": "en-ci", "scope_type": "function", "scope_slug": "engineering", "content": "CI runs on self-hosted GitHub Actions runners; jobs over 30 minutes are killed."}
+{"key": "en-canary", "scope_type": "function", "scope_slug": "engineering", "content": "Services deploy with a 10 percent canary for 15 minutes unless the team documents something else."}
+{"key": "en-pg", "scope_type": "function", "scope_slug": "engineering", "content": "The standard database is PostgreSQL 17 on RDS; MySQL is only for the legacy wiki."}
+{"key": "en-uuid", "scope_type": "function", "scope_slug": "engineering", "content": "Primary keys are UUIDv7 so that inserts stay roughly ordered."}
+{"key": "en-mono", "scope_type": "function", "scope_slug": "engineering", "content": "Shared Go libraries live in the platform monorepo under libs/ and are released with tags."}
+{"key": "en-docs", "scope_type": "function", "scope_slug": "engineering", "content": "Architecture decisions are written as ADRs in the repository they affect."}
+{"key": "en-lint-old", "scope_type": "function", "scope_slug": "engineering", "content": "Go code is linted with golangci-lint version 1."}
+{"key": "en-lint-new", "scope_type": "function", "scope_slug": "engineering", "content": "Go code is linted with golangci-lint version 2; version 1 configuration files no longer load.", "verified": true}
+{"key": "op-sev", "scope_type": "function", "scope_slug": "ops", "content": "A SEV1 needs an incident commander within 5 minutes and a status page update within 15.", "verified": true}
+{"key": "op-page", "scope_type": "function", "scope_slug": "ops", "content": "Page the on-call person through PagerDuty; messages in chat do not count as a page."}
+{"key": "op-hand", "scope_type": "function", "scope_slug": "ops", "content": "On-call handover happens on Tuesdays at 10:00 London time."}
+{"key": "op-dash", "scope_type": "function", "scope_slug": "ops", "content": "Golden signal dashboards live in Grafana under the folder Services."}
+{"key": "op-backup", "scope_type": "function", "scope_slug": "ops", "content": "Database backups are restored to a scratch cluster every month to prove that they work.", "verified": true}
+{"key": "op-region", "scope_type": "function", "scope_slug": "ops", "content": "Production runs in eu-west-1 with a warm standby in eu-central-1."}
+{"key": "op-k8s", "scope_type": "function", "scope_slug": "ops", "content": "Kubernetes clusters are upgraded in the first week of each quarter."}
+{"key": "op-oom", "scope_type": "function", "scope_slug": "ops", "content": "Exit code 137 means the container ran out of memory; raise the limit or look for a leak."}
+{"key": "op-crash", "scope_type": "function", "scope_slug": "ops", "content": "ImagePullBackOff usually means the node lost its registry credentials; run rotate-ecr-token."}
+{"key": "op-cert", "scope_type": "function", "scope_slug": "ops", "content": "TLS certificates renew through cert-manager 30 days before they expire."}
+{"key": "ac-postmortem", "scope_type": "company", "scope_slug": "acme", "content": "The incident postmortem template lives in Notion under Engineering, Postmortems.", "verified": true}
+{"key": "ac-logs", "scope_type": "company", "scope_slug": "acme", "content": "Application logs are kept for 30 days unless a team has a written exception.", "verified": true}
+{"key": "ac-pii", "scope_type": "company", "scope_slug": "acme", "content": "Personal data of EU customers must stay in EU regions.", "verified": true}
+{"key": "ac-laptop", "scope_type": "company", "scope_slug": "acme", "content": "Lost laptops must be reported to the security desk within one hour."}
+{"key": "ac-expense", "scope_type": "company", "scope_slug": "acme", "content": "Expenses are filed in Ramp and need a receipt above 25 USD."}
+{"key": "ac-holiday", "scope_type": "company", "scope_slug": "acme", "content": "Holiday requests go through BambooHR at least two weeks ahead."}
+{"key": "ac-vendor", "scope_type": "company", "scope_slug": "acme", "content": "New vendors need a security review before anyone signs a contract; allow ten working days."}
+{"key": "ac-oss", "scope_type": "company", "scope_slug": "acme", "content": "Libraries under AGPL may not be used in products; MIT, BSD and Apache 2.0 are fine."}
+{"key": "ac-sso", "scope_type": "company", "scope_slug": "acme", "content": "All internal tools sign in through Okta; local passwords are not allowed.", "verified": true}
+{"key": "ac-delete", "scope_type": "company", "scope_slug": "acme", "content": "A customer's request to erase their data must be completed within 30 days.", "verified": true}
+{"key": "ac-names", "scope_type": "company", "scope_slug": "acme", "content": "Slack channels for projects start with proj- and for incidents with inc-."}
+{"key": "ac-access", "scope_type": "company", "scope_slug": "acme", "content": "Production access is granted for 8 hours at a time through the Teleport request flow."}
+{"key": "ac-freeze", "scope_type": "company", "scope_slug": "acme", "content": "There is a company-wide change freeze from 20 December to 2 January.", "verified": true}
+{"key": "ac-uptime", "scope_type": "company", "scope_slug": "acme", "content": "The company promises customers 99.9 percent monthly uptime."}
+{"key": "ac-support", "scope_type": "company", "scope_slug": "acme", "content": "Support answers business customers within four hours on weekdays."}
+{"key": "ac-ai", "scope_type": "company", "scope_slug": "acme", "content": "Customer data may not be pasted into AI tools that are not on the approved list."}
+{"key": "ac-brand", "scope_type": "company", "scope_slug": "acme", "content": "The brand colour is teal, #0FA3B1, and the logo needs clear space equal to its height."}
+{"key": "ac-travel", "scope_type": "company", "scope_slug": "acme", "content": "Flights over six hours may be booked in premium economy."}
+{"key": "ac-allhands", "scope_type": "company", "scope_slug": "acme", "content": "The all-hands meeting is on the first Thursday of the month and is recorded."}
+{"key": "ac-hire", "scope_type": "company", "scope_slug": "acme", "content": "Interview feedback is written in Greenhouse within 24 hours, before talking to other interviewers."}

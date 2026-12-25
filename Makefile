@@ -1,4 +1,4 @@
-.PHONY: build release-binaries test test-integration test-e2e test-all vet lint vulncheck docker-build docker-smoke up up-ollama down run-punkd run-mcp
+.PHONY: build release-binaries eval test test-integration test-e2e test-all vet lint vulncheck docker-build docker-smoke up up-ollama down run-punkd run-mcp
 
 # PostgreSQL used by the integration and end-to-end targets: the docker compose service (`make up`).
 DB_URL ?= postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable
@@ -39,6 +39,11 @@ test-integration:
 # Set TEST_DATABASE_URL to run the same scenario against PostgreSQL too.
 test-e2e:
 	go test -tags e2e -count=1 -v ./e2e/...
+
+# Scores search quality with the model selected by punkd's EMBEDDING_* variables (docs/testing.md).
+# EVAL_FLAGS=-misses also lists what was not found first.
+eval:
+	@go run ./cmd/punk-eval $(EVAL_FLAGS)
 
 # Every layer, with PostgreSQL. Run `make up` first.
 test-all: vet test test-integration

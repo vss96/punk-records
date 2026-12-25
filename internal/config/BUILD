@@ -2,11 +2,15 @@ go_library(
     name = "config",
     srcs = ["config.go"],
     visibility = [
+        "//cmd/punk-eval:all",
         "//cmd/punk-mcp:all",
         "//cmd/punkd:all",
         "//internal/cli:all",
     ],
-    deps = ["//internal/domain"],
+    deps = [
+        "//internal/domain",
+        "//internal/embedder",
+    ],
 )
 
 go_test(

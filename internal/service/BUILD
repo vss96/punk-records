@@ -8,6 +8,7 @@ go_library(
         "//cmd/punkd:all",
         "//internal/api:all",
         "//internal/cli:all",
+        "//internal/eval:all",
         "//internal/mcpserver:all",
         "//internal/orgsync:all",
     ],

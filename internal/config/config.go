@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/vss96/punk-records/internal/domain"
+	"github.com/vss96/punk-records/internal/embedder"
 )
 
 // MaxEmbeddingDimensions bounds configured embedding dimensions to the maximum
@@ -154,6 +155,22 @@ func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 		ExactSearchMaxFacts: exactMax,
 		DefaultContext:      loadDefaultContextFrom(getenv),
 	}, nil
+}
+
+// Embedder returns the settings of the embedder c selects.
+func (c ServerConfig) Embedder() embedder.Config {
+	return embedder.Config{
+		Provider:      c.EmbeddingProvider,
+		Model:         c.EmbeddingModel,
+		Dimensions:    c.EmbeddingDimensions,
+		OpenAIAPIKey:  c.OpenAIAPIKey,
+		OpenAIBaseURL: c.OpenAIBaseURL,
+		GeminiAPIKey:  c.GeminiAPIKey,
+		GeminiBaseURL: c.GeminiBaseURL,
+		OllamaURL:     c.OllamaURL,
+		// Off only when OLLAMA_TASK_PROMPTS=false (ADR-0013).
+		DisableOllamaTaskPrompts: !c.OllamaTaskPrompts,
+	}
 }
 
 // OpenWithoutAuth reports whether punkd accepts unauthenticated requests from

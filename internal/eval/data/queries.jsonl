@@ -1,0 +1,89 @@
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "how many database connections can each instance open", "want": "co-pool"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "when do we throw away baskets that people never bought", "want": "co-cart-ttl"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "stop a double click from creating the same purchase twice", "want": "co-idem"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "where does the VAT or tax amount come from", "want": "co-tax"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "how long is an item set aside for someone who is about to pay", "want": "co-inv-hold"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "browser tests fail randomly in Safari", "want": "co-e2e"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "service won't start on my laptop", "want": "co-local"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "amounts are off by a factor of 100 for Japanese customers", "want": "co-currency"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "can a customer combine two promo codes", "want": "co-coupon"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "who do I ask about the basket code", "want": "co-owner"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "why did customers see delivery prices for another country", "want": "co-cache-bug"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "very small purchases are refused", "want": "co-min-order"}
+{"kind": "paraphrase", "team": "checkout", "function": "engineering", "query": "where do old purchases end up", "want": "co-ret-policy"}
+{"kind": "paraphrase", "team": "notifications", "function": "engineering", "query": "how often may we send promotional mail to one person", "want": "no-ratelimit"}
+{"kind": "paraphrase", "team": "notifications", "function": "engineering", "query": "don't wake people up at night with alerts on their phone", "want": "no-quiet"}
+{"kind": "paraphrase", "team": "notifications", "function": "engineering", "query": "what happens to mailboxes that no longer exist", "want": "no-bounce"}
+{"kind": "paraphrase", "team": "notifications", "function": "engineering", "query": "my change to the email HTML disappears after a build", "want": "no-tmpl"}
+{"kind": "paraphrase", "team": "notifications", "function": "engineering", "query": "resend messages that kept failing", "want": "no-dlq"}
+{"kind": "paraphrase", "team": "notifications", "function": "engineering", "query": "test sending without mailing real people", "want": "no-preview"}
+{"kind": "paraphrase", "team": "notifications", "function": "engineering", "query": "newsletters land in the junk folder", "want": "no-unsub"}
+{"kind": "paraphrase", "team": "notifications", "function": "engineering", "query": "why are we so careful about using texts", "want": "no-sms"}
+{"kind": "paraphrase", "team": "notifications", "function": "engineering", "query": "can we see whether French users opened the message", "want": "no-track"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "CHK-4021", "want": "co-e4021"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "CHK-4090", "want": "co-e4090"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "CHK-5030", "want": "co-e5030"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "what does error CHK-4090 mean", "want": "co-e4090"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "checkout.express_pay", "want": "co-flag-express"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "checkout.guest_v3 flag", "want": "co-flag-guest"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "Idempotency-Key", "want": "co-idem"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "orders.v2 topic", "want": "co-queue"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "X-Region header", "want": "co-cache-bug"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "port 4317", "want": "en-trace"}
+{"kind": "exact", "team": "checkout", "function": "engineering", "query": "SAQ A", "want": "pa-pci"}
+{"kind": "exact", "team": "notifications", "function": "engineering", "query": "NTF_310", "want": "no-e310"}
+{"kind": "exact", "team": "notifications", "function": "engineering", "query": "NTF_322", "want": "no-e322"}
+{"kind": "exact", "team": "notifications", "function": "engineering", "query": "NTF_399", "want": "no-e399"}
+{"kind": "exact", "team": "notifications", "function": "engineering", "query": "worker log shows NTF_322", "want": "no-e322"}
+{"kind": "exact", "team": "notifications", "function": "engineering", "query": "NOTIFY_SINK", "want": "no-preview"}
+{"kind": "exact", "team": "notifications", "function": "engineering", "query": "bin/replay-dlq", "want": "no-dlq"}
+{"kind": "exact", "team": "notifications", "function": "engineering", "query": "utm_medium", "want": "gr-utm"}
+{"kind": "exact", "team": "notifications", "function": "ops", "query": "exit code 137", "want": "op-oom"}
+{"kind": "exact", "team": "notifications", "function": "ops", "query": "ImagePullBackOff", "want": "op-crash"}
+{"kind": "exact", "team": "notifications", "function": "ops", "query": "rotate-ecr-token", "want": "op-crash"}
+{"kind": "exact", "team": "checkout", "function": "ops", "query": "eu-central-1", "want": "op-region"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "which licences are allowed for third-party libraries", "want": "ac-oss"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "a shopper asks us to erase their account data", "want": "ac-delete"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "how do I get temporary access to production", "want": "ac-access"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "where is the template for writing up an outage", "want": "ac-postmortem"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "fix a wrong amount already written to the ledger", "want": "pa-ledger"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "what if Stripe is down", "want": "pa-psp"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "the same Stripe event was delivered two times", "want": "pa-webhook"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "can we store the card number ourselves", "want": "pa-pci"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "remove a column from a table safely", "want": "en-migr"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "where should a service get its passwords and keys", "want": "en-secrets"}
+{"kind": "broader", "team": "checkout", "function": "engineering", "query": "how long can a CI job run", "want": "en-ci"}
+{"kind": "broader", "team": "checkout", "function": "ops", "query": "the bank needs proof for a disputed payment", "want": "pa-chargeback"}
+{"kind": "broader", "team": "checkout", "function": "ops", "query": "how quickly must someone lead a major outage", "want": "op-sev"}
+{"kind": "broader", "team": "notifications", "function": "engineering", "query": "what name should I give a new analytics event", "want": "gr-events"}
+{"kind": "broader", "team": "notifications", "function": "engineering", "query": "how long must an A/B test run", "want": "gr-exp"}
+{"kind": "broader", "team": "notifications", "function": "engineering", "query": "may I paste a customer's email into a chatbot", "want": "ac-ai"}
+{"kind": "broader", "team": "notifications", "function": "engineering", "query": "can we store European customers' addresses in the US", "want": "ac-pii"}
+{"kind": "broader", "team": "notifications", "function": "engineering", "query": "what format should commit messages have", "want": "en-commits"}
+{"kind": "broader", "team": "notifications", "function": "engineering", "query": "what kind of ID should a new table use", "want": "en-uuid"}
+{"kind": "broader", "team": "notifications", "function": "ops", "query": "do we ever test that backups can be restored", "want": "op-backup"}
+{"kind": "broader", "team": "notifications", "function": "ops", "query": "is a chat message enough to call the on-call person", "want": "op-page"}
+{"kind": "override", "team": "checkout", "function": "engineering", "query": "how long do we keep logs", "want": "co-log-retention"}
+{"kind": "override", "team": "notifications", "function": "engineering", "query": "how long do we keep logs", "want": "no-log-retention"}
+{"kind": "override", "team": "checkout", "function": "engineering", "query": "how many approvals does my pull request need", "want": "co-review"}
+{"kind": "override", "team": "checkout", "function": "engineering", "query": "canary percentage and duration for a deploy", "want": "co-deploy"}
+{"kind": "override", "team": "notifications", "function": "engineering", "query": "canary percentage and duration for a deploy", "want": "no-deploy"}
+{"kind": "override", "team": "checkout", "function": "engineering", "query": "should I retry a failed call to the payment gateway", "want": "co-timeout"}
+{"kind": "override", "team": "checkout", "function": "engineering", "query": "what framework do I use for the frontend", "want": "co-lang"}
+{"kind": "override", "team": "notifications", "function": "engineering", "query": "what language do I write a new worker in", "want": "no-lang"}
+{"kind": "override", "team": "checkout", "function": "engineering", "query": "what is our availability target", "want": "co-slo"}
+{"kind": "override", "team": "notifications", "function": "engineering", "query": "how many database connections do we use", "want": "no-pool"}
+{"kind": "current", "team": "checkout", "function": "engineering", "query": "where does checkout read product data from", "want": "co-search-new"}
+{"kind": "current", "team": "checkout", "function": "engineering", "query": "where are shopper sessions stored", "want": "co-session-new"}
+{"kind": "current", "team": "notifications", "function": "engineering", "query": "how do we learn whether an email was delivered", "want": "no-webhook-new"}
+{"kind": "current", "team": "notifications", "function": "engineering", "query": "which version of golangci-lint do we use", "want": "en-lint-new"}
+{"kind": "none", "team": "checkout", "function": "engineering", "query": "recipe for sourdough bread"}
+{"kind": "none", "team": "checkout", "function": "engineering", "query": "how do I train a speech recognition model"}
+{"kind": "none", "team": "checkout", "function": "engineering", "query": "which car park is closest to the office"}
+{"kind": "none", "team": "checkout", "function": "engineering", "query": "how do we ship parcels to Antarctica by drone"}
+{"kind": "none", "team": "checkout", "function": "engineering", "query": "warranty terms for the coffee machine"}
+{"kind": "none", "team": "notifications", "function": "engineering", "query": "how is our satellite uplink encrypted"}
+{"kind": "none", "team": "notifications", "function": "engineering", "query": "rules for the summer football tournament"}
+{"kind": "none", "team": "notifications", "function": "engineering", "query": "which GPU cluster renders the 3D trailers"}
+{"kind": "none", "team": "notifications", "function": "engineering", "query": "who won the chess world championship"}
+{"kind": "none", "team": "notifications", "function": "ops", "query": "how do I repair a leaking tap"}

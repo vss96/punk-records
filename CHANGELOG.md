@@ -2,6 +2,23 @@
 
 Each release has a section here, headed by its tag. [The release workflow](https://github.com/vss96/punk-records/blob/main/.github/workflows/release-binaries.yml) copies that section into the GitHub Release, so links must be absolute.
 
+## v0.2.0
+
+### Changed
+
+- **Ollama's default model is now `embeddinggemma`** instead of `nomic-embed-text`. On the project's own test set, the right fact comes first for 86% of queries instead of 68%, at the same speed on CPU and with the same vector size. If you use Ollama without naming a model, read the upgrade step below. [ADR-0019](https://github.com/vss96/punk-records/blob/v0.2.0/docs/adr/0019-embeddinggemma-as-default-ollama-model.md) has the comparison.
+  - It is a 621 MB download instead of 274 MB, and needs Ollama 0.11.10 or newer.
+  - It is under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms), not an open source license.
+  - It recognizes fewer reworded duplicates at the current threshold: 21% of test pairs, against 57%.
+
+### Added
+
+- **`make eval`**, for contributors, scores search quality with any supported embedding model on a fixed set of facts and queries. See [Scoring search quality](https://github.com/vss96/punk-records/blob/v0.2.0/docs/testing.md#scoring-search-quality).
+
+### Upgrading from v0.1.0
+
+**If you use Ollama without naming a model, set `EMBEDDING_MODEL=nomic-embed-text`** (`OLLAMA_EMBED_MODEL` with Docker Compose) before you start the new `punkd`. Otherwise it uses `embeddinggemma`, and the facts you already stored don't appear in searches or duplicate checks. They are not deleted: naming the old model brings them back. OpenAI, Gemini, and Ollama setups that name a model need no change.
+
 ## v0.1.0
 
 The first tagged release of Punk Records, a shared, searchable memory for agent sessions, scoped to your company, units, teams, and functions.

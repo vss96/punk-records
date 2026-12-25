@@ -65,7 +65,7 @@ services:
         condition: service_healthy
     environment:
       OLLAMA_HOST: "http://ollama:11434"
-      OLLAMA_EMBED_MODEL: "${OLLAMA_EMBED_MODEL:-nomic-embed-text}"
+      OLLAMA_EMBED_MODEL: "${OLLAMA_EMBED_MODEL:-embeddinggemma}"
     entrypoint: ["/bin/sh", "-c"]
     command: ["ollama show \"$$OLLAMA_EMBED_MODEL\" >/dev/null 2>&1 || ollama pull \"$$OLLAMA_EMBED_MODEL\""]
     restart: "no"
@@ -87,7 +87,7 @@ services:
       PUNK_API_KEY: "${PUNK_API_KEY:-}"
       PUNK_EXACT_SEARCH_MAX_FACTS: "${PUNK_EXACT_SEARCH_MAX_FACTS:-}"
       EMBEDDING_PROVIDER: "ollama"
-      EMBEDDING_MODEL: "${OLLAMA_EMBED_MODEL:-nomic-embed-text}"
+      EMBEDDING_MODEL: "${OLLAMA_EMBED_MODEL:-embeddinggemma}"
       EMBEDDING_DIMENSIONS: "${EMBEDDING_DIMENSIONS:-}"
       OLLAMA_URL: "http://ollama:11434"
       OLLAMA_TASK_PROMPTS: "${OLLAMA_TASK_PROMPTS:-}"

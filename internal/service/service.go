@@ -15,12 +15,15 @@ import (
 
 const (
 	similarReportThreshold = 0.90
-	dedupThreshold         = 0.92
-	defaultMinSimilarity   = 0.20
-	defaultSearchLimit     = 10
-	maxSearchLimit         = 100
-	defaultListLimit       = 50
-	maxListLimit           = 200
+	// DedupThreshold is the similarity from which dedup_mode skip and supersede
+	// treat an existing fact as the same one.
+	DedupThreshold = 0.92
+	// DefaultMinSimilarity is the similarity a search result needs unless the caller says otherwise.
+	DefaultMinSimilarity = 0.20
+	defaultSearchLimit   = 10
+	maxSearchLimit       = 100
+	defaultListLimit     = 50
+	maxListLimit         = 200
 )
 
 // Service orchestrates org hierarchy resolution, embedding generation, deduplication, and weighted cascade search.
@@ -109,7 +112,7 @@ func (s *Service) StoreFact(ctx context.Context, input domain.StoreFactInput) (*
 
 	supersedeID := input.SupersedesFactID
 	autoPicked := false
-	if supersedeID == nil && len(similar) > 0 && similar[0].Similarity >= dedupThreshold {
+	if supersedeID == nil && len(similar) > 0 && similar[0].Similarity >= DedupThreshold {
 		switch req.dedupMode {
 		case domain.DedupSkip:
 			return &domain.StoreFactResult{

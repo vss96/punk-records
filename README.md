@@ -29,7 +29,7 @@ company (e.g. "acme")                         [weight: 0.78]
 ```bash
 docker compose --profile ollama up -d
 ```
-This pulls `nomic-embed-text` into Ollama automatically and exposes `punkd` on `http://localhost:8080` with real semantic embeddings and zero API keys. Set `OLLAMA_EMBED_MODEL=all-minilm` for a smaller, faster CPU model (for unlisted custom models whose output size isn't 768, also set `EMBEDDING_DIMENSIONS`).
+This pulls `embeddinggemma` (621 MB) into Ollama automatically and exposes `punkd` on `http://localhost:8080` with real semantic embeddings and zero API keys. Set `OLLAMA_EMBED_MODEL=all-minilm` for a smaller, faster CPU model (for unlisted custom models whose output size isn't 768, also set `EMBEDDING_DIMENSIONS`).
 
 **Option B — Run `punkd` locally with Go:**
 1. **Start PostgreSQL with `pgvector`**:
@@ -68,7 +68,7 @@ This pulls `nomic-embed-text` into Ollama automatically and exposes `punkd` on `
 | Local Hash (dev/test only) | `localhash` | none | `localhash-v1-256` (256) |
 | OpenAI | `openai` | `OPENAI_API_KEY` | `text-embedding-3-small` (1536) |
 | Google Gemini | `gemini` | `GEMINI_API_KEY` | `gemini-embedding-001` (768) |
-| Ollama (local) | `ollama` | `OLLAMA_URL` (default `http://localhost:11434`) | `nomic-embed-text` (768) |
+| Ollama (local) | `ollama` | `OLLAMA_URL` (default `http://localhost:11434`) | `embeddinggemma` (768) |
 
 Override defaults with `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS`. Note: facts are matched only against embeddings created with the same `embedding_model` and `embedding_dim`.
 
@@ -110,6 +110,7 @@ make test              # domain, store contract (memory), service, transport; no
 make up                # PostgreSQL + pgvector in Docker
 make test-integration  # store contract against PostgreSQL
 make test-e2e          # real punkd + punk-mcp binaries
+make eval              # score search quality with your embedding model
 make docker-build docker-smoke  # build the image and smoke-test it
 ```
 
