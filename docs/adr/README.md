@@ -23,6 +23,7 @@ This directory documents the key architectural decisions made when designing **P
 | [0017](0017-fact-sources-and-verification.md) | Fact Sources and Verification | Accepted (amends 0002, 0006, 0015, 0016) | 2026-12-24 | Facts may cite files at a commit, or URLs, as evidence; `punk verify` compares cited files with a local checkout if there is one, and `verify_fact` records that a fact still holds, and at which commits when known. Never-verified facts score slightly lower (`0.95`). The server never opens a source. |
 | [0018](0018-retrieval-test-set.md) | Retrieval Test Set | Accepted | 2026-12-25 | A fixed set of facts, queries, and fact pairs scored by `make eval` with any embedding model, so ranking weights and thresholds can be measured. CI checks the set, not the scores. |
 | [0019](0019-embeddinggemma-as-default-ollama-model.md) | `embeddinggemma` as the Default Ollama Model | Accepted (amends 0004) | 2026-12-25 | Replaces `nomic-embed-text`, which found the right fact less often on the retrieval test set; the scope weights stay. |
+| [0020](0020-search-before-every-change.md) | Ask Agents to Search Before Every Change | Accepted (amends 0005) | 2026-12-25 | The server instructions ask for a search before any change, however small, and a second one in other words; tested against a session-start brief (`punk prime`), which did no better and is not added. |
 
 ## Convention
 
