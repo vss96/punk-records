@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 
 	"github.com/vss96/punk-records/internal/config"
 	"github.com/vss96/punk-records/internal/embedder"
@@ -28,8 +29,17 @@ func main() {
 	}
 }
 
+// getenv hides punkd's listener and store settings, which are not used here, so
+// a shell set up for punkd can't fail their validation.
+func getenv(key string) string {
+	if key == "DATABASE_URL" || strings.HasPrefix(key, "PUNK_") {
+		return ""
+	}
+	return os.Getenv(key)
+}
+
 func run(ctx context.Context, w io.Writer, misses bool) error {
-	cfg, err := config.LoadServerConfig()
+	cfg, err := config.ParseServerConfig(getenv)
 	if err != nil {
 		return err
 	}

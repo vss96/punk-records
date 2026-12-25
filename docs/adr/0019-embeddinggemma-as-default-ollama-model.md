@@ -5,21 +5,21 @@
 
 ## Context
 
-The first run of the [retrieval test set](0018-retrieval-test-set.md) showed that the default Ollama model, `nomic-embed-text`, puts the right fact first for 70% of queries, and for only 33% when the answer is a unit, function, or company fact. It rates most unrelated texts at 0.5 or more, so the scope weights outweigh most real differences.
+The first run of the [retrieval test set](0018-retrieval-test-set.md) showed that the default Ollama model, `nomic-embed-text`, puts the right fact first for 68% of queries, and for only 33% when the answer is a unit, function, or company fact. It rates most unrelated texts at 0.5 or more, so the scope weights outweigh most real differences.
 
 Better ranking and a better model could both fix this, so both were measured on the 79 queries that have an answer:
 
 | Change | First | In top five |
 | --- | --- | --- |
-| None: `nomic-embed-text`, scope weights | 70% | 87% |
-| `nomic-embed-text`, rank by similarity alone | 77% | 97% |
-| `nomic-embed-text`, subtract 0.02 per scope level instead of multiplying | 80% | 96% |
+| None: `nomic-embed-text`, scope weights | 68% | 87% |
+| `nomic-embed-text`, rank by similarity alone | 75% | 97% |
+| `nomic-embed-text`, subtract 0.02 per scope level instead of multiplying | 77% | 96% |
 | `nomic-embed-text`, fuse the ranks of each scope | 53% | 61% |
-| `embeddinggemma`, scope weights as they are | **87%** | **99%** |
+| `embeddinggemma`, scope weights as they are | **86%** | **99%** |
 
 Ranking by similarity alone also puts a broader rule above the team's own in most of the cases where they disagree.
 
-With 340 more invented facts in the team scopes, many of them near-identical error codes, `embeddinggemma` still did better: 87% and 99%, against 67% and 86%. Adding keyword matching did not improve its results there, and equal-weight rank fusion of the two made them worse (72% and 87%).
+With 340 more invented facts in the team scopes, many of them near-identical error codes, `embeddinggemma` still did better: 86% and 99%, against 66% and 86%. Adding keyword matching did not improve its results there, and equal-weight rank fusion of the two made them worse (71% and 87%).
 
 ## Decision
 
@@ -42,10 +42,10 @@ With 340 more invented facts in the team scopes, many of them near-identical err
 ## Alternatives Considered
 
 - **Change the scope weights instead**: helps `nomic-embed-text`, but the best values differ by model, and every setting traded broader answers against team overrides.
-- **`mxbai-embed-large`**: 71% first, and about twice as slow.
+- **`mxbai-embed-large`**: 70% first, and about twice as slow.
 - **Keyword matching, or a reranking model**: more code or a second model to run, for at most the 1% of answers now missing from the top five. Worth another look if real queries show misses.
 
 ## References
 
 - [`internal/embedder/ollama.go`](../../internal/embedder/ollama.go), [`docker-compose.yml`](../../docker-compose.yml)
-- The model was the BF16 GGUF Docker publishes as `ai/embeddinggemma:bf16`, with its two missing dense layers added, on Ollama 0.40.25. Without those layers the result was 85% and 99%.
+- The model was the BF16 GGUF Docker publishes as `ai/embeddinggemma:bf16`, with its two missing dense layers added, on Ollama 0.40.25. Without those layers it does slightly worse.

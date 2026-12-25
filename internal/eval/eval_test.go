@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -183,5 +184,27 @@ func TestWriteReport(t *testing.T) {
 		if !strings.Contains(sb.String(), want) {
 			t.Errorf("report lacks %q", want)
 		}
+	}
+}
+
+// failOnce fails its first write and accepts the rest.
+type failOnce struct{ failed bool }
+
+func (w *failOnce) Write(p []byte) (int, error) {
+	if !w.failed {
+		w.failed = true
+		return 0, errors.New("write failed")
+	}
+	return len(p), nil
+}
+
+func TestWriteReportReturnsEarlyWriteError(t *testing.T) {
+	ctx := context.Background()
+	r, err := NewRunner(ctx, load(t), embedder.NewLocalHash(256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.WriteReport(ctx, &failOnce{}, false); err == nil {
+		t.Error("got nil, want the first write's error")
 	}
 }

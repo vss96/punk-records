@@ -81,6 +81,7 @@
 {"key": "en-migr", "scope_type": "function", "scope_slug": "engineering", "content": "Database migrations must be backward compatible for one release, so add columns first and remove them later."}
 {"key": "en-trace", "scope_type": "function", "scope_slug": "engineering", "content": "Services send traces through the OpenTelemetry collector on port 4317."}
 {"key": "en-retry", "scope_type": "function", "scope_slug": "engineering", "content": "Clients retry failed HTTP calls three times with exponential backoff and jitter."}
+{"key": "en-pool", "scope_type": "function", "scope_slug": "engineering", "content": "A service may open at most 100 database connections in total unless its team documents another limit.", "verified": true}
 {"key": "en-go-ver", "scope_type": "function", "scope_slug": "engineering", "content": "Go services must stay within one minor version of the latest Go release."}
 {"key": "en-secrets", "scope_type": "function", "scope_slug": "engineering", "content": "Services read secrets from Vault at startup; secrets are never put in environment files or images.", "verified": true}
 {"key": "en-flags", "scope_type": "function", "scope_slug": "engineering", "content": "Feature flags live in LaunchDarkly and must be removed within 60 days of full rollout."}

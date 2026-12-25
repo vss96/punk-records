@@ -42,8 +42,13 @@ var (
 // it also lists every query whose wanted fact did not come first.
 func (r *Runner) WriteReport(ctx context.Context, w io.Writer, misses bool) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	// tw buffers everything, so a failed write surfaces at Flush.
-	printf := func(format string, args ...any) { _, _ = fmt.Fprintf(tw, format, args...) }
+	// tw can pass text on before Flush, so keep the first error from either.
+	var writeErr error
+	printf := func(format string, args ...any) {
+		if writeErr == nil {
+			_, writeErr = fmt.Fprintf(tw, format, args...)
+		}
+	}
 	score := func(name string, s Score) {
 		printf("%s\t%d\t%s\t%s\t%.2f\n", name, s.N, percent(s.Top1), percent(s.Top5), s.MRR)
 	}
@@ -129,6 +134,9 @@ func (r *Runner) WriteReport(ctx context.Context, w io.Writer, misses bool) erro
 		for i, p := range r.set.Pairs {
 			printf("%s\t%.3f\t%s\n", p.Kind, sims[i], strings.Join([]string{p.A, p.B}, " | "))
 		}
+	}
+	if writeErr != nil {
+		return writeErr
 	}
 	return tw.Flush()
 }

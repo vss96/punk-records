@@ -9,8 +9,8 @@ The scope weights, the `0.20` similarity floor, the `0.92` duplicate threshold, 
 
 ## Decision
 
-1. **A fixed test set** in [`internal/eval/data/`](../../internal/eval/data/): 124 facts of an invented company across every scope, 89 queries that each name the one fact they should find, and 42 pairs of similar facts. Queries are grouped by what they test: other words, exact identifiers, answers in a broader scope, team rules that override a broader one, outdated facts next to verified ones, and questions no fact answers.
-2. **`make eval`** runs [`cmd/punk-eval`](../../cmd/punk-eval/main.go), which stores the facts in memory through `Service`, searches as an agent would, and prints how often the right fact comes first or in the top five. It repeats this for other weights and floors, and reports which pairs each duplicate threshold would merge. It uses `punkd`'s `EMBEDDING_*` variables, so any supported model can be scored. It is a development tool and is not released.
+1. **A fixed test set** in [`internal/eval/data/`](../../internal/eval/data/): 125 facts of an invented company across every scope, 89 queries that each name the one fact they should find, and 42 pairs of similar facts. Queries are grouped by what they test: other words, exact identifiers, answers in a broader scope, team rules that override a broader one, outdated facts next to verified ones, and questions no fact answers.
+2. **`make eval`** runs [`cmd/punk-eval`](../../cmd/punk-eval/main.go), which stores the facts in memory through `Service`, searches as an agent would, and prints how often the right fact comes first or in the top five. It repeats this for other weights and floors, and reports which pairs each duplicate threshold would match, by similarity alone. (`Service` only looks for duplicates among facts at `0.90` or more, so a lower threshold needs that limit lowered too.) It uses `punkd`'s `EMBEDDING_*` variables, so any supported model can be scored. It is a development tool and is not released.
 3. **No quality gate in CI.** CI checks that the set is valid (each wanted fact exists and its caller can see it) and that the scorer works, with `localhash`. `localhash` only matches words, so its scores say nothing about a real model.
 4. **Production values stay as they are here.** Changing one is its own decision, made with these numbers.
 
@@ -22,14 +22,14 @@ Share of queries whose fact came first, with production settings:
 
 | Queries | `nomic-embed-text` | `embeddinggemma` | `mxbai-embed-large` |
 | --- | --- | --- | --- |
-| Other words (22) | 77% | 82% | 73% |
+| Other words (22) | 73% | 77% | 68% |
 | Exact identifiers (22) | 95% | 95% | 91% |
 | Answer in a broader scope (21) | 33% | 100% | 57% |
 | Team rule overrides a broader one (10) | 80% | 80% | 80% |
 | Outdated next to verified (4) | 50% | 25% | 0% |
-| All (79) | 70% | 87% | 71% |
+| All (79) | 68% | 86% | 70% |
 
-- **The scope weights bury broader facts with `nomic-embed-text`.** Without them, broader answers come first for 90% of queries instead of 33%, but team overrides fall from 80% to 30%. Weights of 1 / 0.95 / 0.92 / 0.88 give 67% and 70%. `nomic-embed-text` rates most unrelated texts at 0.5 or more, so a 0.78 weight outweighs most real differences. With `embeddinggemma` broader answers come first for all 21 queries, and no other scope weights tried did better overall. [ADR-0019](0019-embeddinggemma-as-default-ollama-model.md) makes it the default for that reason.
+- **The scope weights bury broader facts with `nomic-embed-text`.** Without them, broader answers come first for 90% of queries instead of 33%, but team overrides fall from 80% to 20%. Weights of 1 / 0.95 / 0.92 / 0.88 give 67% and 60%. `nomic-embed-text` rates most unrelated texts at 0.5 or more, so a 0.78 weight outweighs most real differences. With `embeddinggemma` broader answers come first for all 21 queries, and no other scope weights tried did better overall. [ADR-0019](0019-embeddinggemma-as-default-ollama-model.md) makes it the default for that reason.
 - **The unverified weight rarely decides between an outdated fact and its verified replacement.** At `0.95` the replacement comes first for 0 to 2 of 4 queries; at `0.90` for 2 to 4, at the cost of other queries. Superseding the old fact is still the reliable fix.
 - **What the similarity floor does depends on the model.** At `0.20`, all ten questions without an answer still return facts with `nomic-embed-text`, and four of ten with `embeddinggemma`. Silencing all ten takes 0.60 with the former. For the latter, 0.30 silences nine, and drops the right fact from the top five for 2% of the other queries.
 - **No duplicate threshold separates a rewording from a correction.** At `0.92`, `nomic-embed-text` matches 57% of reworded duplicates and 71% of facts whose value changed ("max 20 connections" and "max 40"). `embeddinggemma` matches 21% and 64%, so it stores more reworded duplicates. With `dedup_mode: skip` such a correction is dropped and the outdated fact kept. The default, `allow`, stores both.
