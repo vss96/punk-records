@@ -168,7 +168,7 @@ const factColumns = `f.id, f.company_id, f.scope_type, f.team_id, f.unit_id, f.f
 			ELSE COALESCE(co.slug, '')
 		END AS scope_slug,
 		f.content, f.summary, f.tags, f.metadata,
-		f.source_session_id, f.source_agent, f.created_by,
+		f.source_session_id, f.source_agent, f.created_by, f.created_by_key,
 		f.confidence, f.status, f.superseded_by, f.expires_at,
 		f.embedding_model, f.embedding_dim, f.created_at, f.updated_at,
 		f.sources, f.last_verified_at, f.last_verified_by, f.last_verified_agent, f.last_verified_commits`
@@ -221,13 +221,13 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 			content, summary, tags, metadata,
 			source_session_id, source_agent, created_by,
 			confidence, status, expires_at,
-			embedding, embedding_model, embedding_dim, sources
+			embedding, embedding_model, embedding_dim, sources, created_by_key
 		) VALUES (
 			$1, $2, $3, $4, $5,
 			$6, $7, $8, $9,
 			$10, $11, $12,
 			$13, 'active', $14,
-			$15, $16, $17, $18
+			$15, $16, $17, $18, $19
 		)
 		RETURNING id
 	`,
@@ -235,7 +235,7 @@ func (s *Store) InsertFact(ctx context.Context, nf domain.NewFact, supersedeID *
 		nf.Content, nf.Summary, tags, metaBytes,
 		nf.SourceSessionID, nf.SourceAgent, nf.CreatedBy,
 		float32(nf.Confidence), nf.ExpiresAt,
-		pgvector.NewVector(nf.Embedding.Vector()), nf.Embedding.Model(), nf.Embedding.Dim(), sourceBytes,
+		pgvector.NewVector(nf.Embedding.Vector()), nf.Embedding.Model(), nf.Embedding.Dim(), sourceBytes, nf.CreatedByKey,
 	).Scan(&id)
 	if err != nil {
 		return nil, mapPGError(err)
@@ -661,7 +661,7 @@ func scanFactInto(row rowScanner, f *domain.Fact, extra ...any) error {
 		&f.ID, &f.CompanyID, &scopeType, &teamID, &unitID, &functionID,
 		&f.ScopeSlug,
 		&f.Content, &f.Summary, &f.Tags, &rawMeta,
-		&f.SourceSessionID, &f.SourceAgent, &f.CreatedBy,
+		&f.SourceSessionID, &f.SourceAgent, &f.CreatedBy, &f.CreatedByKey,
 		&confidence, &f.Status, &f.SupersededBy, &f.ExpiresAt,
 		&f.EmbeddingModel, &f.EmbeddingDim, &f.CreatedAt, &f.UpdatedAt,
 		&rawSources, &f.LastVerifiedAt, &f.LastVerifiedBy, &f.LastVerifiedAgent, &rawCommits,

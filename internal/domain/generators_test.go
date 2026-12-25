@@ -86,6 +86,7 @@ func genFact() *rapid.Generator[Fact] {
 			SourceSessionID: rapid.String().Draw(t, "session"),
 			SourceAgent:     rapid.String().Draw(t, "agent"),
 			CreatedBy:       rapid.String().Draw(t, "user"),
+			CreatedByKey:    rapid.String().Draw(t, "key"),
 			Confidence:      Confidence(rapid.Float32Range(0.01, 1).Draw(t, "confidence")),
 			Status:          rapid.SampledFrom([]FactStatus{StatusActive, StatusSuperseded, StatusArchived}).Draw(t, "status"),
 			EmbeddingModel:  rapid.String().Draw(t, "model"),

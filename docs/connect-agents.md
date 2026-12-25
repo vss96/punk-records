@@ -7,6 +7,8 @@ Pick one transport per agent:
 
 `punk init --client claude|cursor|vscode|codex|http` prints the config for your client, filled in from your `PUNK_*` environment variables.
 
+If teams have [their own keys](run-punkd.md#give-each-team-a-key), use the team's key wherever `PUNK_API_KEY` appears below.
+
 ## Install punk-mcp
 
 Install `punk-mcp` onto your `PATH` via `go install github.com/vss96/punk-records/cmd/punk-mcp@latest`, or build locally with `make build` (which writes `./bin/punk-mcp`; pass its absolute path as `command` or add `bin/` to `PATH`). `punk-mcp` holds no database or embedding credentials; it forwards every call to `punkd`. Run `punk-mcp --version` or `punkd --version` to verify your installed build.

@@ -76,6 +76,7 @@ type factDTO struct {
 	SourceSessionID string         `json:"source_session_id,omitempty"`
 	SourceAgent     string         `json:"source_agent,omitempty"`
 	CreatedBy       string         `json:"created_by,omitempty"`
+	CreatedByKey    string         `json:"created_by_key,omitempty"`
 	Confidence      float32        `json:"confidence"`
 	Status          string         `json:"status"`
 	SupersededBy    string         `json:"superseded_by,omitempty"`
@@ -152,6 +153,7 @@ func toFactDTO(f domain.Fact) factDTO {
 		SourceSessionID: f.SourceSessionID,
 		SourceAgent:     f.SourceAgent,
 		CreatedBy:       f.CreatedBy,
+		CreatedByKey:    f.CreatedByKey,
 		Confidence:      float32(f.Confidence),
 		Status:          string(f.Status),
 		SupersededBy:    uuidPtrString(f.SupersededBy),

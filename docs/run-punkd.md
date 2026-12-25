@@ -26,7 +26,7 @@ Use PostgreSQL + pgvector and a real [embedding provider](embeddings.md):
 docker compose up -d postgres
 ```
 
-Generate the API key first and keep it: `punk`, `punk-mcp`, and remote agents all need the same value.
+Generate the API key first and keep it. It opens everything, so keep it for running the server, and [give each team its own key](#give-each-team-a-key).
 
 ```bash
 export PUNK_API_KEY="$(openssl rand -hex 32)"
@@ -48,7 +48,33 @@ Upgrade `punkd` before `punk` and `punk-mcp`. It rejects request fields it doesn
 
 ### Who can do what
 
-There is one shared API key. Anyone holding it can act as any caller, in any company, because the caller context is taken from the request. Treat the key as access to all of the deployment's knowledge.
+`PUNK_API_KEY` opens everything: whoever holds it can act as any caller, in any company. Named keys open less. Each has a role, and a member or maintainer key belongs to one team:
+
+| | Member | Maintainer | Admin, or `PUNK_API_KEY` |
+| --- | --- | --- | --- |
+| Read every team's facts in the company | Yes | Yes | Yes |
+| Add, supersede, or archive the key's own team's facts | Yes | Yes | Yes |
+| Add, supersede, or archive unit, function, and company facts | No | Yes | Yes |
+| Change another team's facts | No | No | Yes |
+| Verify facts | Own team's and wider ones | Own team's and wider ones | Yes |
+| Change the org, manage keys, reach other companies | No | No | Yes |
+
+Everyone in a company can read all of it, so keep confidential information out of facts. A fact records the name of the key it was written with, next to the user and agent the caller claimed to be.
+
+### Give each team a key
+
+With `PUNK_API_KEY` set to `punkd`'s own key:
+
+```bash
+punk keys create checkout-agents --company acme --team checkout
+punk keys create checkout-lead --company acme --team checkout --role maintainer
+```
+
+Each prints a secret once. Use it as `PUNK_API_KEY` for [that team's agents](connect-agents.md), or as `Authorization: Bearer <secret>`. The database keeps only a hash of it.
+
+- Give agents member keys. `punkd` can't tell a person from an agent with the same key, so a maintainer key in an agent's settings lets the agent change what every team relies on.
+- `punk keys revoke <name>` cuts a key off from its next request. Its name can't be used again, because facts refer to it.
+- `punkd` won't start without `PUNK_API_KEY` while its database has keys in use, since it would then let anyone in.
 
 ### Use TLS beyond localhost
 
@@ -62,7 +88,7 @@ There is one shared API key. Anyone holding it can act as any caller, in any com
 | `DATABASE_URL` | unset | PostgreSQL URL. Unset means the in-memory store. |
 | `PUNK_STORAGE` | `postgres` if `DATABASE_URL` is set, else `memory` | Force a storage backend. |
 | `PUNK_EXACT_SEARCH_MAX_FACTS` | `1000` | PostgreSQL only. Searches rank a scope with at most this many matching facts by exact distance, and larger scopes through the HNSW index. Duplicate checks are always exact. |
-| `PUNK_API_KEY` | unset | When set, every `/api/v1/*` and `/mcp` request needs `Authorization: Bearer <key>`. Unset means no authentication, so `punkd` then listens only on loopback by default. Set it anywhere other than your laptop. |
+| `PUNK_API_KEY` | unset | When set, every `/api/v1/*` and `/mcp` request needs `Authorization: Bearer <key>`, with this key or [one you created](#give-each-team-a-key). Unset means no authentication, so `punkd` then listens only on loopback by default. Set it anywhere other than your laptop. |
 | `EMBEDDING_PROVIDER` | `localhash` | `localhash` (tests and demos only), `openai`, `gemini`, or `ollama`. |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | per provider | Override the model and vector size. Changing either hides facts stored under the old ones. |
 | `OPENAI_API_KEY`, `GEMINI_API_KEY` | unset | Provider credentials. |

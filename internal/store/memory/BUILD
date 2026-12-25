@@ -1,6 +1,7 @@
 go_library(
     name = "memory",
     srcs = [
+        "keys.go",
         "memory.go",
         "org.go",
     ],

@@ -51,6 +51,7 @@ func (a *App) printProvenance(f domain.Fact) {
 		add("created", f.CreatedAt.UTC().Format(time.DateOnly))
 	}
 	add("by", nameLabel(f.CreatedBy))
+	add("key", nameLabel(f.CreatedByKey))
 	add("agent", nameLabel(f.SourceAgent))
 	if f.Confidence > 0 && f.Confidence < domain.DefaultConfidence {
 		add("confidence", strconv.FormatFloat(float64(f.Confidence), 'g', -1, 32))

@@ -24,6 +24,7 @@ type Store struct {
 	teams     map[uuid.UUID]domain.Team
 	functions map[uuid.UUID]domain.Function
 	facts     map[uuid.UUID]factRecord
+	keys      map[string]keyRecord // by name
 }
 
 var _ store.Store = (*Store)(nil)
@@ -39,6 +40,7 @@ func New() *Store {
 		teams:     make(map[uuid.UUID]domain.Team),
 		functions: make(map[uuid.UUID]domain.Function),
 		facts:     make(map[uuid.UUID]factRecord),
+		keys:      make(map[string]keyRecord),
 	}
 }
 
@@ -74,6 +76,7 @@ func (s *Store) InsertFact(_ context.Context, nf domain.NewFact, supersedeID *uu
 		SourceSessionID: nf.SourceSessionID,
 		SourceAgent:     nf.SourceAgent,
 		CreatedBy:       nf.CreatedBy,
+		CreatedByKey:    nf.CreatedByKey,
 		Confidence:      nf.Confidence,
 		Status:          domain.StatusActive,
 		ExpiresAt:       nf.ExpiresAt,

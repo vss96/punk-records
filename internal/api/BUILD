@@ -1,6 +1,7 @@
 go_library(
     name = "api",
     srcs = [
+        "auth.go",
         "client.go",
         "server.go",
     ],
@@ -21,6 +22,7 @@ go_library(
 go_test(
     name = "api_test",
     srcs = [
+        "auth_test.go",
         "hardening_test.go",
         "server_test.go",
         "transport_property_test.go",

@@ -247,6 +247,39 @@ func (c *Client) VerifyFact(ctx context.Context, id uuid.UUID, input domain.Veri
 	return &out, nil
 }
 
+// CreateKey creates a named API key and returns it with its secret.
+func (c *Client) CreateKey(ctx context.Context, input domain.CreateKeyInput) (*domain.CreatedKey, error) {
+	var out domain.CreatedKey
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/keys", input, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListKeys lists every named API key, revoked ones included.
+func (c *Client) ListKeys(ctx context.Context) ([]domain.APIKey, error) {
+	var resp struct {
+		Keys []domain.APIKey `json:"keys"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/keys", nil, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Keys, nil
+}
+
+// RevokeKey revokes a named API key.
+func (c *Client) RevokeKey(ctx context.Context, name string) (*domain.APIKey, error) {
+	name, err := domain.ParseKeyName(name)
+	if err != nil {
+		return nil, err
+	}
+	var out domain.APIKey
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/keys/"+name+"/revoke", nil, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // companyPath builds /api/v1/companies/{company}<suffix>, rejecting a blank
 // company slug as ErrInvalidInput so Client matches Service instead of sending
 // /api/v1/companies//... (which ServeMux turns into a 404).
@@ -321,6 +354,8 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, call
 			return fmt.Errorf("%w: %s", domain.ErrInvalidInput, msg)
 		case http.StatusUnauthorized:
 			return fmt.Errorf("%w: %s", domain.ErrUnauthorized, msg)
+		case http.StatusForbidden:
+			return fmt.Errorf("%w: %s", domain.ErrForbidden, msg)
 		case http.StatusNotFound:
 			return fmt.Errorf("%w: %s", domain.ErrNotFound, msg)
 		case http.StatusConflict:

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,7 +51,9 @@ type Server struct {
 	mux        *http.ServeMux
 }
 
-// NewServer constructs an HTTP Server with optional Bearer API key auth and an optional /mcp handler.
+// NewServer constructs an HTTP Server with an optional /mcp handler. With an
+// apiKey, every API and /mcp request needs that key or a named one (ADR-0021);
+// without, anyone may do everything.
 func NewServer(svc *service.Service, apiKey string, mcpHandler http.Handler, opts ...ServerOption) *Server {
 	s := &Server{
 		svc:        svc,
@@ -100,30 +101,13 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/v1/facts/{id}/archive", s.requireAuth(http.HandlerFunc(s.handleArchiveFact)))
 	s.mux.Handle("POST /api/v1/facts/{id}/verify", s.requireAuth(http.HandlerFunc(s.handleVerifyFact)))
 
+	s.mux.Handle("POST /api/v1/keys", s.requireAuth(http.HandlerFunc(s.handleCreateKey)))
+	s.mux.Handle("GET /api/v1/keys", s.requireAuth(http.HandlerFunc(s.handleListKeys)))
+	s.mux.Handle("POST /api/v1/keys/{name}/revoke", s.requireAuth(http.HandlerFunc(s.handleRevokeKey)))
+
 	if s.mcpHandler != nil {
 		s.mux.Handle("/mcp", s.requireAuth(s.mcpHandler))
 	}
-}
-
-func (s *Server) requireAuth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.apiKey == "" {
-			next.ServeHTTP(w, r)
-			return
-		}
-		auth := r.Header.Get("Authorization")
-		const prefix = "Bearer "
-		if !strings.HasPrefix(auth, prefix) {
-			s.respondError(w, r, domain.ErrUnauthorized)
-			return
-		}
-		token := strings.TrimSpace(strings.TrimPrefix(auth, prefix))
-		if subtle.ConstantTimeCompare([]byte(token), []byte(s.apiKey)) != 1 {
-			s.respondError(w, r, domain.ErrUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -155,7 +139,7 @@ func (s *Server) handleUpsertCompany(w http.ResponseWriter, r *http.Request) {
 		s.respondError(w, r, err)
 		return
 	}
-	co, err := s.svc.UpsertCompany(r.Context(), req.Slug, req.Name)
+	co, err := s.as(r).UpsertCompany(r.Context(), req.Slug, req.Name)
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -164,7 +148,7 @@ func (s *Server) handleUpsertCompany(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListCompanies(w http.ResponseWriter, r *http.Request) {
-	cos, err := s.svc.ListCompanies(r.Context())
+	cos, err := s.as(r).ListCompanies(r.Context())
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -178,7 +162,7 @@ func (s *Server) handleUpsertUnit(w http.ResponseWriter, r *http.Request) {
 		s.respondError(w, r, err)
 		return
 	}
-	u, err := s.svc.UpsertUnit(r.Context(), r.PathValue("company"), req.Slug, req.Name)
+	u, err := s.as(r).UpsertUnit(r.Context(), r.PathValue("company"), req.Slug, req.Name)
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -187,7 +171,7 @@ func (s *Server) handleUpsertUnit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListUnits(w http.ResponseWriter, r *http.Request) {
-	units, err := s.svc.ListUnits(r.Context(), r.PathValue("company"))
+	units, err := s.as(r).ListUnits(r.Context(), r.PathValue("company"))
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -201,7 +185,7 @@ func (s *Server) handleUpsertTeam(w http.ResponseWriter, r *http.Request) {
 		s.respondError(w, r, err)
 		return
 	}
-	team, err := s.svc.UpsertTeam(r.Context(), r.PathValue("company"), req.UnitSlug, req.Slug, req.Name)
+	team, err := s.as(r).UpsertTeam(r.Context(), r.PathValue("company"), req.UnitSlug, req.Slug, req.Name)
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -210,7 +194,7 @@ func (s *Server) handleUpsertTeam(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTeams(w http.ResponseWriter, r *http.Request) {
-	teams, err := s.svc.ListTeams(r.Context(), r.PathValue("company"))
+	teams, err := s.as(r).ListTeams(r.Context(), r.PathValue("company"))
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -224,7 +208,7 @@ func (s *Server) handleUpsertFunction(w http.ResponseWriter, r *http.Request) {
 		s.respondError(w, r, err)
 		return
 	}
-	fn, err := s.svc.UpsertFunction(r.Context(), r.PathValue("company"), req.Slug, req.Name)
+	fn, err := s.as(r).UpsertFunction(r.Context(), r.PathValue("company"), req.Slug, req.Name)
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -233,7 +217,7 @@ func (s *Server) handleUpsertFunction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListFunctions(w http.ResponseWriter, r *http.Request) {
-	funcs, err := s.svc.ListFunctions(r.Context(), r.PathValue("company"))
+	funcs, err := s.as(r).ListFunctions(r.Context(), r.PathValue("company"))
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -242,7 +226,7 @@ func (s *Server) handleListFunctions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetOrgHierarchy(w http.ResponseWriter, r *http.Request) {
-	org, err := s.svc.GetOrgHierarchy(r.Context(), r.PathValue("company"))
+	org, err := s.as(r).GetOrgHierarchy(r.Context(), r.PathValue("company"))
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -257,7 +241,7 @@ func (s *Server) handleStoreFact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Context = ContextFromHeaders(r).Merge(req.Context)
-	res, err := s.svc.StoreFact(r.Context(), req)
+	res, err := s.as(r).StoreFact(r.Context(), req)
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -276,7 +260,7 @@ func (s *Server) handleSearchFacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Context = ContextFromHeaders(r).Merge(req.Context)
-	results, err := s.svc.SearchFacts(r.Context(), req)
+	results, err := s.as(r).SearchFacts(r.Context(), req)
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -312,7 +296,7 @@ func (s *Server) handleListFacts(w http.ResponseWriter, r *http.Request) {
 		offset = n
 	}
 
-	facts, err := s.svc.ListFacts(r.Context(), domain.ListFactsInput{
+	facts, err := s.as(r).ListFacts(r.Context(), domain.ListFactsInput{
 		Context:   caller,
 		ScopeType: domain.ScopeType(q.Get("scope_type")),
 		Tag:       q.Get("tag"),
@@ -332,7 +316,7 @@ func (s *Server) handleGetFact(w http.ResponseWriter, r *http.Request) {
 		s.respondError(w, r, domain.ErrInvalidInput)
 		return
 	}
-	fact, err := s.svc.GetFact(r.Context(), factCaller(r), id)
+	fact, err := s.as(r).GetFact(r.Context(), factCaller(r), id)
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -346,7 +330,7 @@ func (s *Server) handleArchiveFact(w http.ResponseWriter, r *http.Request) {
 		s.respondError(w, r, domain.ErrInvalidInput)
 		return
 	}
-	if err := s.svc.ArchiveFact(r.Context(), factCaller(r), id); err != nil {
+	if err := s.as(r).ArchiveFact(r.Context(), factCaller(r), id); err != nil {
 		s.respondError(w, r, err)
 		return
 	}
@@ -366,7 +350,7 @@ func (s *Server) handleVerifyFact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Context = factCaller(r).Merge(req.Context)
-	fact, err := s.svc.VerifyFact(r.Context(), id, req)
+	fact, err := s.as(r).VerifyFact(r.Context(), id, req)
 	if err != nil {
 		s.respondError(w, r, err)
 		return
@@ -535,6 +519,8 @@ func statusForError(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, domain.ErrUnauthorized):
 		return http.StatusUnauthorized
+	case errors.Is(err, domain.ErrForbidden):
+		return http.StatusForbidden
 	case errors.Is(err, domain.ErrNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, domain.ErrConflict):

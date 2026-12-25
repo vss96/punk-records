@@ -11,6 +11,7 @@ go install github.com/vss96/punk-records/cmd/punk@latest
 | [`punk doctor`](#doctor) | Check the connection, API key, and org context |
 | [`punk init`](#init) | Print MCP config for a client |
 | [`punk org apply`, `punk org show`](#org) | Create or inspect the org hierarchy |
+| [`punk keys`](#keys) | Create, list, and revoke API keys |
 | [`punk search`](#search) | Search facts |
 | [`punk store`](#store) | Store a fact |
 | [`punk list`](#list-and-archive) | List the active facts in one scope |
@@ -72,6 +73,18 @@ punk org show --format yaml            # text (default), yaml, or json
 ```
 
 `-f -` reads the manifest from stdin. See [Model your org](model-your-org.md) for the format.
+
+## keys
+
+```bash
+punk keys create checkout-agents --team checkout                       # a member key
+punk keys create checkout-lead --team checkout --role maintainer
+punk keys create ops --role admin                                      # no company or team
+punk keys list
+punk keys revoke checkout-agents
+```
+
+These need `punkd`'s own `PUNK_API_KEY` or an admin key. `create` prints the secret alone on stdout, once, so you can pipe it into a secret store. A name is up to 63 lowercase letters, digits, `.`, `_`, or `-`, and is never free again, even after `revoke`. `--json` works with all three. [Who can do what](run-punkd.md#who-can-do-what) explains the roles.
 
 ## search
 

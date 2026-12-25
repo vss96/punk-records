@@ -78,6 +78,7 @@ func factEntry(f domain.Fact, ranking string) string {
 		add("created", f.CreatedAt.UTC().Format(time.DateOnly))
 	}
 	add("by", token(f.CreatedBy))
+	add("key", token(f.CreatedByKey))
 	add("agent", token(f.SourceAgent))
 	add("confidence", confidenceLabel(f.Confidence))
 	add("expires", expiryLabel(f))
@@ -123,6 +124,7 @@ func factDetail(f domain.Fact) string {
 	}
 	add("expires", expiryLabel(f))
 	add("by", token(f.CreatedBy))
+	add("key", token(f.CreatedByKey))
 	add("agent", token(f.SourceAgent))
 	add("session", token(f.SourceSessionID))
 	add("confidence", confidenceLabel(f.Confidence))
