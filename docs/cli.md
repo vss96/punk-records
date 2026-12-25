@@ -159,6 +159,8 @@ punk import -f backup.jsonl
 
 Near-duplicates are skipped by default, so importing a file twice is safe. Change that with `--dedup allow` or `--dedup supersede`.
 
+Facts are stored one at a time, and the import stops at the first one `punkd` refuses, such as another team's fact with a member key. The error gives its position; the facts before it stay stored.
+
 One fact per line looks like this:
 
 ```json

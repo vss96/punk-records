@@ -74,7 +74,8 @@ Each prints a secret once. Use it as `PUNK_API_KEY` for [that team's agents](con
 
 - Give agents member keys. `punkd` can't tell a person from an agent with the same key, so a maintainer key in an agent's settings lets the agent change what every team relies on.
 - `punk keys revoke <name>` cuts a key off from its next request. Its name can't be used again, because facts refer to it.
-- `punkd` won't start without `PUNK_API_KEY` while its database has keys in use, since it would then let anyone in.
+- `punkd` won't start without `PUNK_API_KEY` while its database has keys in use, since it would then let anyone in. It checks this only at startup, so before you create the first key, make sure every `punkd` that shares the database has `PUNK_API_KEY` set.
+- `punkd` won't start with one of these secrets as its own `PUNK_API_KEY` either, since that would give a team's agents full access.
 
 ### Use TLS beyond localhost
 

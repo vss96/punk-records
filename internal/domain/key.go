@@ -55,6 +55,11 @@ type SecretHash [sha256.Size]byte
 // HashSecret returns the hash a key with the given secret is stored under.
 func HashSecret(secret string) SecretHash { return sha256.Sum256([]byte(secret)) }
 
+var keySecret = regexp.MustCompile(`^punk_[0-9a-f]{64}$`)
+
+// IsKeySecret reports whether s has the form of a secret NewSecret returns.
+func IsKeySecret(s string) bool { return keySecret.MatchString(s) }
+
 // NewSecret returns a new random secret. RejectSecrets recognises its form.
 func NewSecret() string {
 	var b [32]byte

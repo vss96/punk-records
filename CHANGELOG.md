@@ -15,7 +15,7 @@ Each release has a section here, headed by its tag. [The release workflow](https
 
 ### Upgrading from v0.2.x
 
-Nothing changes until you create a key: `PUNK_API_KEY` still opens everything, and a `punkd` without it still runs without authentication. After you create one, `punkd` needs `PUNK_API_KEY` to start. Until the review step that ADR-0021 describes is released, a member key can't add unit, function, or company facts at all.
+Nothing changes until you create a key: `PUNK_API_KEY` still opens everything, and a `punkd` without it still runs without authentication. After you create one, `punkd` needs `PUNK_API_KEY` to start. It must be a key of its own, not one from `punk keys create`. Until the review step that ADR-0021 describes is released, a member key can't add unit, function, or company facts at all.
 
 ## v0.2.1
 

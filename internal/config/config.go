@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -47,6 +48,11 @@ func LoadServerConfig() (ServerConfig, error) {
 // ParseServerConfig reads and validates server configuration using getenv.
 func ParseServerConfig(getenv func(string) string) (ServerConfig, error) {
 	apiKey := strings.TrimSpace(getenv("PUNK_API_KEY"))
+	// Clients keep a named key in the same variable. Taking one for punkd's own
+	// would let its holder do everything, whatever its role (ADR-0021).
+	if domain.IsKeySecret(apiKey) {
+		return ServerConfig{}, errors.New("PUNK_API_KEY is a secret from \"punk keys create\"; punkd's own key opens everything, so give it one that nobody else has, such as the output of \"openssl rand -hex 32\"")
+	}
 	// Without an API key every request is let through, so listening on the
 	// network takes an explicit PUNK_ADDR.
 	defaultAddr := "127.0.0.1:8080"

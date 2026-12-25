@@ -19,5 +19,6 @@ go_test(
     deps = [
         ":config",
         "///third_party/go/pgregory.net_rapid//:rapid",
+        "//internal/domain",
     ],
 )

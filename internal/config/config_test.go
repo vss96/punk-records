@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vss96/punk-records/internal/domain"
 	"pgregory.net/rapid"
 )
 
@@ -238,5 +239,17 @@ func TestBaseURLRejectsEmptyQueryAndFragment(t *testing.T) {
 	// A percent-encoded delimiter in the path is not a query or fragment.
 	if _, err := ParseMCPClientConfig(envFromMap(map[string]string{"PUNK_URL": "https://proxy.internal/a%3Fb%23c"})); err != nil {
 		t.Errorf("percent-encoded delimiters in the path: %v", err)
+	}
+}
+
+// A team's key in the shell must not become the key that opens everything.
+func TestNamedKeyCannotBePunkdsOwn(t *testing.T) {
+	secret := domain.NewSecret()
+	_, err := ParseServerConfig(envFromMap(map[string]string{"PUNK_API_KEY": " " + secret + "\n"}))
+	if err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("got %v, want an error that doesn't repeat the secret", err)
+	}
+	if cfg, err := ParseMCPClientConfig(envFromMap(map[string]string{"PUNK_API_KEY": secret})); err != nil || cfg.APIKey != secret {
+		t.Fatalf("a client's named key: got %v", err)
 	}
 }
