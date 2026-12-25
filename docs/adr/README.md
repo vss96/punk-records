@@ -24,6 +24,7 @@ This directory documents the key architectural decisions made when designing **P
 | [0018](0018-retrieval-test-set.md) | Retrieval Test Set | Accepted | 2026-12-25 | A fixed set of facts, queries, and fact pairs scored by `make eval` with any embedding model, so ranking weights and thresholds can be measured. CI checks the set, not the scores. |
 | [0019](0019-embeddinggemma-as-default-ollama-model.md) | `embeddinggemma` as the Default Ollama Model | Accepted (amends 0004) | 2026-12-25 | Replaces `nomic-embed-text`, which found the right fact less often on the retrieval test set; the scope weights stay. |
 | [0020](0020-search-before-every-change.md) | Ask Agents to Search Before Every Change | Accepted (amends 0005) | 2026-12-25 | The server instructions ask for a search before any change, however small, and a second one in other words; tested against a session-start brief (`punk prime`), which did no better and is not added. |
+| [0021](0021-team-keys-and-fact-review.md) | Team Keys, Open Reading, and Review of Wider Facts | Accepted (amends 0001, 0010) | 2026-12-25 | Each team gets its own key, which proves who wrote a fact and limits changes to that team's facts; the whole company can read everything; unit, function and company facts from members wait for a maintainer. |
 
 ## Convention
 
