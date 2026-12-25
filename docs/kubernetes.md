@@ -65,6 +65,8 @@ helm install punk-records oci://ghcr.io/vss96/charts/punk-records -f values.yaml
 - **TLS**: `punkd` serves plain HTTP, so terminate TLS at the Ingress. For the Gateway API, use `httpRoute` instead.
 - **Timeouts**: `/mcp` holds responses open. If your Ingress controller cuts agents off, raise its read timeout.
 
+If `punkd` never becomes ready and logs `"addr":"127.0.0.1:8080"`, the API key in your Secret is blank. It then refuses to listen on the network, rather than let everyone in.
+
 After you change a Secret you created yourself, restart `punkd` to pick it up: `kubectl rollout restart deployment/punk-records`.
 
 [`values.yaml`](../charts/punk-records/values.yaml) describes every setting. Use `extraEnv` for a [variable](run-punkd.md#configuration) that has no setting of its own.
@@ -82,6 +84,7 @@ kubectl exec punk-records-postgresql-0 -- pg_dump -U punkrecords punkrecords > p
 ```
 
 - `helm uninstall` keeps its volume. To delete the facts too, delete the claim `data-punk-records-postgresql-0`.
+- Its size and storage class can't be changed by `helm upgrade`, which fails if you try. To grow it, resize the claim itself if your storage class allows that, and leave `postgresql.storage.size` as it was.
 - The password only takes effect when the volume is created. If you install again on a kept volume, use the old password.
 
 ## Upgrade

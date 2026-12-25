@@ -22,7 +22,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "punk-records.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{ include "punk-records.selectorLabels" . }}
-app.kubernetes.io/version: {{ .Values.image.tag | default .Chart.AppVersion | trunc 63 | quote }}
+app.kubernetes.io/version: {{ .Values.image.tag | default .Chart.AppVersion | regexFind "^[^@]*" | trunc 63 | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
@@ -47,7 +47,7 @@ secretKeyRef:
 
 {{/* Stops an install that punkd would refuse to start with, or that would lose data. */}}
 {{- define "punk-records.validate" -}}
-{{- if not (or .Values.auth.apiKey .Values.auth.existingSecret.name) }}
+{{- if not (or (trim .Values.auth.apiKey) .Values.auth.existingSecret.name) }}
 {{- fail "Set auth.apiKey (for example, to the output of \"openssl rand -hex 32\") or auth.existingSecret.name" }}
 {{- end }}
 {{- $external := or .Values.database.url .Values.database.existingSecret.name }}
@@ -73,5 +73,15 @@ secretKeyRef:
 {{- end }}
 {{- if and .Values.httpRoute.enabled (not .Values.httpRoute.parentRefs) }}
 {{- fail "Set httpRoute.parentRefs to the Gateway to attach to" }}
+{{- end }}
+{{- /* Helm 4 rejects a variable that is listed twice, and Helm 3 can drop both on an upgrade. */}}
+{{- $managed := list "PUNK_ADDR" "PUNK_STORAGE" "PUNK_API_KEY" "DATABASE_URL" "EMBEDDING_PROVIDER" "EMBEDDING_MODEL" "EMBEDDING_DIMENSIONS" "OPENAI_API_KEY" "OPENAI_BASE_URL" "GEMINI_API_KEY" "GEMINI_BASE_URL" "OLLAMA_URL" }}
+{{- if .Values.postgresql.enabled }}
+{{- $managed = append $managed "PGPASSWORD" }}
+{{- end }}
+{{- range .Values.extraEnv }}
+{{- if has .name $managed }}
+{{- fail (printf "extraEnv can't set %s: the chart does, from its other values" .name) }}
+{{- end }}
 {{- end }}
 {{- end }}

@@ -28,6 +28,7 @@ bundled=(-f "$chart/ci/bundled-values.yaml")
 external=(-f "$chart/ci/external-values.yaml")
 gateway=(-f "$chart/ci/gateway-values.yaml")
 refuses 'Set auth.apiKey' "${bundled[@]}" --set auth.apiKey=
+refuses 'Set auth.apiKey' "${bundled[@]}" --set-string 'auth.apiKey=   '
 refuses 'Set database.url' "${bundled[@]}" --set postgresql.enabled=false
 refuses 'Set postgresql.password' "${bundled[@]}" --set postgresql.password=
 refuses 'not both' "${external[@]}" --set postgresql.enabled=true
@@ -37,5 +38,11 @@ refuses 'Set embedding.baseURL' "${gateway[@]}" --set embedding.baseURL=
 refuses 'Set httpRoute.parentRefs' "${gateway[@]}" --set-json 'httpRoute.parentRefs=[]'
 refuses 'Set ingress.host' "${external[@]}" --set ingress.host=
 refuses 'apikey' "${bundled[@]}" --set auth.apikey=misspelled
+refuses "extraEnv can't set PUNK_API_KEY" "${bundled[@]}" --set 'extraEnv[0].name=PUNK_API_KEY,extraEnv[0].value=x'
+
+# A label can't hold a digest, but the image has to.
+pinned="$(render "${bundled[@]}" --set image.tag=1.2.3@sha256:abc)"
+grep -qF 'image: ghcr.io/vss96/punk-records:1.2.3@sha256:abc' <<<"$pinned"
+grep -qF 'app.kubernetes.io/version: "1.2.3"' <<<"$pinned"
 
 echo "chart checks passed"

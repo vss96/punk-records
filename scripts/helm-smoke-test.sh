@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke-tests the Helm chart with a punkd image: installs both, with the bundled
 # PostgreSQL, in a throwaway kind cluster, stores a fact, and checks that it
-# survives a database restart and that an upgrade replaces the API key.
+# survives a database restart, that an upgrade replaces the API key, and that
+# punkd stays off the network if its key is blank.
 #
 # Usage: scripts/helm-smoke-test.sh <image>:<tag>
 set -euo pipefail
@@ -82,5 +83,14 @@ status="$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/v1/companies" -H "A
 [ "$status" = 401 ] || { echo "the old API key got $status, want 401" >&2; exit 1; }
 key=rotated-api-key
 expect_fact
+
+# A Secret can hold a blank key, which the chart can't see. punkd must then stay off the network.
+kubectl create secret generic blank --from-literal=api-key=
+if deploy --set auth.existingSecret.name=blank --timeout 30s; then
+  echo "a blank API key was accepted" >&2
+  exit 1
+fi
+logs="$(kubectl logs -l app.kubernetes.io/component=punkd --tail=-1)"
+grep -qF '"addr":"127.0.0.1:8080"' <<<"$logs" || { echo "punkd with a blank key is not on loopback: $logs" >&2; exit 1; }
 
 echo "chart smoke test passed: $image"

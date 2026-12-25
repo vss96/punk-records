@@ -45,6 +45,7 @@ postgresql:
     name: ""
     key: postgres-password
   storage:
+    # Can't be changed by an upgrade, and nor can className.
     size: 8Gi
     # Empty means the cluster's default storage class.
     className: ""
@@ -70,7 +71,7 @@ embedding:
     key: embedding-api-key
 
 # More environment variables for punkd, such as PUNK_EXACT_SEARCH_MAX_FACTS or
-# OLLAMA_TASK_PROMPTS. These override the ones the chart sets.
+# OLLAMA_TASK_PROMPTS. Variables that have a setting above are refused here.
 extraEnv: []
 
 service:

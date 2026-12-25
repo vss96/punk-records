@@ -64,8 +64,10 @@ spec:
             capabilities:
               drop: ["ALL"]
           env:
+            # Empty, to undo the image's ":8080". punkd then listens on the network only
+            # if it has a key, so a Secret with a blank one can't start an open server.
             - name: PUNK_ADDR
-              value: ":8080"
+              value: ""
             - name: PUNK_STORAGE
               value: postgres
             - name: PUNK_API_KEY
