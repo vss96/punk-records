@@ -91,6 +91,7 @@ Punk Records automatically sends MCP server `instructions` on initialize and mar
 ```markdown
 Before you change anything, even a single value, call search_facts with a short description of the change:
 it may go against a recorded decision or limit. If nothing fits, search again in other words.
+Search too before you answer a question about how or why something is done here.
 When you learn something a future session would need (a limit, a convention, a gotcha, a decision and its reason),
 call store_fact with a self-contained sentence. Use scope_type "unit" or "company" only when it applies beyond this team.
 If you check a fact and it still holds, call verify_fact with its id.
