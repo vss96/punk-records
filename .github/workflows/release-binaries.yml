@@ -90,6 +90,14 @@ jobs:
             gh release upload "${TAG}" dist/* --clobber
           else
             flags=(--title "Punk Records ${TAG}" --generate-notes)
+            # The tag's CHANGELOG.md section goes above the generated list of pull requests.
+            notes="${RUNNER_TEMP}/notes.md"
+            awk -v heading="## ${TAG}" '/^## /{found = ($0 == heading); next} found' CHANGELOG.md > "${notes}"
+            if grep -q '[^[:space:]]' "${notes}"; then
+              flags+=(--notes-file "${notes}")
+            else
+              echo "::warning::CHANGELOG.md has no section for ${TAG}; publishing generated notes only"
+            fi
             if [[ "${TAG}" == *-* ]]; then
               flags+=(--prerelease)
             fi
