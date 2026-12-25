@@ -178,15 +178,16 @@ func (a *App) runStore(ctx context.Context, args []string) error {
 	return nil
 }
 
-// httpFileSource matches a file source whose repository is an HTTP remote. A
-// short commit matches too, so that punkd rejects it instead of storing a link.
-var httpFileSource = regexp.MustCompile(`^(https?://[^/?#]+/[^:?#]+):(.+)@([0-9a-fA-F]{7,64})$`)
+// ambiguousSource matches https://host/repo:path@commit, which is also a valid
+// URL of a page. A short commit matches too.
+var ambiguousSource = regexp.MustCompile(`^https?://[^/?#]+/[^:?#]+:.+@[0-9a-fA-F]{7,64}$`)
 
 // parseSourceFlag parses a --source value. It only splits it; punkd checks the parts.
 func parseSourceFlag(raw string) (domain.Source, error) {
 	raw = strings.TrimSpace(raw)
-	if m := httpFileSource.FindStringSubmatch(raw); m != nil {
-		return domain.Source{Repo: m[1], Path: m[2], Commit: m[3]}, nil
+	// Sources can't be changed after the store, so don't guess.
+	if ambiguousSource.MatchString(raw) {
+		return domain.Source{}, errors.New(`could be a file or a URL: for a file, start with the host, such as github.com/acme/app:internal/db.go@<full commit ID>; for a URL, write the last "@" as "%40"`)
 	}
 	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
 		return domain.Source{URL: raw}, nil

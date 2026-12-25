@@ -31,8 +31,9 @@ func gitEnv() []string {
 
 func (d gitDir) run(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", string(d)}, args...)...)
-	// Without the first, a partial clone fetches the objects it lacks.
-	cmd.Env = append(gitEnv(), "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
+	// Without the first, a partial clone fetches the objects it lacks. Older
+	// versions of git ignore it, so the second also allows no transport at all.
+	cmd.Env = append(gitEnv(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
