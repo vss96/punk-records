@@ -20,7 +20,7 @@ The first tagged release of Punk Records, a shared, searchable memory for agent 
 - **Image**: `ghcr.io/vss96/punk-records:0.1.0`, for `linux/amd64` and `linux/arm64`. The image tag has no `v`.
 - **Go**: `go install github.com/vss96/punk-records/cmd/punk@v0.1.0`, and the same for `punk-mcp` and `punkd`.
 
-The [guide](https://vss96.github.io/punk-records/guide) covers setup.
+The [documentation](https://vss96.github.io/punk-records/) covers setup.
 
 ### Upgrading from an earlier build
 

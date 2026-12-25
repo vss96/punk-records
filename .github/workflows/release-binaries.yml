@@ -93,7 +93,7 @@ jobs:
             # The tag's CHANGELOG.md section goes above the generated list of pull requests.
             notes="${RUNNER_TEMP}/notes.md"
             awk -v heading="## ${TAG}" '/^## /{found = ($0 == heading); next} found' CHANGELOG.md > "${notes}"
-            if [[ -s "${notes}" ]]; then
+            if grep -q '[^[:space:]]' "${notes}"; then
               flags+=(--notes-file "${notes}")
             else
               echo "::warning::CHANGELOG.md has no section for ${TAG}; publishing generated notes only"
