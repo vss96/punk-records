@@ -203,7 +203,7 @@ See [Testing](docs/testing.md) for the test layers and how to work with the prop
 
 ### Releases
 
-Pushing a tag such as `v1.2.3` runs [the release workflow](.github/workflows/release.yml), which smoke-tests the image and publishes `ghcr.io/vss96/punk-records:1.2.3`, `:1.2` and `:latest` for `linux/amd64` and `linux/arm64`. The same tag runs [a separate workflow](.github/workflows/release-binaries.yml) that attaches the prebuilt archives to a GitHub Release; the two do not wait for each other, so check that both passed. Dependabot opens weekly PRs for GitHub Actions and the Dockerfile's base images. Go modules are updated by hand, followed by `./pleasew puku sync -w`.
+Before tagging, add a `## v1.2.3` section to [the changelog](CHANGELOG.md); it becomes the top of the GitHub Release notes. Pushing a tag such as `v1.2.3` runs [the release workflow](.github/workflows/release.yml), which smoke-tests the image and publishes `ghcr.io/vss96/punk-records:1.2.3`, `:1.2` and `:latest` for `linux/amd64` and `linux/arm64`. The same tag runs [a separate workflow](.github/workflows/release-binaries.yml) that attaches the prebuilt archives to a GitHub Release; the two do not wait for each other, so check that both passed. GitHub makes a new container package private, so after the first release, set its visibility to public in the package settings (this can't be undone). Dependabot opens weekly PRs for GitHub Actions and the Dockerfile's base images. Go modules are updated by hand, followed by `./pleasew puku sync -w`.
 
 ## Documentation & ADRs
 
