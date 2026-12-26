@@ -1,0 +1,149 @@
+{{- include "punk-records.validate" . }}
+{{- $fullname := include "punk-records.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname | quote }}
+  labels:
+    {{- include "punk-records.labels" . | nindent 4 }}
+    app.kubernetes.io/component: punkd
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "punk-records.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: punkd
+  template:
+    metadata:
+      annotations:
+        # Restarts punkd when a secret in the values changes.
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- include "punk-records.labels" . | nindent 8 }}
+        app.kubernetes.io/component: punkd
+    spec:
+      automountServiceAccountToken: false
+      # punkd doesn't use the variables Kubernetes adds for each Service, and they could clash with PUNK_*.
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        # The image names its user, and Kubernetes needs a number to see that it isn't root.
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if .Values.postgresql.enabled }}
+      initContainers:
+        # punkd exits if it can't reach its database, so wait for the first start of PostgreSQL.
+        - name: wait-for-postgresql
+          image: {{ .Values.postgresql.image }}
+          command: ["sh", "-c", "until pg_isready -h {{ $fullname }}-postgresql -U punkrecords; do sleep 2; done"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # The same as punkd's, which adds nothing to what the pod needs.
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- end }}
+      containers:
+        - name: punkd
+          image: {{ include "punk-records.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            # Empty, to undo the image's ":8080". punkd then listens on the network only
+            # if it has a key, so a Secret with a blank one can't start an open server.
+            - name: PUNK_ADDR
+              value: ""
+            - name: PUNK_STORAGE
+              value: postgres
+            - name: PUNK_API_KEY
+              valueFrom:
+                {{- include "punk-records.secretKeyRef" (dict "root" . "existingSecret" .Values.auth.existingSecret "key" "api-key") | nindent 16 }}
+            {{- if .Values.postgresql.enabled }}
+            - name: DATABASE_URL
+              value: postgres://punkrecords@{{ $fullname }}-postgresql:5432/punkrecords?sslmode=disable
+            # Kept out of the URL, where it would need escaping.
+            - name: PGPASSWORD
+              valueFrom:
+                {{- include "punk-records.secretKeyRef" (dict "root" . "existingSecret" .Values.postgresql.existingSecret "key" "postgres-password") | nindent 16 }}
+            {{- else }}
+            - name: DATABASE_URL
+              valueFrom:
+                {{- include "punk-records.secretKeyRef" (dict "root" . "existingSecret" .Values.database.existingSecret "key" "database-url") | nindent 16 }}
+            {{- end }}
+            {{- with .Values.embedding }}
+            - name: EMBEDDING_PROVIDER
+              value: {{ .provider }}
+            {{- if .model }}
+            - name: EMBEDDING_MODEL
+              value: {{ .model | quote }}
+            {{- end }}
+            {{- if .dimensions }}
+            - name: EMBEDDING_DIMENSIONS
+              value: {{ .dimensions | int | quote }}
+            {{- end }}
+            {{- if has .provider (list "openai" "gemini") }}
+            - name: {{ upper .provider }}_API_KEY
+              valueFrom:
+                {{- include "punk-records.secretKeyRef" (dict "root" $ "existingSecret" .existingSecret "key" "embedding-api-key") | nindent 16 }}
+            {{- end }}
+            {{- if and .baseURL (ne .provider "localhash") }}
+            - name: {{ ternary "OLLAMA_URL" (printf "%s_BASE_URL" (upper .provider)) (eq .provider "ollama") }}
+              value: {{ .baseURL | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          # Migrations run before punkd listens, and it gives up on them after 20 seconds.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            timeoutSeconds: 3
+          # Checks the database too, for up to 2 seconds.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

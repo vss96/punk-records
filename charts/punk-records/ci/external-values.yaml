@@ -1,0 +1,24 @@
+# Everything from existing Secrets, with an Ingress and more than one replica.
+replicaCount: 2
+auth:
+  existingSecret:
+    name: my-secrets
+database:
+  existingSecret:
+    name: my-secrets
+    key: url
+embedding:
+  provider: openai
+  dimensions: 1536
+  baseURL: https://proxy.example.com
+  existingSecret:
+    name: my-secrets
+    key: openai
+extraEnv:
+  - name: PUNK_EXACT_SEARCH_MAX_FACTS
+    value: "5000"
+ingress:
+  enabled: true
+  className: nginx
+  host: punk.example.com
+  tlsSecretName: punk-tls

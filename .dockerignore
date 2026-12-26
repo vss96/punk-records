@@ -8,6 +8,7 @@
 bin
 dist
 plz-out
+charts
 docs
 website
 examples

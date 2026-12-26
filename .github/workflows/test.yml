@@ -36,6 +36,10 @@ jobs:
       - name: Run shellcheck
         run: shellcheck scripts/*.sh
 
+      # So is helm.
+      - name: Lint Helm chart
+        run: make helm-lint
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -105,3 +109,7 @@ jobs:
 
       - name: Smoke-test image
         run: make docker-smoke
+
+      # kind, kubectl and helm are preinstalled on GitHub's Ubuntu runners.
+      - name: Smoke-test Helm chart
+        run: make helm-smoke
