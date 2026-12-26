@@ -35,7 +35,7 @@ Organizations use a **tree + cross-cutting axis** model in [`migrations/001_init
 
 - **Structural tree**: `companies` → `units` → `teams`
 - **Cross-cutting axis**: `companies` → `functions`
-- **Facts**: `facts` stores an unconstrained `embedding vector` column alongside `embedding_model` and `embedding_dim`, plus nullable `team_id`, `unit_id`, and `function_id` columns.
+- **Facts**: `facts` stores an unconstrained `embedding vector` column alongside `embedding_model` and `embedding_dim`, plus nullable `team_id`, `unit_id`, and `function_id` columns. An embedding of up to about 1,900 dimensions is stored in the row, not out of line, so exact searches read it directly ([ADR-0024](adr/0024-embeddings-in-the-row.md)).
 
 Integrity is enforced in PostgreSQL via:
 - **Composite foreign keys**: `teams(company_id, unit_id)` → `units(company_id, id)` and `facts(company_id, <entity>_id)` → `<entities>(company_id, id)` guarantee all relationships stay inside one company.
