@@ -308,7 +308,14 @@ func (a *App) runGet(ctx context.Context, args []string) error {
 		printText(a.Stdout, "   superseded by %s\n", *f.SupersededBy)
 	}
 	if f.Supersedes != nil {
-		printText(a.Stdout, "   proposed to supersede %s\n", *f.Supersedes)
+		label := "superseded"
+		switch f.Status {
+		case domain.StatusProposed:
+			label = "proposed to supersede"
+		case domain.StatusArchived: // rejected, or approved and archived later
+			label = "was proposed to supersede"
+		}
+		printText(a.Stdout, "   %s %s\n", label, *f.Supersedes)
 	}
 	if len(f.Sources) > 1 { // the line above names only the first
 		for _, s := range f.Sources {

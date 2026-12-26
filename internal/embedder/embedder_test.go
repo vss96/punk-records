@@ -332,8 +332,8 @@ func TestEmbedRejectsInvalidProviderOutput(t *testing.T) {
 		"empty":     {},
 		"wrong dim": {1, 0},
 	} {
-		if _, err := wrapProvider(fixedProvider{vec}).Embed(context.Background(), "x", TaskQuery); err == nil {
-			t.Errorf("%s vector: expected error", name)
+		if _, err := wrapProvider(fixedProvider{vec}).Embed(context.Background(), "x", TaskQuery); !errors.Is(err, domain.ErrEmbeddingFailed) {
+			t.Errorf("%s vector: got %v, want ErrEmbeddingFailed", name, err)
 		}
 	}
 	emb, err := wrapProvider(fixedProvider{[]float32{1, 2, 3}}).Embed(context.Background(), "x", TaskQuery)
