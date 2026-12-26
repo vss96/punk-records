@@ -776,3 +776,45 @@ func explainGeneric(t *testing.T, st *Store, sql string) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// TestEmbeddingsAreStoredInTheRow checks that a fact with a 768-dimension
+// embedding, which PostgreSQL would move out of line by default, keeps it in
+// its row, and that one too large for a page still stores (ADR-0024).
+func TestEmbeddingsAreStoredInTheRow(t *testing.T) {
+	st := openTestStore(t)
+	ctx := context.Background()
+	var canTell bool
+	if err := st.pool.QueryRow(ctx, "SELECT current_setting('server_version_num')::int >= 170000").Scan(&canTell); err != nil {
+		t.Fatal(err)
+	}
+	if !canTell {
+		t.Skip("pg_column_toast_chunk_id needs PostgreSQL 17")
+	}
+	co, team := newTeam(t, st)
+	for _, tc := range []struct {
+		dim   int
+		inRow bool
+	}{{768, true}, {1536, true}, {3072, false}} {
+		vec := make([]float32, tc.dim)
+		for i := range vec {
+			vec[i] = float32(i%7) + 0.5
+		}
+		emb, err := domain.NewEmbedding("row-check", vec, tc.dim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := st.InsertFact(ctx, domain.NewFact{CompanyID: co.ID, Scope: team, Content: strings.Repeat("a fact of the usual length. ", 15),
+			Confidence: domain.DefaultConfidence, Embedding: emb}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var embeddingInRow, contentInRow bool
+		if err := st.pool.QueryRow(ctx, `SELECT pg_column_toast_chunk_id(embedding) IS NULL, pg_column_toast_chunk_id(content) IS NULL
+			FROM facts WHERE id = $1`, f.ID).Scan(&embeddingInRow, &contentInRow); err != nil {
+			t.Fatal(err)
+		}
+		if embeddingInRow != tc.inRow || !contentInRow {
+			t.Errorf("%d dimensions: embedding in row = %v, want %v; content in row = %v, want true", tc.dim, embeddingInRow, tc.inRow, contentInRow)
+		}
+	}
+}
