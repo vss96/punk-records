@@ -40,3 +40,13 @@ spec:
         - -c
         - >-
           wget -qO- --header "Authorization: Bearer $PUNK_API_KEY" http://{{ include "punk-records.fullname" . }}:{{ .Values.service.port }}/api/v1/companies
+      resources:
+        {{- toYaml .Values.resources | nindent 8 }}
+  {{- with .Values.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}

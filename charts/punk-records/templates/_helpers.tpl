@@ -2,15 +2,18 @@
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
-{{/* Cut to 52 characters, so that "-postgresql" still fits in 63. */}}
+{{/*
+Cut to 41 characters. Kubernetes labels the pods of a StatefulSet with its name plus
+"-" and a hash of up to 10 characters, which has to fit in 63 with "-postgresql".
+*/}}
 {{- define "punk-records.fullname" -}}
 {{- $name := default .Chart.Name .Values.nameOverride }}
 {{- if .Values.fullnameOverride }}
-{{- .Values.fullnameOverride | trunc 52 | trimSuffix "-" }}
+{{- .Values.fullnameOverride | trunc 41 | trimSuffix "-" }}
 {{- else if contains $name .Release.Name }}
-{{- .Release.Name | trunc 52 | trimSuffix "-" }}
+{{- .Release.Name | trunc 41 | trimSuffix "-" }}
 {{- else }}
-{{- printf "%s-%s" .Release.Name $name | trunc 52 | trimSuffix "-" }}
+{{- printf "%s-%s" .Release.Name $name | trunc 41 | trimSuffix "-" }}
 {{- end }}
 {{- end }}
 
@@ -78,6 +81,12 @@ secretKeyRef:
 {{- $managed := list "PUNK_ADDR" "PUNK_STORAGE" "PUNK_API_KEY" "DATABASE_URL" "EMBEDDING_PROVIDER" "EMBEDDING_MODEL" "EMBEDDING_DIMENSIONS" "OPENAI_API_KEY" "OPENAI_BASE_URL" "GEMINI_API_KEY" "GEMINI_BASE_URL" "OLLAMA_URL" }}
 {{- if .Values.postgresql.enabled }}
 {{- $managed = append $managed "PGPASSWORD" }}
+{{- end }}
+{{- $labels := set (include "punk-records.labels" . | fromYaml) "app.kubernetes.io/component" "punkd" }}
+{{- range $name, $_ := .Values.podLabels }}
+{{- if hasKey $labels $name }}
+{{- fail (printf "podLabels can't set %s: the chart does" $name) }}
+{{- end }}
 {{- end }}
 {{- range .Values.extraEnv }}
 {{- if has .name $managed }}

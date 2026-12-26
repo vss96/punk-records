@@ -39,6 +39,7 @@ refuses 'Set httpRoute.parentRefs' "${gateway[@]}" --set-json 'httpRoute.parentR
 refuses 'Set ingress.host' "${external[@]}" --set ingress.host=
 refuses 'apikey' "${bundled[@]}" --set auth.apikey=misspelled
 refuses "extraEnv can't set PUNK_API_KEY" "${bundled[@]}" --set 'extraEnv[0].name=PUNK_API_KEY,extraEnv[0].value=x'
+refuses "podLabels can't set app.kubernetes.io/component" "${bundled[@]}" --set-string 'podLabels.app\.kubernetes\.io/component=x'
 
 # A label can't hold a digest, but the image has to.
 pinned="$(render "${bundled[@]}" --set image.tag=1.2.3@sha256:abc)"

@@ -89,6 +89,12 @@ status="$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/v1/companies" -H "A
 key=rotated-api-key
 expect_fact
 
+# The longest release name helm allows. Kubernetes adds to the names of StatefulSet pods.
+longest="$(printf 'n%.0s' $(seq 53))"
+helm install "$longest" "$chart" -f "$chart/ci/bundled-values.yaml" \
+  --set image.repository="${image%:*}" --set image.tag="${image##*:}" --wait --timeout 2m >/dev/null
+helm uninstall "$longest"
+
 # A Secret can hold a blank key, which the chart can't see. punkd must then stay off the network.
 kubectl create secret generic blank --from-literal=api-key=
 if deploy --set auth.existingSecret.name=blank --timeout 30s; then

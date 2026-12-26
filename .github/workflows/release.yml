@@ -102,4 +102,4 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           # Image tags leave out build metadata (+...), and appVersion has to name the image.
           helm package charts/punk-records --version "$version" --app-version "${version%%+*}" --destination "$RUNNER_TEMP"
-          helm push "$RUNNER_TEMP/punk-records-$version.tgz" "oci://ghcr.io/$GITHUB_REPOSITORY_OWNER/charts"
+          helm push "$RUNNER_TEMP/punk-records-$version.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
