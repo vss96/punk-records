@@ -42,11 +42,25 @@ go run ./cmd/punkd
 
 Then [model your org](model-your-org.md) and [connect agents](connect-agents.md).
 
+On Kubernetes, use [the Helm chart](kubernetes.md) instead.
+
 ## Upgrade
 
 Upgrade `punkd` before `punk` and `punk-mcp`. It rejects request fields it doesn't know, so a newer client can fail against an older `punkd`. Migrations run when it starts.
 
 With Docker Compose, get the latest release with `docker compose pull`, then run your `docker compose up` command again. Set `PUNK_IMAGE` to stay on one version, such as `ghcr.io/vss96/punk-records:0.3.0`.
+
+### Speed up older facts
+
+v0.3.0 and earlier stored facts in a layout that is slower to search. Newer versions store new facts so that duplicate checks, and searches of teams with up to 2,500 facts, take about half the time. Older facts keep working as they are. To convert them too, run this once in the database, after the upgrade:
+
+```sql
+VACUUM FULL facts;
+```
+
+Nothing can read or store facts while it runs, and it needs free disk space for a second copy of the table and its indexes. In a test with 64,000 facts it took 35 to 41 seconds.
+
+If you change the embedding model, you don't need this: [`punk reembed`](cli.md#reembed) stores each fact it embeds again in the new layout.
 
 ## Security
 

@@ -1,0 +1,52 @@
+# "helm test" lists companies, which needs the API key and the database to work.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ include "punk-records.fullname" . }}-test"
+  labels:
+    {{- include "punk-records.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: test
+      image: {{ include "punk-records.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      env:
+        - name: PUNK_API_KEY
+          valueFrom:
+            {{- include "punk-records.secretKeyRef" (dict "root" . "existingSecret" .Values.auth.existingSecret "key" "api-key") | nindent 12 }}
+      command:
+        - sh
+        - -c
+        - >-
+          wget -qO- --header "Authorization: Bearer $PUNK_API_KEY" http://{{ include "punk-records.fullname" . }}:{{ .Values.service.port }}/api/v1/companies
+      resources:
+        {{- toYaml .Values.resources | nindent 8 }}
+  {{- with .Values.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}

@@ -91,6 +91,7 @@ export default defineConfig({
         text: 'Set up',
         items: [
           item('docs/run-punkd.md'),
+          item('docs/kubernetes.md', 'Run on Kubernetes'),
           item('docs/embeddings.md'),
           item('docs/model-your-org.md'),
           item('docs/connect-agents.md')

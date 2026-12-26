@@ -27,6 +27,7 @@ This directory documents the key architectural decisions made when designing **P
 | [0021](0021-team-keys-and-fact-review.md) | Team Keys, Open Reading, and Review of Wider Facts | Accepted (amends 0001, 0010) | 2026-12-25 | Each team gets its own key, which proves who wrote a fact and limits changes to that team's facts; the whole company can read everything; unit, function and company facts from members wait for a maintainer. |
 | [0022](0022-planner-cost-for-the-hnsw-index.md) | Planner Cost for the HNSW Index | Accepted (amends 0011) | 2026-12-25 | Connections lower PostgreSQL's default `random_page_cost` to 1.1, so searches of large scopes use the HNSW index instead of sorting every fact. |
 | [0023](0023-batches-and-reembedding.md) | Batch Stores and Re-embedding | Accepted (amends 0004) | 2026-12-25 | Imports send batches that are embedded concurrently and stored in order; `punk reembed` gives facts of an earlier model a new embedding and keeps their IDs and history. |
+| [0024](0024-embeddings-in-the-row.md) | Embeddings Stored in the Row | Accepted (amends 0003) | 2026-12-26 | New facts keep their embedding in the row, which makes exact searches and duplicate checks two to three times as fast; existing rows are left as they are. |
 
 ## Convention
 

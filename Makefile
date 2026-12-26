@@ -1,4 +1,4 @@
-.PHONY: build release-binaries eval test test-integration test-e2e test-all vet lint vulncheck docker-build docker-smoke up up-ollama down run-punkd run-mcp
+.PHONY: build release-binaries eval test test-integration test-e2e test-all vet lint vulncheck docker-build docker-smoke helm-lint helm-smoke up up-ollama down run-punkd run-mcp
 
 # PostgreSQL used by the integration and end-to-end targets: the docker compose service (`make up`).
 DB_URL ?= postgres://punkrecords:punkrecords@localhost:5432/punkrecords?sslmode=disable
@@ -58,6 +58,14 @@ docker-build:
 # Runs the image on the memory store and drives it over REST. Run `make docker-build` first.
 docker-smoke:
 	scripts/docker-smoke-test.sh $(IMAGE)
+
+# Lints and renders the Helm chart with each set of values in its ci/ directory. Needs helm, not a cluster.
+helm-lint:
+	scripts/helm-lint.sh
+
+# Installs the chart with the image in a throwaway kind cluster. Run `make docker-build` first.
+helm-smoke:
+	scripts/helm-smoke-test.sh $(IMAGE)
 
 up:
 	docker compose up -d postgres
