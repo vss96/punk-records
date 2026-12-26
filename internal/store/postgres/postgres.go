@@ -21,8 +21,8 @@ import (
 )
 
 // DefaultExactSearchMaxFacts is the scope size at or below which Search
-// ranks a scope by exact distance instead of the HNSW index; see ADR-0011.
-const DefaultExactSearchMaxFacts = 1000
+// ranks a scope by exact distance instead of the HNSW index; see ADR-0011 and ADR-0022.
+const DefaultExactSearchMaxFacts = 2500
 
 // Store persists organizational hierarchies and fact embeddings in PostgreSQL + pgvector.
 type Store struct {
@@ -93,6 +93,12 @@ func New(ctx context.Context, databaseURL string, embeddingDim int, opts ...Opti
 			if _, err := conn.Exec(ctx, "SET hnsw.iterative_scan = 'relaxed_order'"); err != nil {
 				return fmt.Errorf("enable hnsw.iterative_scan: %w", err)
 			}
+		}
+		// PostgreSQL's default, 4, is for spinning disks. With it the planner
+		// sorts every fact of a scope of about 10,000 rather than read the HNSW
+		// index. A server or DATABASE_URL that sets any value keeps it (ADR-0022).
+		if _, err := conn.Exec(ctx, "SELECT set_config('random_page_cost', '1.1', false) FROM pg_settings WHERE name = 'random_page_cost' AND source = 'default'"); err != nil {
+			return fmt.Errorf("set random_page_cost: %w", err)
 		}
 		return nil
 	}

@@ -21,7 +21,7 @@ company (e.g. "acme")                         [weight: 0.78]
 
 - **`cmd/punkd`**: Shared HTTP REST API + Streamable HTTP MCP server (`/mcp`). Uses PostgreSQL + `pgvector` (auto-runs [`migrations/`](migrations/) and creates an HNSW index for dimensions `<= 2000`), or falls back to an in-memory store when `DATABASE_URL` is unset.
 - **`cmd/punk-mcp`**: Lightweight stdio MCP server for local agent clients (Claude Code, Cursor, Antigravity) that forwards tool calls to `punkd` with session org defaults.
-- **`cmd/punk`**: Operator & developer CLI for declarative org sync (`org apply` / `org show`), diagnostics (`doctor`), MCP config generation (`init`), terminal search/store/list/archive/verify, and bulk `import`/`export`.
+- **`cmd/punk`**: Operator & developer CLI for declarative org sync (`org apply` / `org show`), diagnostics (`doctor`), MCP config generation (`init`), terminal search/store/list/get/archive/verify, and bulk `import`/`export`.
 
 ## Quickstart
 
@@ -29,7 +29,7 @@ company (e.g. "acme")                         [weight: 0.78]
 ```bash
 docker compose --profile ollama up -d
 ```
-This pulls `embeddinggemma` (621 MB) into Ollama automatically and exposes `punkd` on `http://localhost:8080` with real semantic embeddings and zero API keys. Set `OLLAMA_EMBED_MODEL=all-minilm` for a smaller, faster CPU model (for unlisted custom models whose output size isn't 768, also set `EMBEDDING_DIMENSIONS`).
+This pulls `embeddinggemma` (621 MB) into Ollama automatically and exposes `punkd` on `http://localhost:8080` with real semantic embeddings and zero API keys. It runs the latest released image; add `--build` to run your checkout. Set `OLLAMA_EMBED_MODEL=all-minilm` for a smaller, faster CPU model (for unlisted custom models whose output size isn't 768, also set `EMBEDDING_DIMENSIONS`).
 
 **Option B — Run `punkd` locally with Go:**
 1. **Start PostgreSQL with `pgvector`**:

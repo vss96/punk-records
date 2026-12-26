@@ -2,8 +2,11 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vss96/punk-records/internal/api"
@@ -20,7 +23,7 @@ import (
 func NewHTTPHandler(svc *service.Service, defaults domain.CallerContext) http.Handler {
 	sessions := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		p := api.PrincipalFromContext(r.Context())
-		return NewServer(svc.As(p), sessionContext(p, defaults, api.ContextFromHeaders(r)))
+		return NewServer(publicErrors{inner: svc.As(p)}, sessionContext(p, defaults, api.ContextFromHeaders(r)))
 	}, nil)
 
 	// The SDK ties a session to the user ID in its token info, which only its
@@ -40,6 +43,62 @@ func NewHTTPHandler(svc *service.Service, defaults domain.CallerContext) http.Ha
 		r.Header.Set("Authorization", "Bearer checked")
 		bound.ServeHTTP(w, r)
 	})
+}
+
+// publicErrors keeps the details of a failure of punkd itself, such as the
+// address of its embedding provider, in the log, as the REST API does. It wraps
+// the service and not the tools, whose own errors tell an agent what is wrong
+// with its call. The service is a named field, so that a new Backend method
+// can't be left out unnoticed.
+type publicErrors struct{ inner Backend }
+
+func (b publicErrors) StoreFact(ctx context.Context, input domain.StoreFactInput) (*domain.StoreFactResult, error) {
+	res, err := b.inner.StoreFact(ctx, input)
+	return res, publicError(ctx, err)
+}
+
+func (b publicErrors) SearchFacts(ctx context.Context, input domain.SearchFactsInput) ([]domain.ScoredFact, error) {
+	res, err := b.inner.SearchFacts(ctx, input)
+	return res, publicError(ctx, err)
+}
+
+func (b publicErrors) ListFacts(ctx context.Context, input domain.ListFactsInput) ([]domain.Fact, error) {
+	res, err := b.inner.ListFacts(ctx, input)
+	return res, publicError(ctx, err)
+}
+
+func (b publicErrors) GetFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) (*domain.Fact, error) {
+	res, err := b.inner.GetFact(ctx, caller, id)
+	return res, publicError(ctx, err)
+}
+
+func (b publicErrors) ArchiveFact(ctx context.Context, caller domain.CallerContext, id uuid.UUID) error {
+	return publicError(ctx, b.inner.ArchiveFact(ctx, caller, id))
+}
+
+func (b publicErrors) VerifyFact(ctx context.Context, id uuid.UUID, input domain.VerifyFactInput) (*domain.Fact, error) {
+	res, err := b.inner.VerifyFact(ctx, id, input)
+	return res, publicError(ctx, err)
+}
+
+func (b publicErrors) GetOrgHierarchy(ctx context.Context, companySlug string) (*domain.OrgHierarchy, error) {
+	res, err := b.inner.GetOrgHierarchy(ctx, companySlug)
+	return res, publicError(ctx, err)
+}
+
+// publicError logs a server-side failure and returns what the client may see.
+func publicError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	status, msg := api.PublicError(err)
+	if status < http.StatusInternalServerError {
+		return err
+	}
+	if ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+		slog.ErrorContext(ctx, "mcp tool failed", "error", err)
+	}
+	return errors.New(msg)
 }
 
 // sessionContext is the default caller context of p's session.

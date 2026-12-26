@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -167,6 +168,28 @@ func TestInternalErrorsAreSanitizedAndLogged(t *testing.T) {
 	canceledSrv.Handler().ServeHTTP(httptest.NewRecorder(), canceledReq)
 	if logBuf.Len() != 0 {
 		t.Fatalf("expected no internal error log for canceled request, got %s", logBuf.String())
+	}
+}
+
+func TestEmbeddingFailureIsNamedButNotDetailed(t *testing.T) {
+	st := memory.New()
+	if _, err := st.UpsertCompany(context.Background(), "acme", "Acme"); err != nil {
+		t.Fatalf("UpsertCompany: %v", err)
+	}
+	var logBuf bytes.Buffer
+	err := fmt.Errorf("ollama: %w: dial tcp 10.0.0.42:11434: connection refused", domain.ErrEmbeddingFailed)
+	srv := NewServer(service.New(st, failingEmbedder{err: err}), "", nil, WithLogger(slog.New(slog.NewJSONHandler(&logBuf, nil))))
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/facts/search", strings.NewReader(`{"context":{"company":"acme"},"query":"x"}`)))
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "embedding provider") {
+		t.Fatalf("got %d %s, want 503 naming the embedding provider", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "10.0.0.42") {
+		t.Fatalf("internal detail leaked to HTTP client: %s", rec.Body)
+	}
+	if !strings.Contains(logBuf.String(), "10.0.0.42:11434") {
+		t.Fatalf("expected the details in the server log, got %s", logBuf.String())
 	}
 }
 

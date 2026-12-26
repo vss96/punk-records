@@ -1,6 +1,6 @@
 # Getting started
 
-Run Punk Records on your machine, load a small example org, and connect an agent. You need Git, [Go](https://go.dev/dl/), and, for real semantic search, Docker.
+Run Punk Records on your machine, load a small example org, and connect an agent. You need Git and Docker. [Go](https://go.dev/dl/) works instead of Docker for a quick trial.
 
 ## 1. Start punkd
 
@@ -9,7 +9,7 @@ git clone https://github.com/vss96/punk-records.git
 cd punk-records
 ```
 
-**With Docker (recommended).** This starts PostgreSQL, Ollama, and `punkd`, with no API keys. The first run downloads an embedding model.
+**With Docker (recommended).** This starts PostgreSQL, Ollama, and `punkd`, with no API keys. The first run downloads the images and an embedding model.
 
 ```bash
 docker compose --profile ollama up -d
@@ -25,13 +25,19 @@ Either way, `punkd` listens on `http://localhost:8080`.
 
 ## 2. Install the tools
 
-From the checkout, install the `punk` CLI and the `punk-mcp` adapter that agents use:
+You need the `punk` CLI and the `punk-mcp` adapter that agents use. On Linux or macOS, this puts the latest release in `~/.local/bin`:
 
 ```bash
-go install ./cmd/punk ./cmd/punk-mcp
+repo=https://github.com/vss96/punk-records
+tag=$(basename "$(curl -fsSLo /dev/null -w '%{url_effective}' $repo/releases/latest)")
+name=punk-records_${tag}_$(uname -s | tr 'A-Z' 'a-z')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+mkdir -p ~/.local/bin
+curl -fsSL $repo/releases/download/$tag/$name.tar.gz | tar -xz -C ~/.local/bin --strip-components=1 $name/punk $name/punk-mcp
 ```
 
-If your shell can't find `punk` afterwards, add `$(go env GOPATH)/bin` to your `PATH`.
+Each release lists its SHA-256 checksums in `checksums.txt`. On Windows, download the `.zip` from [Releases](https://github.com/vss96/punk-records/releases/latest). With Go, you can run `go install ./cmd/punk ./cmd/punk-mcp` in the checkout instead.
+
+If your shell can't find `punk` afterwards, add `~/.local/bin` (or `$(go env GOPATH)/bin`) to your `PATH`.
 
 ## 3. Load the example org
 

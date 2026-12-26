@@ -529,13 +529,15 @@ func statusForError(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, domain.ErrConflict):
 		return http.StatusConflict
+	case errors.Is(err, domain.ErrEmbeddingFailed):
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}
 }
 
 func (s *Server) respondError(w http.ResponseWriter, r *http.Request, err error) {
-	if statusForError(err) == http.StatusInternalServerError && r.Context().Err() == nil && !errors.Is(err, context.Canceled) {
+	if statusForError(err) >= http.StatusInternalServerError && r.Context().Err() == nil && !errors.Is(err, context.Canceled) {
 		s.logger.ErrorContext(r.Context(), "internal api error",
 			"method", r.Method,
 			"path", r.URL.Path,
@@ -546,10 +548,19 @@ func (s *Server) respondError(w http.ResponseWriter, r *http.Request, err error)
 }
 
 func writeError(w http.ResponseWriter, err error) {
-	status := statusForError(err)
-	msg := err.Error()
-	if status == http.StatusInternalServerError {
-		msg = "internal server error"
-	}
+	status, msg := PublicError(err)
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// PublicError is the status and message a client gets for err.
+func PublicError(err error) (status int, msg string) {
+	status, msg = statusForError(err), err.Error()
+	// The details of a server-side failure go to the log only.
+	switch status {
+	case http.StatusInternalServerError:
+		msg = "internal server error"
+	case http.StatusServiceUnavailable:
+		msg = "the embedding provider can't be reached, refused the request, or returned an unusable vector; punkd's log says why"
+	}
+	return status, msg
 }

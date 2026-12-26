@@ -32,7 +32,8 @@ A member or maintainer key supplies its own company, and its team when nothing n
 | `domain.ErrNotFound` | `404 Not Found` | Company, unit, team, function, fact, or `supersedes_fact_id` does not exist. |
 | `domain.ErrConflict` | `409 Conflict` | Database uniqueness constraint violation, a key name that was already used, creating a key while `punkd` runs without `PUNK_API_KEY`, archiving a fact that is already superseded, verifying one that is retired or expired, or the fact being superseded (`supersedes_fact_id`, or the match `dedup_mode: supersede` picked) is no longer `active`: it was already superseded or archived, possibly by a concurrent write. |
 | Request too large | `413 Request Entity Too Large` | Request body exceeds the 2 MiB JSON limit. |
-| Unexpected errors | `500 Internal Server Error` | Unhandled storage or embedding failure (details are logged server-side; response returns `{"error": "internal server error"}`). |
+| `domain.ErrEmbeddingFailed` | `503 Service Unavailable` | The embedding provider can't be reached, refused the request, or returned an unusable vector, such as one of the wrong size. The reason is in `punkd`'s log. |
+| Unexpected errors | `500 Internal Server Error` | Unhandled storage failure (details are logged server-side; response returns `{"error": "internal server error"}`). |
 
 Value ranges checked on every request:
 

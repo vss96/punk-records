@@ -11,7 +11,7 @@ If teams have [their own keys](run-punkd.md#give-each-team-a-key), use the team'
 
 ## Install punk-mcp
 
-Install `punk-mcp` onto your `PATH` via `go install github.com/vss96/punk-records/cmd/punk-mcp@latest`, or build locally with `make build` (which writes `./bin/punk-mcp`; pass its absolute path as `command` or add `bin/` to `PATH`). `punk-mcp` holds no database or embedding credentials; it forwards every call to `punkd`. Run `punk-mcp --version` or `punkd --version` to verify your installed build.
+Install `punk-mcp` onto your `PATH` via `go install github.com/vss96/punk-records/cmd/punk-mcp@latest`, [download it](getting-started.md), or build locally with `make build` (which writes `./bin/punk-mcp`; pass its absolute path as `command` or add `bin/` to `PATH`). `punk-mcp` holds no database or embedding credentials; it forwards every call to `punkd`. Run `punk-mcp --version` or `punkd --version` to verify your installed build.
 
 > **Keep `PUNK_API_KEY` out of git.** Workspace files such as `.cursor/mcp.json` and `.vscode/mcp.json` are often committed; prefer user-level MCP configs, environment variables, or client secret prompts (like VS Code `${input:...}`) instead of hardcoding `PUNK_API_KEY`.
 
