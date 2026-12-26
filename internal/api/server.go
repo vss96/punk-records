@@ -560,7 +560,7 @@ func PublicError(err error) (status int, msg string) {
 	case http.StatusInternalServerError:
 		msg = "internal server error"
 	case http.StatusServiceUnavailable:
-		msg = "the embedding provider can't be reached or refused the request; punkd's log says why"
+		msg = "the embedding provider can't be reached, refused the request, or returned an unusable vector; punkd's log says why"
 	}
 	return status, msg
 }

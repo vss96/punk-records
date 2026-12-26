@@ -399,6 +399,7 @@ func (a *App) runDoctor(ctx context.Context, args []string) error {
 			// Any search embeds its query, and this one reads only company facts.
 			_, embErr := client.SearchFacts(ctx, domain.SearchFactsInput{
 				Context: domain.CallerContext{CompanySlug: org.Company.Slug},
+				Scopes:  []domain.ScopeType{domain.ScopeCompany},
 				Query:   "punk doctor",
 				Limit:   1,
 			})

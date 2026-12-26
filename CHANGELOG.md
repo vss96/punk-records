@@ -11,7 +11,7 @@ Each release has a section here, headed by its tag. [The release workflow](https
 
 ### Changed
 
-- **Faster searches of large scopes.** In a test with 10,000 facts in one team, a search took 7 ms in PostgreSQL instead of 61 ms. Teams with up to 2,500 facts get exact results. `punkd` now sets PostgreSQL's `random_page_cost` to 1.1 on its own connections, unless you changed it from the default. [ADR-0022](https://github.com/vss96/punk-records/blob/main/docs/adr/0022-planner-cost-for-the-hnsw-index.md) has the measurements.
+- **Faster searches of large scopes.** In a test with 10,000 facts in one team, a search took 7 ms in PostgreSQL instead of 61 ms. Teams with up to 2,500 facts get exact results. `punkd` now sets PostgreSQL's `random_page_cost` to 1.1 on its own connections, unless you set it yourself. [ADR-0022](https://github.com/vss96/punk-records/blob/main/docs/adr/0022-planner-cost-for-the-hnsw-index.md) has the measurements.
 - **Docker Compose runs the released image** instead of compiling `punkd`. To run your checkout, add `--build`. To upgrade, run `docker compose pull` first.
 - **A failing embedding provider is `503`**, with a message that says so, instead of `500 internal server error`. The details stay in `punkd`'s log, for MCP over HTTP too. Those tool errors used to show the provider's address.
 

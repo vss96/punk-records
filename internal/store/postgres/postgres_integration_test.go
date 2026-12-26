@@ -118,11 +118,13 @@ func TestRandomPageCost(t *testing.T) {
 		}
 		return got
 	}
-	if got := read(openHNSWPathStore(t, storetest.Dim, "random_page_cost=4")); got != "1.1" {
+	if got := read(openHNSWPathStore(t, storetest.Dim)); got != "1.1" {
 		t.Errorf("over the default: random_page_cost = %s, want 1.1", got)
 	}
-	if got := read(openHNSWPathStore(t, storetest.Dim, "random_page_cost=2.5")); got != "2.5" {
-		t.Errorf("over a chosen value: random_page_cost = %s, want 2.5", got)
+	for _, chosen := range []string{"2.5", "4"} { // 4 is also the default
+		if got := read(openHNSWPathStore(t, storetest.Dim, "random_page_cost="+chosen)); got != chosen {
+			t.Errorf("over a chosen value: random_page_cost = %s, want %s", got, chosen)
+		}
 	}
 }
 

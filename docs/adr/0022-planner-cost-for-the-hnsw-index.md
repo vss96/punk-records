@@ -21,7 +21,7 @@ The runs were made one after the other, so differences of a millisecond or two a
 
 ## Decision
 
-Each pooled connection sets `random_page_cost` to 1.1, the usual value for SSDs, if it is still 4. A server, role, database, or `DATABASE_URL` that sets another value keeps it.
+Each pooled connection sets `random_page_cost` to 1.1, the usual value for SSDs, if `pg_settings` says it is still the default. A server, role, database, or `DATABASE_URL` that sets a value, even 4, keeps it.
 
 The default of `PUNK_EXACT_SEARCH_MAX_FACTS` rises from 1,000 to 2,500 facts, so scopes up to that size are always searched exactly.
 
@@ -31,7 +31,6 @@ The second change came from a review of the first. With 59,100 made-up facts, pg
 
 - **Pros**: Searches of large scopes use the index that ADR-0011 built for them, with no setup.
 - **Cons / Trade-offs**:
-  - Someone who chose 4 on purpose can't be told apart from the default, and gets 1.1.
   - Above 2,500 facts, a search can now miss a fact that sorting every row would have found, and can slow down when other scopes' facts crowd the query, as in the review's test. Raising `PUNK_EXACT_SEARCH_MAX_FACTS` avoids both, at the cost of time.
   - The vectors were random clusters, not real embeddings, so recall on real facts may differ.
 
