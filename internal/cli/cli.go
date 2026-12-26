@@ -81,6 +81,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		err = a.runStore(ctx, args[1:])
 	case "list":
 		err = a.runList(ctx, args[1:])
+	case "get":
+		err = a.runGet(ctx, args[1:])
 	case "archive":
 		err = a.runArchive(ctx, args[1:])
 	case "review":
@@ -114,13 +116,14 @@ Usage:
   punk <command> [flags]
 
 Commands:
-  doctor      Verify punkd connectivity, auth, and org context
+  doctor      Verify punkd connectivity, auth, org context, and embeddings
   init        Generate MCP client config for Claude Code, Cursor, VS Code, Codex, or HTTP
   org         Manage org hierarchy (apply, show)
   keys        Create, list, and revoke named API keys
   search      Search facts using weighted upward cascade
   store       Store a new fact
   list        List active facts in a scope
+  get         Show one fact by UUID, with its status and sources
   archive     Archive a fact by UUID
   review      List, approve, and reject facts that wait for review
   verify      Compare a fact's sources with a local checkout, and record that it still holds
@@ -331,7 +334,7 @@ func (a *App) runDoctor(ctx context.Context, args []string) error {
 			}
 		}
 		check("auth", authErr, detail, hint)
-		printText(a.Stdout, "[WARN] %-14s PUNK_COMPANY is not set; skipping org context check\n", "context")
+		printText(a.Stdout, "[WARN] %-14s PUNK_COMPANY is not set; skipping org context and search checks\n", "context")
 	} else {
 		org, orgErr := client.GetOrgHierarchy(ctx, cfg.DefaultContext.CompanySlug)
 		hint := "Seed your org with `punk org apply -f org.yaml` or check PUNK_API_KEY"
@@ -392,6 +395,15 @@ func (a *App) runDoctor(ctx context.Context, args []string) error {
 					check("function", fmt.Errorf("function %q not found in company %q", cfg.DefaultContext.FunctionSlug, org.Company.Slug), "", "Add the function via `punk org apply` or update PUNK_FUNCTION")
 				}
 			}
+
+			// Any search embeds its query, and this one reads only company facts.
+			_, embErr := client.SearchFacts(ctx, domain.SearchFactsInput{
+				Context: domain.CallerContext{CompanySlug: org.Company.Slug},
+				Scopes:  []domain.ScopeType{domain.ScopeCompany},
+				Query:   "punk doctor",
+				Limit:   1,
+			})
+			check("search", embErr, "embedding provider answers", "Check punkd's log and its EMBEDDING_* settings; with Ollama, check that it runs and has the model")
 		}
 	}
 

@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `punk doctor`: it checks that `punkd` is reachable, that the API key works, and that your company, team, and function exist.
+Start with `punk doctor`: it checks that `punkd` is reachable, that the API key works, that your company, team, and function exist, and that the embedding provider answers. The last two need `PUNK_COMPANY`.
 
 | Symptom | Cause and fix |
 | --- | --- |
@@ -10,6 +10,7 @@ Start with `punk doctor`: it checks that `punkd` is reachable, that the API key 
 | `403 forbidden` | The key may not do this, and the message says why. A member key changes only its own team's facts, and proposes wider ones; see [Who can do what](run-punkd.md#who-can-do-what). |
 | `punkd` stops with `refusing to start without authentication` | Its database has API keys in use, but `PUNK_API_KEY` isn't set. Set it. |
 | `punkd` stops with `PUNK_API_KEY is a secret from "punk keys create"` | It was given a team's key as its own, perhaps from your shell. Give it one that nobody else has. |
+| `503` with `the embedding provider can't be reached, refused the request, or returned an unusable vector` | `punkd` runs, but can't turn text into vectors. Its log says why: often Ollama isn't running, the model isn't pulled (`ollama pull embeddinggemma`), the OpenAI or Gemini key is wrong, or `EMBEDDING_DIMENSIONS` doesn't match the model. |
 | `404 not found` when storing or searching | A company, team, unit, or function in the caller context doesn't exist: the org isn't seeded, or a slug is misspelled. See [Model your org](model-your-org.md). |
 | `404 not found` when getting, archiving, or verifying a fact by `id` | The fact doesn't exist, or it belongs to a different company than the one in your context. Check `company` / `X-Punk-Company`. |
 | `400` with `company slug is required` | The call has no company. Set `PUNK_COMPANY` / `X-Punk-Company`, or pass `company`. |

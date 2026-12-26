@@ -13,4 +13,7 @@ var (
 	ErrUnauthorized = errors.New("unauthorized")
 	// ErrForbidden indicates valid credentials that don't allow the operation.
 	ErrForbidden = errors.New("forbidden")
+	// ErrEmbeddingFailed indicates the embedding provider could not be reached, refused
+	// a request, or returned an unusable vector.
+	ErrEmbeddingFailed = errors.New("embedding provider failed")
 )

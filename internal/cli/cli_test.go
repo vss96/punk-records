@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,12 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 
 func newTestApp(t *testing.T, apiKey string, env map[string]string) (*App, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
-	svc := service.New(memory.New(), embedder.NewLocalHash(256))
+	return newTestAppWithEmbedder(t, apiKey, env, embedder.NewLocalHash(256))
+}
+
+func newTestAppWithEmbedder(t *testing.T, apiKey string, env map[string]string, emb embedder.Embedder) (*App, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	svc := service.New(memory.New(), emb)
 	srv := api.NewServer(svc, apiKey, nil)
 	handler := srv.Handler()
 
@@ -111,7 +117,7 @@ functions:
 
 	// 4. doctor passes after seeding
 	code, out, errOut = run("", "doctor")
-	if code != 0 || !strings.Contains(out, "[OK]   healthz") || !strings.Contains(out, "[OK]   team") || !strings.Contains(out, "[OK]   function") {
+	if code != 0 || !strings.Contains(out, "[OK]   healthz") || !strings.Contains(out, "[OK]   team") || !strings.Contains(out, "[OK]   function") || !strings.Contains(out, "[OK]   search") {
 		t.Fatalf("doctor after seed: code=%d out=%q err=%q", code, out, errOut)
 	}
 
@@ -232,6 +238,20 @@ functions:
 	if code != 0 || !strings.Contains(out, "Archived fact "+stored.Fact.ID) {
 		t.Fatalf("archive: code=%d out=%q err=%q", code, out, errOut)
 	}
+
+	// 10. get shows a fact that searches no longer do, and what became of it
+	code, out, errOut = run("", "get", stored.Fact.ID)
+	if code != 0 || !strings.Contains(out, "[team:checkout | archived] Checkout service requires") || !strings.Contains(out, "tags=postgres,checkout") {
+		t.Fatalf("get: code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, out, errOut = run("", "get", stored.Fact.ID, "--json")
+	if code != 0 || !strings.Contains(out, `"status": "archived"`) {
+		t.Fatalf("get --json: code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, _, errOut = run("", "get", "8f14e45f-ceea-467f-a8d5-7c1f2b6a9e10")
+	if code != 1 || !strings.Contains(errOut, "not found") {
+		t.Fatalf("get unknown fact: code=%d err=%q", code, errOut)
+	}
 }
 
 func TestCLIDoctorChecksAuthWithoutCompany(t *testing.T) {
@@ -253,6 +273,27 @@ func TestCLIDoctorChecksAuthWithoutCompany(t *testing.T) {
 	})
 	if code := appGood.Run(ctx, []string{"doctor"}); code != 0 || !strings.Contains(stdout.String(), "[OK]   auth") || !strings.Contains(stdout.String(), "[WARN] context") {
 		t.Fatalf("doctor good auth without company: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+}
+
+// The org commands never embed anything, so without this check doctor passed
+// on a punkd that could neither store nor search.
+func TestCLIDoctorReportsAFailingEmbeddingProvider(t *testing.T) {
+	down := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	})}
+	emb, err := embedder.NewOllama("", "", 0, true, down)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, stdout, stderr := newTestAppWithEmbedder(t, "", map[string]string{"PUNK_COMPANY": "acme"}, emb)
+	app.Stdin = strings.NewReader("company: {slug: acme, name: Acme}")
+	if code := app.Run(context.Background(), []string{"org", "apply", "-f", "-"}); code != 0 {
+		t.Fatalf("org apply: code=%d err=%q", code, stderr)
+	}
+	code := app.Run(context.Background(), []string{"doctor"})
+	if code != 1 || !strings.Contains(stdout.String(), "[OK]   org") || !strings.Contains(stdout.String(), "[FAIL] search") || !strings.Contains(stdout.String(), "EMBEDDING_*") {
+		t.Fatalf("doctor: code=%d out=%q", code, stdout)
 	}
 }
 

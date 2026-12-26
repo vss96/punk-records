@@ -94,3 +94,5 @@ Upgrade `punkd` before `punk` and `punk-mcp`, and read [the changelog](../CHANGE
 ```bash
 helm upgrade punk-records oci://ghcr.io/vss96/charts/punk-records -f values.yaml --wait
 ```
+
+`helm rollback` also restores the secrets that were in your values. If you replaced a leaked `auth.apiKey` there, a rollback brings the leaked one back. A Secret you created yourself is left as it is.

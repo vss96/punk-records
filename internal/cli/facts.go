@@ -267,6 +267,64 @@ func (a *App) runList(ctx context.Context, args []string) error {
 	return nil
 }
 
+func (a *App) runGet(ctx context.Context, args []string) error {
+	fs := a.newFlagSet("punk get")
+	var cf commonFlags
+	a.bindCommonFlags(fs, &cf)
+	jsonOut := fs.Bool("json", false, "Output the fact as JSON")
+	if err := parseFlagsInterspersed(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("fact UUID is required: punk get [flags] <fact-id>")
+	}
+	id, err := uuid.Parse(strings.TrimSpace(fs.Arg(0)))
+	if err != nil {
+		return fmt.Errorf("invalid fact UUID: %w", err)
+	}
+
+	client, cfg, err := a.resolveClientAndContext(cf)
+	if err != nil {
+		return err
+	}
+	f, err := client.GetFact(ctx, cfg.DefaultContext, id)
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		return writeIndentedJSON(a.Stdout, f)
+	}
+
+	printText(a.Stdout, "[%s:%s | %s] %s\n   id=%s", f.Scope.Type(), f.ScopeSlug, f.Status, f.Content, f.ID)
+	if len(f.Tags) > 0 {
+		printText(a.Stdout, " tags=%s", strings.Join(f.Tags, ","))
+	}
+	_, _ = fmt.Fprintln(a.Stdout)
+	a.printProvenance(*f)
+	if f.Summary != "" {
+		printText(a.Stdout, "   summary: %s\n", f.Summary)
+	}
+	if f.SupersededBy != nil {
+		printText(a.Stdout, "   superseded by %s\n", *f.SupersededBy)
+	}
+	if f.Supersedes != nil {
+		label := "superseded"
+		switch f.Status {
+		case domain.StatusProposed:
+			label = "proposed to supersede"
+		case domain.StatusArchived: // rejected, or approved and archived later
+			label = "was proposed to supersede"
+		}
+		printText(a.Stdout, "   %s %s\n", label, *f.Supersedes)
+	}
+	if len(f.Sources) > 1 { // the line above names only the first
+		for _, s := range f.Sources {
+			printText(a.Stdout, "   source: %s\n", sourceLabel(s))
+		}
+	}
+	return nil
+}
+
 func (a *App) runArchive(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("punk archive")
 	var cf commonFlags
