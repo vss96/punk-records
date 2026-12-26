@@ -54,7 +54,7 @@ Storing a fact took 3 to 4 ms either way. With 1,536 dimensions the gain was abo
 ## Alternatives Considered
 
 - **`ALTER COLUMN embedding SET STORAGE MAIN`**: As fast, but PostgreSQL then moved the fact's text out of the row instead (24 MB of it).
-- **Rewrite the table in the migration**: Everyone would get the gain at once, but `punkd` would block all reads and writes while it starts, for about 40 seconds at this size and longer on larger tables, and would need free disk space for a second copy.
+- **Rewrite the table in the migration**: Everyone would get the gain at once, but `punkd` would block all reads and writes while it starts, for about 40 seconds at this size and longer on larger tables, and would need free disk space for a second copy of the table and its indexes.
 - **Duplicate checks through the HNSW index**: Fast at any size, but it can miss a duplicate, which ADR-0011 rules out.
 
 ## References

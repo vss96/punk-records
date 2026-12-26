@@ -56,7 +56,7 @@ v0.3.0 and earlier stored facts in a layout that is slower to search. Newer vers
 VACUUM FULL facts;
 ```
 
-Nothing can read or store facts while it runs, and it needs free disk space for a second copy of the table. In a test with 64,000 facts it took 35 to 41 seconds.
+Nothing can read or store facts while it runs, and it needs free disk space for a second copy of the table and its indexes. In a test with 64,000 facts it took 35 to 41 seconds.
 
 ## Security
 

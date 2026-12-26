@@ -783,6 +783,13 @@ func explainGeneric(t *testing.T, st *Store, sql string) string {
 func TestEmbeddingsAreStoredInTheRow(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
+	var optionSet bool
+	if err := st.pool.QueryRow(ctx, "SELECT coalesce('toast_tuple_target=8160' = ANY(reloptions), false) FROM pg_class WHERE oid = 'facts'::regclass").Scan(&optionSet); err != nil {
+		t.Fatal(err)
+	}
+	if !optionSet {
+		t.Error("facts has no toast_tuple_target=8160")
+	}
 	var canTell bool
 	if err := st.pool.QueryRow(ctx, "SELECT current_setting('server_version_num')::int >= 170000").Scan(&canTell); err != nil {
 		t.Fatal(err)
