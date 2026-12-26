@@ -30,7 +30,7 @@ You need the `punk` CLI and the `punk-mcp` adapter that agents use. On Linux or 
 ```bash
 repo=https://github.com/vss96/punk-records
 tag=$(basename "$(curl -fsSLo /dev/null -w '%{url_effective}' $repo/releases/latest)")
-name=punk-records_${tag}_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+name=punk-records_${tag}_$(uname -s | tr 'A-Z' 'a-z')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 mkdir -p ~/.local/bin
 curl -fsSL $repo/releases/download/$tag/$name.tar.gz | tar -xz -C ~/.local/bin --strip-components=1 $name/punk $name/punk-mcp
 ```

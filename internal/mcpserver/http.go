@@ -94,7 +94,7 @@ func publicError(ctx context.Context, err error) error {
 	if status < http.StatusInternalServerError {
 		return err
 	}
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 		slog.ErrorContext(ctx, "mcp tool failed", "error", err)
 	}
 	return errors.New(msg)

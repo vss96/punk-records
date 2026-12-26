@@ -58,13 +58,16 @@ func TestReviewWorkflow(t *testing.T) {
 	app.Stdin = strings.NewReader(`{"scope_type":"company","content":"Every service logs JSON"}` + "\n" + `{"content":"Checkout uses pgx"}`)
 	expect(run(0, "import", "-f", "-"), "Imported 2 fact(s): 1 stored", "1 more fact(s) wait")
 
+	expect(run(0, "get", first.ID.String()), "| proposed]", "   proposed to supersede "+old.ID.String())
 	expect(run(1, "review", "approve", first.ID.String()), "forbidden")
 	as("maintainer")
 	expect(run(0, "review", "list"), "1. [company:acme] Releases happen on Tuesdays now", "key=member-key", "replaces "+old.ID.String()+": Releases happen on Mondays")
 	expect(run(0, "review", "approve", first.ID.String()), "Approved "+first.ID.String(), "(superseded "+old.ID.String()+")")
+	expect(run(0, "get", first.ID.String()), "| active]", "   superseded "+old.ID.String())
 	expect(run(0, "review", "list"), "already superseded, so this can't be approved")
 	expect(run(1, "review", "approve", second.ID.String()), "conflict")
 	expect(run(0, "review", "reject", second.ID.String()), "Rejected "+second.ID.String())
+	expect(run(0, "get", second.ID.String()), "| archived]", "   was proposed to supersede "+old.ID.String())
 	expect(run(1, "review", "publish", second.ID.String()), "unknown review subcommand")
 
 	// Whatever agents will read once it is approved, the reviewer sees first.
