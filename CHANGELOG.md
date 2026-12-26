@@ -2,10 +2,11 @@
 
 Each release has a section here, headed by its tag. [The release workflow](https://github.com/vss96/punk-records/blob/main/.github/workflows/release-binaries.yml) copies that section into the GitHub Release, so links must be absolute.
 
-## Unreleased
+## v0.4.0
 
 ### Added
 
+- **A Helm chart** to run `punkd` on Kubernetes, with your own PostgreSQL or one it starts for you: `oci://ghcr.io/vss96/charts/punk-records`. See [Run punkd on Kubernetes](https://vss96.github.io/punk-records/kubernetes).
 - **`punk get <fact-id>`** shows one fact, with its status, sources, and replacement.
 - **`punk doctor` checks search**, so it now fails when the embedding provider is down. Before, every line said `[OK]` while nothing could be stored or found.
 

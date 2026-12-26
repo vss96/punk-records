@@ -1,0 +1,9 @@
+# Bundled PostgreSQL. The smoke test installs this one.
+auth:
+  apiKey: ci-api-key
+postgresql:
+  enabled: true
+  # Characters that would break an unescaped URL or YAML.
+  password: 'p@ss:/w#rd "%20'
+embedding:
+  provider: localhash

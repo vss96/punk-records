@@ -46,6 +46,13 @@ make docker-build docker-smoke
 
 This builds the `punkd` image from the `Dockerfile` and runs [`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh) against it: on the memory store, it seeds an org, stores and searches a fact over REST, and checks that the container runs as the non-root `punk` user and that its `HEALTHCHECK` reports healthy. CI runs it on every pull request, and the release workflow runs it before it pushes an image. Set `IMAGE` to test another tag.
 
+```bash
+make helm-lint
+make docker-build helm-smoke
+```
+
+`make helm-lint` lints and renders the Helm chart with each set of values in [`charts/punk-records/ci`](../charts/punk-records/ci), and checks that it refuses values `punkd` could not run with. `make helm-smoke` runs [`scripts/helm-smoke-test.sh`](../scripts/helm-smoke-test.sh), which needs `kind`, `kubectl`, `helm`, and Docker: it installs the chart and the image in a throwaway cluster, stores a fact, restarts PostgreSQL, changes the API key with an upgrade, and checks that the fact is still there. CI runs both.
+
 ### Running with Please (`pleasew`)
 
 ```bash

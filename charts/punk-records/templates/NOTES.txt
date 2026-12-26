@@ -1,0 +1,22 @@
+Punk Records {{ .Values.image.tag | default .Chart.AppVersion }} is starting.
+
+To reach punkd from your machine:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "punk-records.fullname" . }} 8080:{{ .Values.service.port }}
+  export PUNK_URL=http://localhost:8080
+  export PUNK_API_KEY=<the API key you set>
+
+Then set up your org and connect agents:
+
+  https://vss96.github.io/punk-records/model-your-org
+  https://vss96.github.io/punk-records/connect-agents
+{{- if eq .Values.embedding.provider "localhash" }}
+
+WARNING: localhash only matches shared words. Choose a real embedding provider
+before you store facts you want to keep, because changing it hides them.
+{{- end }}
+{{- if gt (int .Values.replicaCount) 1 }}
+
+WARNING: with more than one replica, agents that connect to /mcp directly can lose
+their session, because it lives in one pod. Connect them through punk-mcp.
+{{- end }}
