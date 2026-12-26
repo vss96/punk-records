@@ -6,16 +6,19 @@ Each release has a section here, headed by its tag. [The release workflow](https
 
 ### Added
 
+- **`punk reembed`** makes facts searchable again after you change the embedding model. They keep their IDs, history, and verifications. [ADR-0023](https://github.com/vss96/punk-records/blob/main/docs/adr/0023-batches-and-reembedding.md) has the details.
 - **A Helm chart** to run `punkd` on Kubernetes, with your own PostgreSQL or one it starts for you: `oci://ghcr.io/vss96/charts/punk-records`. See [Run punkd on Kubernetes](https://vss96.github.io/punk-records/kubernetes).
 - **`punk get <fact-id>`** shows one fact, with its status, sources, and replacement.
 - **`punk doctor` checks search**, so it now fails when the embedding provider is down. Before, every line said `[OK]` while nothing could be stored or found.
 
 ### Changed
 
+- **Faster imports with hosted embedding providers.** In a test with a simulated provider that takes 150 ms per request, importing 320 facts took 9 seconds instead of 64. With Ollama on a CPU, expect little change. The new `punk import` needs a `punkd` of this release, so upgrade `punkd` first.
 - **Faster searches of large scopes.** In a test with 10,000 facts in one team, a search took 7 ms in PostgreSQL instead of 61 ms. Teams with up to 2,500 facts get exact results. `punkd` now sets PostgreSQL's `random_page_cost` to 1.1 on its own connections, unless you set it yourself. [ADR-0022](https://github.com/vss96/punk-records/blob/main/docs/adr/0022-planner-cost-for-the-hnsw-index.md) has the measurements.
 - **Faster duplicate checks.** Storing a fact looks for near-duplicates in its scope first. That now takes about half the time, as do searches of teams with up to 2,500 facts, and a server with several callers at once can do four to five times as many in teams of 1,000 to 10,000. It applies to facts stored from now on. To convert older ones, see [Speed up older facts](https://vss96.github.io/punk-records/run-punkd#speed-up-older-facts). [ADR-0024](https://github.com/vss96/punk-records/blob/main/docs/adr/0024-embeddings-in-the-row.md) has the measurements.
 - **Docker Compose runs the released image** instead of compiling `punkd`. To run your checkout, add `--build`. To upgrade, run `docker compose pull` first.
 - **A failing embedding provider is `503`**, with a message that says so, instead of `500 internal server error`. The details stay in `punkd`'s log, for MCP over HTTP too. Those tool errors used to show the provider's address.
+- **Imports wait out a provider's rate limit**, trying each embedding request up to three more times.
 
 ## v0.3.0
 

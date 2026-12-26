@@ -1,6 +1,7 @@
 go_library(
     name = "domain",
     srcs = [
+        "bulk.go",
         "embedding.go",
         "errors.go",
         "fact.go",

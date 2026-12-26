@@ -93,6 +93,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		err = a.runExport(ctx, args[1:])
 	case "import":
 		err = a.runImport(ctx, args[1:])
+	case "reembed":
+		err = a.runReembed(ctx, args[1:])
 	default:
 		_, _ = fmt.Fprintf(a.Stderr, "unknown command %q\n\n", args[0])
 		a.printRootUsage(a.Stderr)
@@ -129,6 +131,7 @@ Commands:
   verify      Compare a fact's sources with a local checkout, and record that it still holds
   export      Export active facts to JSONL
   import      Import facts from JSONL, JSON, or YAML
+  reembed     Make facts searchable again after punkd's embedding model changed
   version     Print version information
 
 Environment defaults (overridable by flags):

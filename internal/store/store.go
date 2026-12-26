@@ -173,6 +173,14 @@ type Store interface {
 	ListFacts(ctx context.Context, filter ListFilter) ([]domain.Fact, error)
 	Search(ctx context.Context, query SearchQuery) ([]domain.ScoredFact, error)
 
+	// ListOtherEmbeddings returns up to limit facts of companyID that a search
+	// with this model and dimension misses, oldest first, and how many there are.
+	// Only active and proposed, unexpired facts count: no search returns the rest.
+	ListOtherEmbeddings(ctx context.Context, companyID uuid.UUID, model string, dim, limit int) ([]domain.Fact, int, error)
+	// SetEmbedding replaces the embedding of a fact of companyID and nothing
+	// else. UpdatedAt is left alone, since the fact itself did not change.
+	SetEmbedding(ctx context.Context, companyID, id uuid.UUID, emb domain.Embedding) error
+
 	// API keys (ADR-0021)
 	// CreateAPIKey stores a new key. A name already used, even by a revoked
 	// key, is ErrConflict, and an unknown company or team is ErrNotFound.

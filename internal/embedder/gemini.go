@@ -50,9 +50,10 @@ func NewGemini(apiKey, baseURL, model string, dimensions int, client *http.Clien
 	}), nil
 }
 
-func (p *gemini) name() string    { return "gemini" }
-func (p *gemini) model() string   { return p.mdl }
-func (p *gemini) dimensions() int { return p.dims }
+func (p *gemini) name() string     { return "gemini" }
+func (p *gemini) model() string    { return p.mdl }
+func (p *gemini) dimensions() int  { return p.dims }
+func (p *gemini) concurrency() int { return hostedConcurrency }
 
 type geminiEmbedRequest struct {
 	Model                string        `json:"model"`

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vss96/punk-records/internal/domain"
 )
@@ -84,6 +85,42 @@ func TestProviderFailureIsErrEmbeddingFailed(t *testing.T) {
 	cancel()
 	if _, err := p.Embed(ctx, "hello", TaskQuery); errors.Is(err, domain.ErrEmbeddingFailed) {
 		t.Errorf("Embed after cancel = %v, want no ErrEmbeddingFailed", err)
+	}
+}
+
+func TestRateLimitedBatchIsRetried(t *testing.T) {
+	calls, limited := 0, 2
+	p, err := NewOllama("", "", 3, true, newHandlerClient(func(w http.ResponseWriter, _ *http.Request) {
+		if calls++; calls <= limited {
+			w.Header().Set("Retry-After", "0")
+			http.Error(w, `{"error":"slow down"}`, http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"embeddings":[[1,2,3]]}`))
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Embed(context.Background(), "hello", TaskQuery); !errors.Is(err, domain.ErrEmbeddingFailed) || calls != 1 {
+		t.Errorf("Embed for a search = %v after %d calls, want it to fail at once", err, calls)
+	}
+	ctx := RetryRateLimits(context.Background())
+	calls = 0
+	if _, err := p.Embed(ctx, "hello", TaskDocument); err != nil || calls != 3 {
+		t.Errorf("Embed = %v after %d calls, want success on the third", err, calls)
+	}
+	calls, limited = 0, 100
+	if _, err := p.Embed(ctx, "hello", TaskDocument); !errors.Is(err, domain.ErrEmbeddingFailed) || calls != maxRateLimitRetries+1 {
+		t.Errorf("Embed = %v after %d calls, want it to give up after %d retries", err, calls, maxRateLimitRetries)
+	}
+	for _, tc := range []struct {
+		header  string
+		attempt int
+		want    time.Duration
+	}{{"", 0, time.Second}, {"", 2, 4 * time.Second}, {"2", 0, 2 * time.Second}, {"99999999999", 0, maxRetryDelay}, {"Fri, 25 Dec 2026 00:00:00 GMT", 1, 2 * time.Second}} {
+		if got := retryDelay(tc.header, tc.attempt); got != tc.want {
+			t.Errorf("retryDelay(%q, %d) = %v, want %v", tc.header, tc.attempt, got, tc.want)
+		}
 	}
 }
 
@@ -319,9 +356,10 @@ func TestOllamaDefaultDimensionsByModel(t *testing.T) {
 
 type fixedProvider struct{ vec []float32 }
 
-func (fixedProvider) name() string    { return "fixed" }
-func (fixedProvider) model() string   { return "fixed-v1" }
-func (fixedProvider) dimensions() int { return 3 }
+func (fixedProvider) name() string     { return "fixed" }
+func (fixedProvider) model() string    { return "fixed-v1" }
+func (fixedProvider) dimensions() int  { return 3 }
+func (fixedProvider) concurrency() int { return 1 }
 func (p fixedProvider) embed(context.Context, string, TaskType) ([]float32, error) {
 	return p.vec, nil
 }

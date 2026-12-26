@@ -51,9 +51,10 @@ func NewOpenAI(apiKey, baseURL, model string, dimensions int, client *http.Clien
 	}), nil
 }
 
-func (p *openAI) name() string    { return "openai" }
-func (p *openAI) model() string   { return p.mdl }
-func (p *openAI) dimensions() int { return p.dims }
+func (p *openAI) name() string     { return "openai" }
+func (p *openAI) model() string    { return p.mdl }
+func (p *openAI) dimensions() int  { return p.dims }
+func (p *openAI) concurrency() int { return hostedConcurrency }
 
 type openAIEmbedRequest struct {
 	Input      string `json:"input"`
